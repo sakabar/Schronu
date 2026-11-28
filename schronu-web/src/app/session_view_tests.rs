@@ -1018,3 +1018,32 @@ fn 通常セッションでも経過時間を補助情報として表示する()
         );
     }
 }
+
+#[test]
+fn オフラインセッションの経過欄には開始日とタイムゾーンを表示しない() {
+    let mut dom = VirtualDom::new(|| {
+        let mut session = card("elapsed-display-task");
+        session.task_name = "経過表示の検証".to_owned();
+        session.elapsed_seconds = 3661;
+        rsx! {
+            SessionView {
+                sessions: vec![session],
+                offline_sessions: std::collections::HashMap::from([(
+                    "elapsed-display-task".to_owned(),
+                    super::session_view::OfflineSessionDetails {
+                        can_split: false,
+                    },
+                )]),
+                global_blocked: false,
+                on_auto_session: move |_| {},
+                on_action: move |_| {},
+            }
+        }
+    });
+    dom.rebuild_in_place();
+    let html = dioxus::ssr::render(&dom);
+    assert!(
+        html.contains("class=\"session-timing-meta\"><span>経過 01:01:01</span>"),
+        "{html}"
+    );
+}

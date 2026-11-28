@@ -8,7 +8,7 @@ use super::session_view::{OfflineSessionDetails, SessionAction, SessionActionKin
 use super::task_name::display_task_name;
 use crate::client::carry_lock::{load_carry_lock, CarryLockMode};
 use crate::client::local_time::JAPAN_UTC_OFFSET_MINUTES;
-use crate::client::offline::{format_at_offset, format_jst, OfflineState};
+use crate::client::offline::{format_jst, OfflineState};
 use crate::client::state::{ActiveTab, ListSelection};
 use crate::client::time_model::session_timing;
 use crate::client::view_projection::project_session_card;
@@ -64,7 +64,6 @@ pub(super) fn OfflineView(
     on_sync: EventHandler<()>,
 ) -> Element {
     let timezone = use_signal(DisplayTimezone::restore);
-    let zone = timezone.read().zone_label().to_owned();
     let offset_at = use_callback(move |epoch: i64| timezone.read().offset_at(epoch));
     let mut tab = use_signal(|| {
         if state.sessions.is_empty() {
@@ -167,7 +166,7 @@ pub(super) fn OfflineView(
                     on_relock: move |_| lock.write().relock(),
                     on_disable: move |_| lock.write().disable(&BrowserLocalStorage),
                 }
-                Sessions { state: state.clone(), zone: zone.clone(), offset_at, blocked, on_action }
+                Sessions { state: state.clone(), offset_at, blocked, on_action }
             } else if tab() == ActiveTab::List {
                 Schedule { state: state.clone(), date: selected_date(), list_selection, filter, completed_ascending, timezone, today: today(), blocked, on_action,
                     on_select: select_date,
@@ -194,7 +193,6 @@ pub(super) fn OfflineView(
 #[component]
 fn Sessions(
     state: Rc<OfflineState>,
-    zone: String,
     offset_at: Callback<i64, Option<i32>>,
     blocked: bool,
     on_action: EventHandler<Action>,
@@ -220,15 +218,9 @@ fn Sessions(
                 session.actual_work_seconds_at_start,
                 epoch,
             );
-            let start_date = format_at_offset(
-                session.started_at_epoch_ms,
-                offset_at.call(session.started_at_epoch_ms),
-                "%m/%d",
-            );
             details.insert(
                 id.clone(),
                 OfflineSessionDetails {
-                    start_date_and_zone: format!("{start_date} {zone}"),
                     can_split: state.bundle.splittable_task_ids.contains(id)
                         && timing.elapsed_seconds > 0,
                 },
