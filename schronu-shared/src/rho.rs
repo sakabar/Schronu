@@ -1,5 +1,23 @@
-//! One logical day's inputs to the Web load history, measured in seconds.
+//! Daily load ratios and the inputs to the Web load history, measured in seconds.
 use serde::{Deserialize, Serialize};
+
+/// Returns `[rep ρ, one ρ]`. Empty work has zero load even when capacity is exhausted.
+pub fn load_ratios(one_seconds: i128, repeat_seconds: i128, available_seconds: i128) -> [f64; 2] {
+    fn ratio(work: i128, capacity: i128) -> f64 {
+        if work == 0 {
+            0.0
+        } else if capacity <= 0 {
+            f64::INFINITY
+        } else {
+            work as f64 / capacity as f64
+        }
+    }
+
+    [
+        ratio(one_seconds + repeat_seconds, available_seconds),
+        ratio(one_seconds, available_seconds - repeat_seconds),
+    ]
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RhoCompletion {

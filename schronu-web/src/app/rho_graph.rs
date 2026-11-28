@@ -169,6 +169,52 @@ mod tests {
     }
 
     #[test]
+    fn 実績と予測は完了後の容量ゼロでも両系列をゼロに保つ() {
+        let midnight = 18 * 3600;
+        let end = midnight + 1800;
+        let completed_at = midnight + 26 * 60 + 48;
+        let report = RhoHistory {
+            end,
+            observed: midnight,
+            one: 0,
+            repeat: 1500,
+            unfinished_count: 1,
+            free_minutes: vec![true; (end / 60) as usize],
+            forecast: vec![schronu_shared::rho::RhoPlanSegment {
+                start: midnight,
+                end: completed_at,
+                work: 1500,
+                repetitive: true,
+            }],
+            ..fixture()
+        };
+        let forecast = Series::build(&report);
+        assert_eq!(forecast.at(midnight).ratios().map(ratio), ["0.83", "0.00"]);
+        let history = Series::build(&RhoHistory {
+            today: false,
+            observed: end + 1,
+            repeat: 0,
+            unfinished_count: 0,
+            forecast: vec![],
+            completed: vec![RhoCompletion {
+                end: completed_at,
+                actual: 1,
+                estimate: 3741,
+                repetitive: true,
+            }],
+            ..report
+        });
+        assert_eq!(history.at(midnight).ratios().map(ratio), ["2.08", "0.00"]);
+        for time in end - 59..=end {
+            for series in [&history, &forecast] {
+                let point = series.at(time);
+                assert_eq!(point.available, 0);
+                assert_eq!(point.ratios(), [0.0, 0.0]);
+            }
+        }
+    }
+
+    #[test]
     fn 完了における残差の垂直落下と先行する直線減少を保存する() {
         let mut report = fixture();
         report.completed.push(RhoCompletion {

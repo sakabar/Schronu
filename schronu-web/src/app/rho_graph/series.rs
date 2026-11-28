@@ -29,18 +29,7 @@ impl Point {
     }
 
     pub fn ratios(self) -> [f64; 2] {
-        let available = i128::from(self.available);
-        let ratio = |n: i128, d: i128| {
-            if d > 0 {
-                n as f64 / d as f64
-            } else {
-                f64::INFINITY
-            }
-        };
-        [
-            ratio(self.one + self.repeat, available),
-            ratio(self.one, available - self.repeat),
-        ]
+        schronu_shared::rho::load_ratios(self.one, self.repeat, i128::from(self.available))
     }
 }
 

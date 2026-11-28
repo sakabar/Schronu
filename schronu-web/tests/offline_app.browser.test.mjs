@@ -1042,6 +1042,14 @@ test("mobile rho history supports date selection, chart inspection and cached da
           end_time: "2025/01/05 00:41:00"
           create_time: "2025/01/04 06:00:00"
           start_time: "2025/01/04 06:00:00"
+        - name: 終端前に完了する反復工程
+          id: 07db49ec-85cb-462f-a56b-f91fd018409d
+          estimated_work_seconds: 3741
+          actual_work_seconds: 1
+          status: done
+          end_time: "2025/01/03 00:26:48"
+          create_time: "2025/01/02 06:00:00"
+          start_time: "2025/01/02 06:00:00"
 `);
         const nextLogicalDay = new Date(Date.now() + 3*hour);
         nextLogicalDay.setUTCDate(nextLogicalDay.getUTCDate()+1);
@@ -1190,6 +1198,29 @@ test("mobile rho history supports date selection, chart inspection and cached da
                 const next = [...document.querySelectorAll(".rho-date-controls button")].find(button => button.textContent === "翌日");
                 return document.querySelector('${input}')?.value === "${lastDate}" && next?.disabled;
             })()`));
+
+            await page.evaluate(`{
+                const date = document.querySelector('${input}');
+                date.value = "2025-01-02";
+                date.dispatchEvent(new Event("change", {bubbles:true}));
+            }`);
+            const midnight = Date.parse("2025-01-03T00:00:00+09:00") / 1000;
+            await until("historical day ending at 24:30 loaded", () =>
+                page.evaluate(`Number(${inputTime}?.max) === ${midnight + 1800}`));
+            for (const [offset, time, rep] of [
+                [0, "24:00:00", "2.08"],
+                [1741, "24:29:01", "0.00"],
+                [1800, "24:30:00", "0.00"],
+            ]) {
+                await page.evaluate(`{
+                    const slider = ${inputTime};
+                    slider.value = ${midnight + offset};
+                    slider.dispatchEvent(new Event("input", {bubbles:true}));
+                }`);
+                await page.show(time);
+                await page.show(`rep ρ ${rep}`);
+                await page.show("one ρ 0.00");
+            }
         });
     } finally {
         try { await server?.stop(); } finally { await rm(work, { recursive:true, force:true,maxRetries:3 }); }
