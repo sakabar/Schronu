@@ -105,7 +105,7 @@ fn 既定の時間表示はcompile_time定数に従う() {
 }
 
 #[test]
-fn オフラインの推定基準日は時間表示の既存ラベルに含める() {
+fn オフラインの睡眠時間ラベルには推定文言を含めない() {
     let mut dom = VirtualDom::new_with_props(
         BufferPanel,
         BufferPanelProps {
@@ -116,5 +116,6 @@ fn オフラインの推定基準日は時間表示の既存ラベルに含め�
     );
     dom.rebuild_in_place();
     let html = dioxus::ssr::render(&dom);
-    assert!(html.contains("class=\"buffer-label\">睡眠時間 · 前日以前の推定 (2026-09-05)</span>"));
+    assert!(html.contains("class=\"buffer-label\">睡眠時間</span>"));
+    assert!(!html.contains("推定"), "{html}");
 }

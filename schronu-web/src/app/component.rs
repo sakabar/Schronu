@@ -83,6 +83,7 @@ pub(super) fn BufferPanel(
         TimeDisplayMode::Hidden => return rsx! {},
     };
     let display_label = estimate_basis
+        .filter(|_| mode == TimeDisplayMode::Buffer)
         .map(|basis| format!("{display_name} · {basis}"))
         .unwrap_or_else(|| display_name.to_owned());
     let Some(value) = value else {
