@@ -466,8 +466,6 @@ fn all一覧は検索中も投影済みの空き時間とlogical_date境界を�
                 date_input_error: None,
                 filter_text: "task".to_owned(),
                 all_tasks_status: Some(AllTasksViewStatus::Loaded),
-                visible_row_limit: Some(500),
-                has_more_rows: Some(false),
                 on_select_date: move |_| {},
                 on_date_input_change: move |_| {},
                 on_submit_date_input: move |_| {},
@@ -745,7 +743,7 @@ fn all取得失敗は再試行でき無効化時は自動再取得待ちを表�
 }
 
 #[test]
-fn all一覧は500行ずつ描画し親は空操作cellとなる() {
+fn all一覧は501行を一度に描画し親は空操作cellとなる() {
     use super::list_view::AllTasksViewStatus;
 
     let rows = (0..501)
@@ -773,7 +771,6 @@ fn all一覧は500行ずつ描画し親は空操作cellとなる() {
                 date_input_error: None,
                 filter_text: String::new(),
                 all_tasks_status: Some(AllTasksViewStatus::Loaded),
-                visible_row_limit: Some(500),
                 matching_task_count: Some(501),
                 on_select_date: move |_| {},
                 on_date_input_change: move |_| {},
@@ -786,9 +783,9 @@ fn all一覧は500行ずつ描画し親は空操作cellとなる() {
     let mut dom = VirtualDom::new_with_props(AllRowsHarness, AllRowsHarnessProps { rows });
     dom.rebuild_in_place();
     let html = dioxus::ssr::render(&dom);
-    assert_eq!(html.matches("class=\"task-row\"").count(), 500, "{html}");
+    assert_eq!(html.matches("class=\"task-row\"").count(), 501);
     assert!(html.contains("aria-label=\"タスク 501件\""), "{html}");
-    assert!(html.contains("さらに表示"), "{html}");
+    assert!(!html.contains("さらに表示"));
     assert!(
         html.contains("class=\"task-table all-task-table\""),
         "{html}"

@@ -28,7 +28,6 @@ fn render_harness(props: RenderHarnessProps) -> Element {
             date_input_error: None,
             filter_text: String::new(),
             all_tasks_status: Some(AllTasksViewStatus::Loaded),
-            visible_row_limit: Some(500),
             on_select_date: move |_| {},
             on_select_all_tasks: move |_| {},
             on_date_input_change: move |_| {},
@@ -52,9 +51,9 @@ fn measure_all_task_client_performance() {
         assert_eq!(matched_rows, segment_count.div_ceil(10));
 
         let (projection_time, projected) =
-            median_sample(|| project_visible_all_task_rows(&rows, "  検索対象 task  ", 500));
-        assert_eq!(projected.rows.len(), segment_count.div_ceil(10).min(500));
-        assert_eq!(projected.has_more, matched_rows > 500);
+            median_sample(|| project_visible_all_task_rows(&rows, "", rows.len()));
+        assert_eq!(projected.rows.len(), segment_count);
+        assert!(!projected.has_more);
 
         let (render_time, rendered_bytes) = median_sample(|| {
             let mut dom = VirtualDom::new_with_props(
@@ -70,8 +69,8 @@ fn measure_all_task_client_performance() {
         println!(
             concat!(
                 "all_tasks_client fixture_segments={} samples={} ",
-                "search_ms={:.3} matched_rows={} projection_500_ms={:.3} ",
-                "dioxus_render_500_ms={:.3} rendered_bytes={}"
+                "search_ms={:.3} matched_rows={} projection_all_ms={:.3} ",
+                "dioxus_render_all_ms={:.3} rendered_bytes={}"
             ),
             segment_count,
             SAMPLE_COUNT,

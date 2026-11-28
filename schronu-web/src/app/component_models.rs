@@ -25,7 +25,6 @@ pub(crate) struct BrowserPageModel {
     pub band_observed_at_epoch_ms: Option<i64>,
     pub band_loading: bool,
     pub band_error: Option<String>,
-    pub has_more_rows: bool,
     pub matching_task_count: Option<usize>,
     pub list_selection: ListSelection,
     pub all_tasks_status: AllTasksStatus,
@@ -45,7 +44,7 @@ pub(crate) struct BrowserPageModel {
 impl BrowserPageModel {
     #[cfg(test)]
     pub fn from_state(state: &ClientState) -> Self {
-        Self::from_state_at(state, 0, "", 500, false, &|_| {
+        Self::from_state_at(state, 0, "", false, &|_| {
             Some(crate::client::local_time::JAPAN_UTC_OFFSET_MINUTES)
         })
     }
@@ -54,38 +53,28 @@ impl BrowserPageModel {
         state: &ClientState,
         monotonic_now_ms: u64,
         all_task_filter: &str,
-        all_tasks_visible_limit: usize,
         deviation_order: bool,
         offset_at: &dyn Fn(i64) -> Option<i32>,
     ) -> Self {
-        let (rows, has_more_rows, matching_task_count) =
-            if state.list_selection() == ListSelection::All {
-                state
-                    .all_task_rows()
-                    .map(|rows| {
-                        let project = if deviation_order {
-                            project_all_tasks_by_deviation_with_timezone
-                        } else {
-                            project_visible_all_task_rows_with_timezone
-                        };
-                        let projection = project(
-                            rows,
-                            all_task_filter,
-                            all_tasks_visible_limit,
-                            Some(offset_at),
-                        );
-                        (
-                            projection.rows,
-                            projection.has_more,
-                            Some(projection.matching_task_count),
-                        )
-                    })
-                    .unwrap_or((Vec::new(), false, None))
-            } else if state.has_scheduled_list() {
-                (project_list_rows_for_display(state, offset_at), false, None)
-            } else {
-                (Vec::new(), false, None)
-            };
+        let (rows, matching_task_count) = if state.list_selection() == ListSelection::All {
+            state
+                .all_task_rows()
+                .filter(|_| state.active_tab() == ActiveTab::List)
+                .map(|rows| {
+                    let project = if deviation_order {
+                        project_all_tasks_by_deviation_with_timezone
+                    } else {
+                        project_visible_all_task_rows_with_timezone
+                    };
+                    let projection = project(rows, all_task_filter, rows.len(), Some(offset_at));
+                    (projection.rows, Some(projection.matching_task_count))
+                })
+                .unwrap_or((Vec::new(), None))
+        } else if state.has_scheduled_list() {
+            (project_list_rows_for_display(state, offset_at), None)
+        } else {
+            (Vec::new(), None)
+        };
         Self {
             now_epoch_ms: state.tick_now_epoch_ms(),
             active_tab: state.active_tab(),
@@ -105,7 +94,6 @@ impl BrowserPageModel {
             band_observed_at_epoch_ms: state.band_observed_at_epoch_ms(),
             band_loading: state.band_loading(),
             band_error: state.band_error().map(str::to_owned),
-            has_more_rows,
             matching_task_count,
             list_selection: state.list_selection(),
             all_tasks_status: state.all_tasks_status(),

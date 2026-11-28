@@ -5,7 +5,7 @@ use dioxus::prelude::*;
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 mod browser;
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
-pub(super) use browser::{BrowserApp, DisplayTimezone, DisplayTimezoneSettings};
+pub(super) use browser::{BrowserApp, DisplayTimezone, DisplayTimezoneSettings, OfflineMenuAction};
 
 pub fn app() -> Element {
     rsx! {
@@ -73,6 +73,7 @@ pub(super) const TIME_DISPLAY_MODE: TimeDisplayMode = TimeDisplayMode::Sleep;
 pub(super) fn BufferPanel(
     value: Option<i128>,
     #[props(default = TIME_DISPLAY_MODE)] mode: TimeDisplayMode,
+    estimate_basis: Option<String>,
 ) -> Element {
     const BASE_SLEEP_MINUTES: i128 = 420;
 
@@ -81,10 +82,13 @@ pub(super) fn BufferPanel(
         TimeDisplayMode::Buffer => "余裕時間",
         TimeDisplayMode::Hidden => return rsx! {},
     };
+    let display_label = estimate_basis
+        .map(|basis| format!("{display_name} · {basis}"))
+        .unwrap_or_else(|| display_name.to_owned());
     let Some(value) = value else {
         return rsx! {
             section { class: "buffer-panel", aria_label: display_name,
-                span { class: "buffer-label", "{display_name}" }
+                span { class: "buffer-label", "{display_label}" }
                 strong { "未取得" }
             }
         };
@@ -115,7 +119,7 @@ pub(super) fn BufferPanel(
             id: "schronu-buffer-ready",
             class: "buffer-panel",
             aria_label: panel_label,
-            span { class: "buffer-label", "{display_name}" }
+            span { class: "buffer-label", "{display_label}" }
             strong { class, "{label}" }
         }
     }

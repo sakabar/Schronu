@@ -328,7 +328,7 @@ cardの`future_pending_date_label`はbrowserの現在時刻と保存した`start
 
 `repository_state_uncertain`の再送防止状態は、`work_sessions` schemaを拡張せず、別keyの`schronu_web.mutation_safety.v1`へ保存する。
 
-画面復元状態は別key `schronu_web.view_state.v1`へversion 3として保存する。最後に成功した`ServerSnapshot`、`ListMode`、logical dateと全rowを`Scheduled`または`Completed`でtaggedにしたactive一覧、選択tab、予定・全件・完了共通の検索文字列、日付入力文字列を1 objectとしてatomicに置換し、空一覧も有効値とする。version 2は`Scheduled`として読み、次回保存でversion 3へ移行する。保存済みの選択tab名が現行のtabに存在しない場合は`Session`へ復元し、他の保存値を維持する。tab名が文字列でない場合は不正な画面状態として扱う。version 1、JSON破損、未知version、不正snapshot・row、read/write失敗は元valueを変更せず画面状態全体を復元しない。warningを表示して通常のbootstrapと一覧取得を行い、`work_sessions`、mutation safety、持ち歩きロックの保存やserver mutationはwrite-blockしない。「全て」の選択、`AllTaskRow`、取得状態、cursor、描画上限は保存せず、reload時に未取得、500行上限へ戻す。通信中state、error、確認dialogも保存しない。
+画面復元状態は別key `schronu_web.view_state.v1`へversion 3として保存する。最後に成功した`ServerSnapshot`、`ListMode`、logical dateと全rowを`Scheduled`または`Completed`でtaggedにしたactive一覧、選択tab、予定・全件・完了共通の検索文字列、日付入力文字列を1 objectとしてatomicに置換し、空一覧も有効値とする。version 2は`Scheduled`として読み、次回保存でversion 3へ移行する。保存済みの選択tab名が現行のtabに存在しない場合は`Session`へ復元し、他の保存値を維持する。tab名が文字列でない場合は不正な画面状態として扱う。version 1、JSON破損、未知version、不正snapshot・row、read/write失敗は元valueを変更せず画面状態全体を復元しない。warningを表示して通常のbootstrapと一覧取得を行い、`work_sessions`、mutation safety、持ち歩きロックの保存やserver mutationはwrite-blockしない。「全て」の選択、`AllTaskRow`、取得状態、cursorは保存せず、reload時は未取得とする。通信中state、error、確認dialogも保存しない。
 
 version 2の旧`ScheduledTaskRow`に`occurrence`がない場合は`LegacyActual`として復元し、既存`task.task_id`と`defer_plan`をactual行の契約として検証する。新しい予測行は`Projected`、`task_id: None`、`defer_plan: None`の組だけをvalidとする。`occurrence_key`は`<source UUID>:<deadline epoch milliseconds>`のcanonical形式とし、source UUID、keyのUUID、行の`source_task_id`を一致させ、deadlineが有効なepoch millisecondsかつ行の`deadline_epoch_ms`と一致しなければview state全体を復元しない。
 
@@ -550,7 +550,6 @@ all_tasks_load: NotLoaded
               | Loaded(Vec<AllTaskRow>)
               | Failed(ServerFailure)
               | Invalidated
-all_tasks_visible_limit: usize
 date_input: DateInputState { text, error }
 in_flight_session_ids: Set<UUID>
 pending_session_ended_at: Map<UUID, epoch_ms>
@@ -565,9 +564,9 @@ tick_now_epoch_ms: i64
 
 `list_mode`は`Scheduled`を初期値とする。active一覧のrequest IDとrowはmodeごとに分離し、異なるmodeまたは最新でないresponseをactive表示へ適用しない。mode切替、日付button、日付入力、mutation成功後の再取得はactive modeに応じて`list_tasks`または`list_completed_tasks`を1回生成する。`Completed`の一覧から別の上位tabへ移動した後に一覧tabへ再進入した場合は、選択日を維持して`Scheduled`へ切り替え、`list_tasks`を1回生成する。一覧tabを表示中の再選択と、一覧tabを表示したまま復元したview stateではmodeを維持する。
 
-`task_name_filter`は日付別一覧、全件一覧、完了一覧で共有し、view stateへ保存する。各一覧の往復と`Invalidated`後、reload後も保持する。変更時は選択中の一覧にかかわらず`all_tasks_visible_limit`を500へ戻し、「さらに表示」ごとに500を加算する。検索は3一覧で共通の純粋helperを使う。queryの前後空白を除外し、queryと元のtask名をUnicode小文字化して全角・半角カナをひらがなにそろえ、部分一致を判定する。濁点・半濁点の合成済み文字と結合形式を同一視し、半角長音は全角長音へそろえる。照合時はかなの基底文字と濁点・半濁点の種類を比較し、検索語に濁点・半濁点がある箇所だけ種類も一致させる。「めか」は「メガネ」と「メカ」に一致し、「めが」は「メガネ」に一致する。長音の有無、小書きかなの大小、数字や句読点の文字幅は区別する。検索欄とview stateは生の入力を保持する。完了modeでもProject名は検索しない。
+`task_name_filter`は日付別一覧、全件一覧、完了一覧で共有し、view stateへ保存する。各一覧の往復と`Invalidated`後、reload後も保持する。検索は3一覧で共通の純粋helperを使う。queryの前後空白を除外し、queryと元のtask名をUnicode小文字化して全角・半角カナをひらがなにそろえ、部分一致を判定する。濁点・半濁点の合成済み文字と結合形式を同一視し、半角長音は全角長音へそろえる。照合時はかなの基底文字と濁点・半濁点の種類を比較し、検索語に濁点・半濁点がある箇所だけ種類も一致させる。「めか」は「メガネ」と「メカ」に一致し、「めが」は「メガネ」に一致する。長音の有無、小書きかなの大小、数字や句読点の文字幅は区別する。検索欄とview stateは生の入力を保持する。完了modeでもProject名は検索しない。
 
-予定modeのtask列見出しは`タスク (N)`とし、選択中の日付別一覧または取得完了済みの全件一覧で検索に一致する予定を数える。実taskはtask ID、繰り返し予測はoccurrence keyを識別子とし、同じ予定の複数segmentを1件とする。全件では描画上限より後の一致行も数えるが、投影・描画は上限内だけに保つ。見出し全体を他の列と同じ左寄せの1行に保ち、空の操作列見出しを含む全列の見出しを行の高さへ伸ばして下罫線を揃える。検索一致が0件でもtable見出しと空結果案内を表示し、全件の取得中・失敗・無効化中はtableと件数を表示しない。件数のためのserver通信や保存項目は追加しない。
+予定modeのtask列見出しは`タスク (N)`とし、選択中の日付別一覧または取得完了済みの全件一覧で検索に一致する予定を数える。実taskはtask ID、繰り返し予測はoccurrence keyを識別子とし、同じ予定の複数segmentを1件とする。全件では検索に一致した行をすべて表示する。見出し全体を他の列と同じ左寄せの1行に保ち、空の操作列見出しを含む全列の見出しを行の高さへ伸ばして下罫線を揃える。検索一致が0件でもtable見出しと空結果案内を表示し、全件の取得中・失敗・無効化中はtableと件数を表示しない。件数のためのserver通信や保存項目は追加しない。
 
 ### 6.2 経過時間
 
@@ -785,7 +784,7 @@ SSR初期HTMLとbrowser側のhydration前表示は、同じ非blockingな復元s
 - 日付入力は「全て」選択中も表示する。`M/D`と`YYYY/M/D`を受け、Enterと内包する「→」buttonのどちらでも送信する。空または空白だけなら何もせず、不正入力は`aria-invalid`と説明要素でfieldに関連付けたerrorを表示する。妥当な入力は`YYYY/M/D`へ正規化し、日付buttonを選択した場合は入力とerrorを消去する。編集結果はview stateへ保存してreload後も復元し、妥当な送信だけ既存の日付選択経路へ正規化済み`YYYY-MM-DD`を渡して日付別選択へ切り替える。
 - task名検索文字列は日付別と「全て」で共有してview stateへ保存し、日付・tab切替とreloadで維持する。一覧からセッションをlocalStorageへ追加できた場合だけ共有検索文字列を空へ戻し、選択日と日付入力は維持する。追加の保存失敗、重複、rank非0、持ち歩きロックによる拒否時は検索文字列も維持する。
 - 入力の前後空白を除外して小文字化し、task名を小文字化した文字列への部分一致で取得済みrowを即時に絞り込む。空または空白だけなら全rowを表示し、Unicode正規化と全角・半角変換は行わない。同一occurrenceの複数segmentは一致する全rowを残し、新しい日付のresponseにも保持中の条件を適用する。
-- 全件検索は日付別検索と共有する文字列と同じ純粋helperを使い、取得完了時だけ表示する。両一覧の往復、全件無効化後、reload後も文字列を維持する。どちらの一覧で検索入力またはclearしても描画上限を500へ戻し、絞り込み後の先頭500行だけを描画する。「さらに表示」で500行ずつ上限を増やす。
+- 全件検索は日付別検索と共有する文字列と同じ純粋helperを使い、取得完了時だけ表示する。両一覧の往復、全件無効化後、reload後も文字列を維持する。一致する全行を描画し、検索をclearすると取得済みの全行を描画する。
 - 生の入力が空でない間だけ「×」のclear buttonを表示し、`aria-label`を「検索文字列をクリア」とする。検索欄は`min-width: 0`で残り幅へ伸縮させる。高さとclear buttonは通常36px、coarse pointerでは44pxとし、タッチ時の入力文字は16pxにする。clear buttonは検索欄右端へ絶対配置して内包し、入力にはbutton幅の右paddingを常時確保する。曜日・操作領域・table間は8pxにする。clearは検索文字列を空にして全rowを再表示し、DOMから消えるclear buttonにあったkeyboard focusを検索欄へ戻す。検索条件が空でなく一致rowが0件なら、tableの代わりに`role=status`で「一致するタスクがありません。」と表示する。
 - 検索入力とclearはclient component内だけで処理し、server通信、task更新を行わない。共有検索文字列をview stateとしてlocalStorageへ保存する。持ち歩きロック中と背景更新中も利用できるが、通常通信中overlayの`inert`はほかの背面操作と同様に適用する。
 - 「予定」「完了」と同じ行の右端に44px幅の歯車を置く。行の高さは既存のsegmented controlと同じとする。歯車で開く設定内では「表示時刻」を小さな見出しとし、区切り線の下で「端末に合わせる」「日本時間」「タイムゾーンを選ぶ…」を選択できる。地域はbrowserが提供するIANA IDから検索し、台湾(Asia/Taipei)、主要都市、UTCを候補として表示する。設定は`schronu_web.display_timezone.v1`に保存する。未設定・無効値は端末のtimezoneへfallbackし、端末設定が取得できない場合は日本時間を使用する。切り替えはbrowser内で即時に適用し、下部tab、一覧日付、server操作に影響しない。日本時間以外では一覧に日付の基準と表示timezoneを明示する。
@@ -803,7 +802,7 @@ SSR初期HTMLとbrowser側のhydration前表示は、同じ非blockingな復元s
 - 持ち歩きロックの一時許可中に一覧からの追加成功で件数が0件から1件になった場合は、セッションtabへの切替とともに即時再ロックする。
 - `work_sessions`に同一UUIDがあれば、そのUUIDの全rowでbuttonをdisabledにする。全幅で追加済みを「✓」で示し、ARIA labelも追加済みであることを表す。
 - 全件一覧ではoccurrence identity(actualは`task_id`、projectedは`occurrence_key`)と`schedule_date`、`segment_index`を組み合わせてrow keyとし、同一occurrenceの複数segmentを個別に描画する。予定列は`YYYY/MM/DD(曜)`とする。葉行の操作cellには「＋/✓」だけを置き、先送りを描画しない。親行はclick listenerのない空の操作cellとする。
-- 全件一覧はtask名検索に一致したserver順の表示対象task/occurrence行から表示上限内の行を先頭から投影する。その隣接行に付与された`schedule_date`差が2日以上なら、差から1を引いたlogical date数を「N日間の空き時間」として後続行の直前へ表示する。差が1日なら後続行の上へ文言と追加rowを持たない全幅2pxの境界線を表示する。検索不一致のtask/occurrenceの日付は差分へ含めず、同日、不正日付、非昇順では不正な区切りを表示しない。空き行と境界線は500件の行表示上限、cursor、`segment_index`に含めず、「さらに表示」で上限が増えたときは取得済み行の先頭から再投影する。
+- 全件一覧はtask名検索に一致したserver順の表示対象task/occurrenceの全行を投影する。その隣接行に付与された`schedule_date`差が2日以上なら、差から1を引いたlogical date数を「N日間の空き時間」として後続行の直前へ表示する。差が1日なら後続行の上へ文言と追加rowを持たない全幅2pxの境界線を表示する。検索不一致のtask/occurrenceの日付は差分へ含めず、同日、不正日付、非昇順では不正な区切りを表示しない。空き行と境界線はtask件数、cursor、`segment_index`に含めない。
 - 日付別一覧はtrim後のtask名検索文字列が空でない間、分単位の空き行を描画しない。全件一覧は検索文字列の有無にかかわらず、projection済みの日単位の空き行とlogical date境界線を描画する。
 - 4種類のセッション終了成功後は選択中、または未選択なら最新snapshotのlogical dateをactive modeで再取得し、表示中の一覧をresponse全体で置換する。完了modeでは完了直後のtaskが新しい完了rowとして現れる。
 - 完了成功response受理時点でin-flightのactive一覧requestを無効化する。その後に到着した無効化済みrequest、および異なるmodeのresponseは適用しない。完了成功response後に開始した再取得と、さらに後から利用者が明示した日付取得は通常どおり適用する。
@@ -857,7 +856,7 @@ SSR初期HTMLとbrowser側のhydration前表示は、同じ非blockingな復元s
 | 日付button・日付入力 | active modeに応じて`list_tasks`または`list_completed_tasks`。読込終了後に`load_band` | なし | 入力文字列をview stateへ保存 | responseのrowへ置換 | なし |
 | 「全て」button | `list_all_tasks(cursor: None)`と全継続page。全page終了または途中失敗後に`load_band` | なし | なし | 全page成功時だけ一時bufferから置換。途中失敗は非公開 | なし |
 | 全件取得の再試行・更新 | `list_all_tasks(cursor: None)`から再開。全page終了または途中失敗後に`load_band` | なし | なし | 成功時だけ置換。全件検索は維持 | なし |
-| 全件検索・「さらに表示」 | なし | なし | 検索編集でview stateを保存 | client内の絞り込みと500行単位の描画上限だけを変更 | なし |
+| 全件検索 | なし | なし | 検索編集でview stateを保存 | client内で検索に一致する全行を表示 | なし |
 | 自動セッション | `auto_session`。読込終了後に`load_band` | なし | session追加 | なし | なし |
 | 一覧の「セッション」 | なし | なし | session追加 | 追加成功後にセッションtabへ切替 | なし |
 | 一覧の「先送り」 | `Normal`は即時、`DeadlineLimited`と`RoutinePeriod`は行内確認後に表示日・期待plan全体付きで`safety marker`を保存して`defer_task`。成功または`defer_plan_changed`後に`list_tasks`。読込終了後に`load_band` | 表示日と現在日の遅い方の翌日06:00を希望先とし、期限余裕に応じて通常延期、期限上限への短縮、次周期移動を選択 | 確認表示とキャンセルは一時UI stateだけを変更。送信前marker設定、確定応答後marker解除 | 成功応答時に同一taskの全segmentを除去して保存し、選択日の一覧を再取得。plan変更時は除去せず再取得。検索と日付入力を維持 | なし |
@@ -878,9 +877,9 @@ SSR初期HTMLとbrowser側のhydration前表示は、同じ非blockingな復元s
 
 ### オフライン利用
 
-セッションタブを選んだときだけ、画面上部に「オフライン利用」、保存時点、未送信件数、「同期」ボタンを描画する。進行中のセッションが0件でも同期できる。
+オフライン画面の全タブではページ背景を `#f0ebf7` にする。一覧の「予定」「完了」の歯車内に「オフライン利用」、保存時点 (JST)、未送信件数を表示し、「オフラインで使う」の位置で「同期」を提供する。進行中のセッションや未送信の記録が0件でも同期でき、持ち歩きロック中と処理中は同期を無効にする。処理中のラベルは「処理中…」とする。歯車は一覧に重ね、セッション上部に同期欄を置かない。余裕時間・睡眠時間の推定基準日は既存ラベルと同じ行に表示する。
 
-オフラインの予定一覧は通常画面の日付別一覧と行の表示処理を共有する。日付切替、検索、標準偏差順、タイムゾーン選択は端末内で行い、「全て」「先送り」「作成」は無効表示とする。各日付の予定から、端末に保存済みの完了タスクIDに一致する実タスク行を除いてから、行間の空き時間、検索結果、件数を求める。繰返の見込み行は表示する。表示中のタスクに競合がある場合と、競合を破棄して再取得を待つ場合は、行の操作欄に「要確認」を表示する。完了タスクを含む競合の詳細は「要確認」欄に表示する。同期結果は画面下部に2.5秒間表示し、タブ移動や入力を妨げない。
+オフラインの予定一覧は通常画面の日付別一覧と行の表示処理を共有する。日付切替、検索、標準偏差順、タイムゾーン選択は端末内で行い、「先送り」「作成」は無効表示とする。「全て」は保存済み7日分の予定を日付順でまとめ、オンラインの全件一覧と同じ日付表示、空き日と日付境界、標準偏差順、検索、重複を除いた件数の計算を使う。日付ボタン、有効な日付入力、負荷からの日付選択、「完了」への切替で全件選択を解除する。全件選択は端末の保存形式に含めない。各日付の予定から、端末に保存済みの完了タスクIDに一致する実タスク行を除いてから、行間の空き時間、検索結果、件数を求める。繰返の見込み行は表示する。表示中のタスクに競合がある場合と、競合を破棄して再取得を待つ場合は、行の操作欄に「要確認」を表示する。完了タスクを含む競合の詳細は「要確認」欄に表示する。同期結果は画面下部に2.5秒間表示し、タブ移動や入力を妨げない。
 
 オフラインの「完了」は端末に保存した完了操作1件につき1行、分割操作1回につき完了子1行を表示する。完了時刻の日本時間06:00で日を区切る。今日から7日前までの日付ボタンと日付入力、名前検索、表示タイムゾーン、時刻順切替は端末内で動作する。件数は検索後、実績合計は選択日の全行から求める。実績0秒はオンラインと同じく完了時の見積に置き換える。分割子は同期前には操作IDで区別し、タスクIDのコピーは実IDのある行だけに表示する。
 
@@ -960,7 +959,7 @@ server操作ごとに`operation_now`は1回だけ取得し、経過秒算出、�
 - 共有segment metadata: `get_schedule`の対応順を保つlogical date、06:00境界、`rank == 0`だけを葉とする判定を固定し、CLI「全」、日付別Web、全件Webが共通helperを使用することを検証する。
 - 全件read model: 全表示対象task/occurrence segmentとの1対1対応、順序、連続index、同一occurrenceの複数segment、親子、Pending葉、締切label・超過、500/501境界を実repository経路で検証する。
 - 全件snapshot: 継続pageでrepositoryを再読込せず同じsnapshotを返すこと、欠落・重複のない全page、最終解放、8個上限のFIFO eviction、cursorの形式・境界・skip・replay・範囲・失効を検証する。
-- 性能測定は契約testと分離し、501 segmentと2万segment相当のfixtureでschedule生成、先頭page、全page、serialized byte数、検索、500行projection、500行Dioxus描画を個別に記録する。
+- 性能測定は契約testと分離し、501 segmentと2万segment相当のfixtureでschedule生成、先頭page、全page、serialized byte数、検索、全行projection、全行Dioxus描画を個別に記録する。
 
 ### 11.2 CLI互換性
 
@@ -1002,7 +1001,7 @@ server操作ごとに`operation_now`は1回だけ取得し、経過秒算出、�
 - actionとresponseの製品orchestrator経路で、最後のsession削除成功時だけセッションtabから一覧tabへ移ることを検証する。複数session、server失敗、localStorage削除失敗、他tab表示中では遷移しないことも固定する。
 - 全件状態の未取得、取得中、取得済み、取得失敗、無効状態を検証する。page連結中は公開せず、最終成功でだけ原子的に公開し、途中失敗時にbufferを破棄してretryが`cursor: None`から始まることを固定する。
 - request IDとcursorが一致しないstale response、mutation成功後の遅延responseを無視し、record・complete・defer成功だけが無効化することを検証する。localのセッション追加、破棄、再開では無効化しないことも固定する。
-- 全件取得中にtabと日付別へ移動してもpage取得が継続し、完了後の再選択がserver effectを生成しないことを検証する。reloadでは日付別選択日と共有検索を復元し、全件選択・行・描画上限を復元しないことを確認する。
+- 全件取得中にtabと日付別へ移動してもpage取得が継続し、完了後の再選択がserver effectを生成しないことを検証する。reloadでは日付別選択日と共有検索を復元し、全件選択・行を復元しないことを確認する。
 
 ### 11.5 UI and integration
 
@@ -1018,11 +1017,11 @@ server操作ごとに`operation_now`は1回だけ取得し、経過秒算出、�
 - 現在logical dateの完了集計は、Todo/Pending、同一taskの複数segment、実績0秒、予定外task、overflowをapplication testで確認する。CLI/Webでは「進行中」の秒精度表示と、過去・未来日での非表示を確認する。
 - 正規化の単体testは全角・半角カナ、濁点・半濁点の結合形式、長音、漢字・数字・句読点を含む入力の変換結果を確認する。照合の単体testは濁点・半濁点の省略と明示が混在する検索語を確認する。3一覧の検索testはひらがな、全角カナ、半角カナによる一致と濁点省略時の一致を確認する。一覧検索は日本語の部分一致、ASCII大小無視、前後空白、空白だけ、不一致、同一taskの複数segmentをcomponent testで確認する。検索欄が日付buttonとtableの間にあること、入力callback、入力中だけのclear button、clear callback、空結果のstatus、非表示rowの操作listener不在を確認する。keyboardでclearした後に検索欄へfocusが戻ることをbrowserで確認する。
 - 分割task表示はapplication層の共通関数で分割判定、秒から分への切り上げ、`<segment分/total分>task名`の生成を固定する。日付別・全件のserver rowが生成済み表示名を運び、clientが無加工で表示すること、旧payloadは正規task名へfallbackすること、検索・セッション・先送り操作は正規task名を維持することをcontract testで確認する。
-- 日付別は今日の先頭空き、task間の1分・秒端数・1分未満、重複segment、未来日の先頭非表示、末尾非表示をprojection testで確認する。全件は同日、翌日、1日以上の空き、複数日、不正日付、非昇順、検索不一致taskを挟んだ日付差、500/501件境界と再投影を確認する。日付別は検索中の分単位空き行非表示、全件は検索中の日単位空き行と境界線表示をcomponent testで固定し、4列結合と非操作性を維持する。
+- 日付別は今日の先頭空き、task間の1分・秒端数・1分未満、重複segment、未来日の先頭非表示、末尾非表示をprojection testで確認する。全件は同日、翌日、1日以上の空き、複数日、不正日付、非昇順、検索不一致taskを挟んだ日付差、501行以上での日付差投影を確認する。日付別は検索中の分単位空き行非表示、全件は検索中の日単位空き行と境界線表示をcomponent testで固定し、4列結合と非操作性を維持する。
 - storage version 3でactive modeとtaggedな予定・完了一覧、空成功、選択tab、共有検索文字列、日付入力がround-tripすることを確認する。version 2は予定modeへ移行し、version 1・未知version・破損値を復元しないこと、保存済み完了modeがbootstrap後に同じ日を`list_completed_tasks`で背景更新することを確認する。「全て」の行・cursor・選択は復元しない。
 - 「全て」が曜日button群の先頭にあり、未取得、取得中、失敗と再試行、無効化後の自動再取得待ちと自動再取得、取得済みを製品orchestratorと`ListView`経路で確認する。取得中も日付入力が存在し、送信で日付別へ移ること、全件通信が全面overlayを出さないことを固定する。
-- 共有検索の前後空白、Unicode小文字化、部分一致、空検索、日付別・全件の往復、無効化後とreload後の保持を確認する。どちらの一覧で検索を変更しても描画上限が500へ戻り、「さらに表示」で500ずつ増えることを確認する。
-- 全件tableは500行だけを段階描画し、`segment_index`をkeyにすること、予定を`YYYY/MM/DD(曜)`で表示すること、親の空操作cell、葉のセッション追加だけ、同一UUID全segmentの追加済み表示を確認する。
+- 共有検索の前後空白、Unicode小文字化、部分一致、空検索、日付別・全件の往復、無効化後とreload後の保持を確認する。検索中も解除後も描画上限がかからないことを確認する。
+- 全件tableは取得完了後に一致する全行を描画し、`segment_index`をkeyにすること、予定を`YYYY/MM/DD(曜)`で表示すること、親の空操作cell、葉のセッション追加だけ、同一UUID全segmentの追加済み表示を確認する。
 - 一覧は320px、360px、412px (Pixel 7 Pro)、46rem、1024pxで確認する。全幅で操作、予定、標準偏差、taskの順、可視header、32px以上の1行row、左端の各幅44pxの「＋/✓」と「→」、日付別のrank非0の実taskでは左44pxを空けた右側の先送りと全件のrank非0の空cell、固定された日付付き予定と締切色、task名cellだけの横scrollを確認する。長いtask名と複数segmentでもtask名cellの縦scrollbarとviewport全体の横scrollが発生しないことを確認する。
 - 標準幅では全件tableの`44px 8.25rem 60px minmax(0, 1fr)`と日付別tableの`88px 6rem 60px minmax(0, 1fr)`をCSS contract testで固定し、task名cell内の横scrollだけを許可することを確認する。
 - 320px、360px、544px、1024px幅で日付欄と検索を1行に配置し、日付欄は通常154px幅、coarse pointerでは162px幅となることをCSS contract testとbrowserで確認する。日付入力・内包する「→」button・検索欄とclear buttonは通常36px、coarse pointerでは44pxとし、`2026/11/07`が読め、検索入力中と日付error時にも重なりやpage横scrollがないことを確認する。検索clearの表示で欄の幅が変わらず、日付errorが入力行の下へ全幅表示されることを確認する。「→」の中央揃え、日付buttonの高さ36pxと横スクロール、34rem以下のbuffer圧縮を維持する。
@@ -1087,7 +1086,7 @@ server操作ごとに`operation_now`は1回だけ取得し、経過秒算出、�
 
 `set_repetition_skip`は`source_task_id`、`deadline_epoch_ms`、`expected_first_deadline_epoch_ms`、`expected_generation_token`、`skipped`を受ける。締切基準は`deadline_epoch_ms`、完了日基準の追加は`expected_first_deadline_epoch_ms`を指定し、完了日基準の取り消しは両日時をnullにする。serverはstorage lock内で最新repositoryとscheduleを読み、生成元の基準と指定回の存在を検証してtransaction保存する。同じ設定への更新はno-opとし、消費済み予約の古いrequestは期待する最初の回または生成tokenの不一致で拒否する。生成tokenには生成元の最後の子UUIDを使い、別の実体回を完了した場合も新しい子の追加を検出する。
 
-見込み行の44pxの「⋯」は行内確認を開く。確認groupへfocusを移し、日時指定または完了日から次回を1回飛ばす意味を示す。共通の変更guardをbuttonと確定handlerの両方に適用する。読み上げ名はタスク名と「見込みの操作」を含める。「スキップ設定」の開閉buttonは保存済み設定が1件以上ある場合だけ表示する。検索欄の下へ右寄せし、枠と背景なし、0.75rem、通常weight、muted色とする。touch時の高さ44pxとfocus表示を維持し、最後の設定を取り消すとbuttonと設定欄を非表示にする。設定欄には生成元名、表示timezoneでの例外日時または次回予約、取り消しbuttonを表示する。実task行の「＋」「→」は既存の操作を使う。
+見込み行の44pxの「⋯」は行内確認を開く。確認groupへfocusを移し、日時指定または完了日から次回を1回飛ばす意味を示す。共通の変更guardをbuttonと確定handlerの両方に適用する。読み上げ名はタスク名と「見込みの操作」を含める。保存済み設定が1件以上ある場合、オンラインの予定一覧の歯車メニューに「スキップ設定 (N)」の開閉buttonを表示する。日付別と全件一覧で共用する。メニューと内訳は一覧の上に重ね、設定が多い場合はメニュー内を縦scrollする。touch時の高さ44pxとfocus表示を維持し、最後の設定を取り消すとbuttonと設定欄を非表示にする。設定欄には生成元名、表示timezoneでの例外日時または次回予約、取り消しbuttonを表示する。実task行の「＋」「→」は既存の操作を使う。
 
 clientはrequest IDとmutation safety markerを持って1回送信し、成功後は対象回の古い予測行を除外し、保存成功した設定をmemoryへ反映して古い負荷応答を無効化し、既存の一覧・全件・負荷の再取得経路へ接続する。結果不明は共通の手動確認へ移す。締切例外は保存されたまま実生成と見込みの両方で除外し、完了日基準の予約は次回タスク生成と同じ保存で消費する。
 

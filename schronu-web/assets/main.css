@@ -966,6 +966,9 @@ button:disabled {
     inset-block-start: calc(100% + 0.25rem);
     inset-inline-end: 0;
     width: min(18rem, calc(100vw - 1rem));
+    max-block-size: min(24rem, 60dvh);
+    overflow: auto;
+    overscroll-behavior: contain;
     padding: 0.35rem;
     border: 1px solid var(--line);
     border-radius: 0.65rem;
@@ -1437,11 +1440,6 @@ button:disabled {
 
 .all-tasks-status p {
     margin: 0 0 0.5rem;
-}
-
-.all-tasks-more {
-    width: 100%;
-    min-height: 36px;
 }
 
 .task-table thead tr {
@@ -2689,32 +2687,22 @@ button.task-id-copy:focus-visible {
     display: none;
 }
 
-.offline-status {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-    margin-bottom: 0.75rem;
+body:has(.offline-shell) {
+    --page: #f0ebf7;
 }
 
-.offline-status span {
+.offline-menu-status {
+    border-top: 1px solid var(--line);
+}
+
+.offline-menu-status span {
     display: block;
     color: var(--muted);
     font-size: 0.8rem;
 }
 
-.offline-period {
-    margin: 0.5rem 0;
-    color: var(--muted);
-    font-size: 0.9rem;
-}
-
 .offline-conflicts {
     overflow-wrap: anywhere;
-}
-
-.offline-status button {
-    flex-shrink: 0;
 }
 
 .session-cell .task-skip-menu {
@@ -2727,22 +2715,16 @@ button.task-id-copy:focus-visible {
 }
 
 .skip-settings {
-    margin: 0.25rem 0;
+    margin-block: 0.25rem;
+    border-top: 1px solid var(--line);
 }
 
-.skip-settings-toggle {
-    display: block;
-    margin-left: auto;
-    padding: 0.35rem 0;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    color: var(--muted);
-    font-size: 0.75rem;
-    font-weight: 400;
+.skip-settings .skip-settings-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
 }
 
-.skip-settings-panel,
 .task-skip-confirmation {
     display: grid;
     gap: 0.75rem;
@@ -2756,23 +2738,35 @@ button.task-id-copy:focus-visible {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 0.75rem;
+    gap: 0.5rem;
+    padding: 0.5rem 0.35rem;
+    border-top: 1px solid var(--line);
     overflow-wrap: anywhere;
 }
 
-.skip-setting p,
+.skip-setting > div {
+    min-width: 0;
+    font-size: 0.85rem;
+}
+
+.skip-setting p {
+    padding: 0.2rem 0 0;
+    color: var(--muted);
+    font-size: 0.75rem;
+}
+
+.skip-setting button {
+    width: auto;
+    flex-shrink: 0;
+}
+
 .task-skip-confirmation p {
     margin: 0;
     font-size: 0.85rem;
 }
 
-.skip-setting button {
-    flex-shrink: 0;
-}
-
 @media (pointer: coarse) {
     .session-cell .task-skip-menu,
-    .skip-settings button,
     .task-skip-confirmation button {
         min-height: 44px;
     }

@@ -188,29 +188,6 @@ fn 検索語は日付別とallで共有しreload後も復元する() {
 }
 
 #[test]
-fn 検索語変更は選択中の一覧にかかわらずall表示上限を500へ戻す() {
-    let storage = MemoryStorage::default();
-    let mut orchestrator = ComponentOrchestrator::new();
-    let _ = orchestrator.mount(&storage, 0);
-    let _ = orchestrator.action(&storage, 0, ComponentAction::SelectAllTasks);
-
-    assert_eq!(orchestrator.all_tasks_visible_limit(), 500);
-    orchestrator.show_more_all_tasks();
-    assert_eq!(orchestrator.all_tasks_visible_limit(), 1_000);
-    orchestrator.edit_task_name_filter(&storage, "設計".to_owned());
-    assert_eq!(orchestrator.all_tasks_visible_limit(), 500);
-
-    orchestrator.show_more_all_tasks();
-    let _ = orchestrator.action(
-        &storage,
-        0,
-        ComponentAction::SelectDate("2026-09-06".to_owned()),
-    );
-    orchestrator.edit_task_name_filter(&storage, "実装".to_owned());
-    assert_eq!(orchestrator.all_tasks_visible_limit(), 500);
-}
-
-#[test]
 fn all選択中は製品orchestratorの全日付buttonを非選択にする() {
     let storage = MemoryStorage::default();
     let mut orchestrator = ComponentOrchestrator::new();
@@ -245,8 +222,6 @@ fn allからsession追加成功した時だけ共有検索語をclearする() {
     orchestrator.edit_task_name_filter(&storage, "date filter".to_owned());
     let _ = orchestrator.action(&storage, 0, ComponentAction::SelectAllTasks);
     orchestrator.edit_task_name_filter(&storage, "all filter".to_owned());
-    orchestrator.show_more_all_tasks();
-    assert_eq!(orchestrator.all_tasks_visible_limit(), 1_000);
 
     let _ = orchestrator.start_session_from_list(
         &storage,
@@ -264,7 +239,6 @@ fn allからsession追加成功した時だけ共有検索語をclearする() {
     );
     assert_eq!(orchestrator.state().unwrap().sessions().len(), 1);
     assert_eq!(orchestrator.task_name_filter(), "");
-    assert_eq!(orchestrator.all_tasks_visible_limit(), 500);
     assert_eq!(
         orchestrator.state().unwrap().active_tab(),
         ActiveTab::Session
@@ -312,13 +286,11 @@ fn allからsession追加が重複で拒否された時は共有検索語を保�
     );
     let _ = orchestrator.action(&storage, 0, ComponentAction::SelectAllTasks);
     orchestrator.edit_task_name_filter(&storage, "all filter".to_owned());
-    orchestrator.show_more_all_tasks();
 
     let _ = orchestrator.start_session_from_list(&storage, 0, task, true);
 
     assert_eq!(orchestrator.state().unwrap().sessions().len(), 1);
     assert_eq!(orchestrator.task_name_filter(), "all filter");
-    assert_eq!(orchestrator.all_tasks_visible_limit(), 1_000);
     let _ = orchestrator.action(
         &storage,
         0,
@@ -479,7 +451,7 @@ fn all検索後は一致taskだけから日付区切りを再計算する() {
 }
 
 #[test]
-fn all行の区切りはtask件数上限に含めずさらに表示で先頭から再投影する() {
+fn 限定投影では日付区切りをtask件数に含めない() {
     use crate::client::view_projection::project_visible_all_task_rows;
 
     let mut rows = (0..501)

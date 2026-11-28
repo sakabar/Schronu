@@ -161,11 +161,25 @@ fn supported_zones() -> Option<Array> {
         .ok()
 }
 
+#[derive(Clone, PartialEq)]
+pub(in crate::app) enum OfflineMenuAction {
+    Prepare {
+        blocked: bool,
+    },
+    Sync {
+        blocked: bool,
+        busy: bool,
+        saved: String,
+        pending: usize,
+    },
+}
+
 #[component]
 pub(in crate::app) fn DisplayTimezoneSettings(
     mut timezone: Signal<DisplayTimezone>,
-    offline_blocked: bool,
-    on_prepare: EventHandler<()>,
+    offline_action: OfflineMenuAction,
+    on_offline_action: EventHandler<()>,
+    skip_settings: Option<Element>,
 ) -> Element {
     let mut choosing_city = use_signal(|| false);
     let mut query = use_signal(String::new);
@@ -244,8 +258,8 @@ pub(in crate::app) fn DisplayTimezoneSettings(
             summary { aria_label: "設定", title: "設定",
                 span { aria_hidden: "true", "⚙" }
             }
-            section { class: "display-timezone-menu", aria_labelledby: "display-timezone-heading",
-                h2 { id: "display-timezone-heading", "表示時刻" }
+            section { class: "display-timezone-menu", aria_label: "一覧の設定",
+                h2 { "表示時刻" }
                 button {
                     r#type: "button",
                     aria_pressed: uses_device,
@@ -301,14 +315,29 @@ pub(in crate::app) fn DisplayTimezoneSettings(
                 if let Some(error) = error() {
                     p { class: "display-timezone-error", role: "alert", "{error}" }
                 }
-                button {
-                    r#type: "button",
-                    disabled: offline_blocked,
-                    onclick: move |_| {
-                        close_settings();
-                        on_prepare.call(());
+                if let Some(settings) = skip_settings { {settings} }
+                match offline_action {
+                    OfflineMenuAction::Prepare { blocked } => rsx! {
+                        button {
+                            r#type: "button", disabled: blocked,
+                            onclick: move |_| if !blocked {
+                                close_settings();
+                                on_offline_action.call(());
+                            },
+                            "オフラインで使う"
+                        }
                     },
-                    "オフラインで使う"
+                    OfflineMenuAction::Sync { blocked, busy, saved, pending } => rsx! {
+                        p { class: "offline-menu-status",
+                            strong { "オフライン利用" }
+                            span { "保存時点 {saved} JST・未送信{pending}件" }
+                        }
+                        button {
+                            class: "offline-sync", r#type: "button", disabled: blocked,
+                            onclick: move |_| if !blocked { on_offline_action.call(()) },
+                            if busy { "処理中…" } else { "同期" }
+                        }
+                    },
                 }
             }
         }

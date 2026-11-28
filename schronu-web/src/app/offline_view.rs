@@ -1,7 +1,5 @@
 use super::carry_lock_view::{CarryLockBar, CarryLockViewModel};
-use super::component::{
-    BufferPanel, DisplayTimezone, NavigationTabs, TimeDisplayMode, TIME_DISPLAY_MODE,
-};
+use super::component::{BufferPanel, DisplayTimezone, NavigationTabs, OfflineMenuAction};
 use super::component_models::{browser_monotonic_now_ms, browser_now_epoch_ms};
 use super::load_view::LoadView;
 use super::long_press_browser::BrowserLongPressScheduler;
@@ -11,7 +9,7 @@ use super::task_name::display_task_name;
 use crate::client::carry_lock::{load_carry_lock, CarryLockMode};
 use crate::client::local_time::JAPAN_UTC_OFFSET_MINUTES;
 use crate::client::offline::{format_at_offset, format_jst, OfflineState};
-use crate::client::state::ActiveTab;
+use crate::client::state::{ActiveTab, ListSelection};
 use crate::client::time_model::session_timing;
 use crate::client::view_projection::project_session_card;
 use crate::client::work_sessions::BrowserLocalStorage;
@@ -76,6 +74,11 @@ pub(super) fn OfflineView(
         }
     });
     let mut selected_date = use_signal(|| state.bundle.snapshot.logical_date.clone());
+    let mut list_selection = use_signal(|| ListSelection::Date);
+    let select_date = use_callback(move |date: String| {
+        selected_date.set(date);
+        list_selection.set(ListSelection::Date);
+    });
     let completed_ascending = use_signal(|| false);
     let mut filter = use_signal(String::new);
     let mut today = use_signal(|| OfflineState::current_logical_date(browser_now_epoch_ms()));
@@ -151,18 +154,6 @@ pub(super) fn OfflineView(
     let pending = state.pending.len();
     rsx! {
         main { class: "shell offline-shell", id: "schronu-web-ready",
-            if tab() == ActiveTab::Session {
-                header { class: "offline-status",
-                    div {
-                        strong { "オフライン利用" }
-                        span { "保存時点 {saved} JST・未送信{pending}件" }
-                    }
-                    button { class: "primary-action", r#type: "button", disabled: blocked,
-                        onclick: move |_| if authorize.call(()) { on_sync.call(()) },
-                        if busy { "処理中…" } else { "同期" }
-                    }
-                }
-            }
             if let Some(error) = local_error() { p { class: "error", role: "alert", "{error}" } }
             if let Some(error) = lock_warning { p { class: "error", role: "alert", "{error}" } }
             if !state.conflicts.is_empty() {
@@ -178,8 +169,10 @@ pub(super) fn OfflineView(
                 }
                 Sessions { state: state.clone(), zone: zone.clone(), offset_at, blocked, on_action }
             } else if tab() == ActiveTab::List {
-                Schedule { state: state.clone(), date: selected_date(), filter, completed_ascending, timezone, today: today(), blocked, on_action,
-                    on_select: move |date| selected_date.set(date),
+                Schedule { state: state.clone(), date: selected_date(), list_selection, filter, completed_ascending, timezone, today: today(), blocked, on_action,
+                    on_select: select_date,
+                    offline_action: OfflineMenuAction::Sync { blocked, busy, saved, pending },
+                    on_sync: move |_| if authorize.call(()) { on_sync.call(()) },
                 }
             } else {
                 LoadView {
@@ -188,7 +181,7 @@ pub(super) fn OfflineView(
                     observed_at_epoch_ms: Some(state.bundle.snapshot.observed_at_epoch_ms),
                     loading: false, error: None, offline_last_schedule_date: last_date.clone(),
                     on_refresh: move |_| {},
-                    on_select_date: move |date| { selected_date.set(date); tab.set(ActiveTab::List); },
+                    on_select_date: move |date| { select_date.call(date); tab.set(ActiveTab::List); },
                 }
             }
             NavigationTabs { active_tab: tab(), create_disabled: true,
@@ -253,11 +246,13 @@ fn Sessions(
             card
         })
         .collect();
+    let estimate_basis = if state.prior_day_estimate(epoch) {
+        format!("前日以前の推定 ({date})")
+    } else {
+        format!("{date}の推定")
+    };
     rsx! {
-        if TIME_DISPLAY_MODE != TimeDisplayMode::Hidden {
-            p { class: "offline-period", if state.prior_day_estimate(epoch) { "前日以前の推定 ({date})" } else { "{date}の推定" } }
-            BufferPanel { value: Some(state.display_buffer_seconds(epoch)) }
-        }
+        BufferPanel { value: Some(state.display_buffer_seconds(epoch)), estimate_basis: Some(estimate_basis) }
         SessionView {
             sessions: cards, offline_sessions: details, global_blocked: blocked, mutations_locked: blocked,
             on_auto_session: move |_| {},
