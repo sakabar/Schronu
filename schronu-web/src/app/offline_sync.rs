@@ -277,6 +277,7 @@ mod tests {
             project_names: BTreeMap::new(),
             handoff_children: BTreeMap::new(),
             load: LoadData {
+                repetition_skip_sources: Vec::new(),
                 band_days: vec![],
                 routine_load: RoutineLoadReport {
                     start_date: "2026-01-01".into(),

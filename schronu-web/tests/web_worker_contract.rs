@@ -488,6 +488,7 @@ fn snapshot(observed_at_epoch_ms: i64) -> ServerSnapshot {
 
 fn load_data() -> LoadData {
     LoadData {
+        repetition_skip_sources: Vec::new(),
         band_days: Vec::new(),
         routine_load: RoutineLoadReport {
             start_date: "2026-09-05".to_owned(),

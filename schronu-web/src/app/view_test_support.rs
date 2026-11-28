@@ -1,6 +1,6 @@
 use std::{any::Any, rc::Rc, sync::Once};
 
-use dioxus::dioxus_core::{ElementId, Mutation};
+use dioxus::dioxus_core::{AttributeValue, ElementId, Mutation};
 use dioxus::html::SerializedMouseData;
 use dioxus::prelude::*;
 
@@ -72,4 +72,23 @@ fn ensure_event_converter() {
     EVENT_CONVERTER.call_once(|| {
         set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
     });
+}
+
+pub fn rebuild_with_click_listener_for_label(dom: &mut VirtualDom, label: &str) -> ElementId {
+    ensure_event_converter();
+    let edits = dom.rebuild_to_vec().edits;
+    let id = edits
+        .iter()
+        .find_map(|edit| match edit {
+            Mutation::SetAttribute {
+                name: "aria-label",
+                value: AttributeValue::Text(value),
+                id,
+                ..
+            } if value == label => Some(*id),
+            _ => None,
+        })
+        .expect("labelled control must exist");
+    assert!(edits.iter().any(|edit| matches!(edit, Mutation::NewEventListener { name, id: listener } if name == "click" && *listener == id)));
+    id
 }

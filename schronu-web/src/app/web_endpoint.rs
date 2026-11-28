@@ -146,6 +146,18 @@ pub async fn auto_session(
     unreachable!("server function body only runs on the server")
 }
 
+#[server(endpoint = "web_set_repetition_skip")]
+pub async fn set_repetition_skip(
+    request: crate::RepetitionSkipRequest,
+) -> Result<WebOperationResult<ServerSnapshot>, ServerFnError> {
+    #[cfg(feature = "server")]
+    {
+        Ok(extract_worker().await?.set_repetition_skip(request).await)
+    }
+    #[cfg(not(feature = "server"))]
+    unreachable!("server function body only runs on the server")
+}
+
 #[server(endpoint = "web_defer_task")]
 pub async fn defer_task(
     request: DeferTaskRequest,
@@ -549,6 +561,7 @@ mod tests {
             Ok(WebSuccess {
                 snapshot: snapshot(),
                 data: LoadData {
+                    repetition_skip_sources: Vec::new(),
                     band_days: Vec::new(),
                     routine_load: RoutineLoadReport {
                         start_date: "2026-09-05".to_owned(),

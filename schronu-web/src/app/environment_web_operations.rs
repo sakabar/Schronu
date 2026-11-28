@@ -241,6 +241,35 @@ impl<C: Clock> WebOperations for EnvironmentWebOperations<C> {
             .map_err(Into::into)
     }
 
+    fn set_repetition_skip(
+        &mut self,
+        request: crate::RepetitionSkipRequest,
+    ) -> Result<ServerSnapshot, WebError> {
+        let source = Uuid::parse_str(&request.source_task_id).map_err(|_| invalid_input_error())?;
+        let datetime = |ms| {
+            DateTime::from_timestamp_millis(ms)
+                .map(|value| value.with_timezone(&Local))
+                .ok_or_else(invalid_input_error)
+        };
+        let deadline = request.deadline_epoch_ms.map(datetime).transpose()?;
+        let expected = request
+            .expected_first_deadline_epoch_ms
+            .map(datetime)
+            .transpose()?;
+        let now = self.clock.now();
+        self.service()?
+            .set_repetition_skip_at(
+                now,
+                source,
+                deadline,
+                expected,
+                request.expected_generation_token,
+                request.skipped,
+            )
+            .map(Into::into)
+            .map_err(Into::into)
+    }
+
     fn defer_task(&mut self, request: DeferTaskRequest) -> Result<ServerSnapshot, WebError> {
         let operation_now = self.clock.now();
         self.service()?
@@ -589,6 +618,19 @@ impl ConvertData for LoadDataDto {
 
     fn convert(self) -> Self::Output {
         LoadData {
+            repetition_skip_sources: self
+                .repetition_skip_sources
+                .into_iter()
+                .map(|source| crate::RepetitionSkipSource {
+                    source_task_id: source.source_task_id,
+                    source_name: source.source_name,
+                    generation_token: source.generation_token,
+                    completion_anchor: source.completion_anchor,
+                    skipped_deadline_epoch_ms: source.skipped_deadline_epoch_ms,
+                    skip_next_occurrence: source.skip_next_occurrence,
+                    first_projected_deadline_epoch_ms: source.first_projected_deadline_epoch_ms,
+                })
+                .collect(),
             band_days: self.band_days.into_iter().map(Into::into).collect(),
             routine_load: self.routine_load.into(),
         }

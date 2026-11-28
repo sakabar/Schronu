@@ -10,6 +10,12 @@ use crate::{
 use dioxus::prelude::ServerFnError;
 
 pub(crate) trait WebGateway {
+    async fn set_repetition_skip(
+        &self,
+        _request: crate::RepetitionSkipRequest,
+    ) -> Result<Result<ServerSnapshot, WebError>, ServerFnError> {
+        unreachable!("set_repetition_skip is not implemented by this test gateway")
+    }
     async fn create_task(
         &self,
         _request: CreateTaskRequest,
@@ -70,6 +76,12 @@ pub(crate) struct ServerFunctionGateway;
 
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 impl WebGateway for ServerFunctionGateway {
+    async fn set_repetition_skip(
+        &self,
+        request: crate::RepetitionSkipRequest,
+    ) -> Result<Result<ServerSnapshot, WebError>, ServerFnError> {
+        super::set_repetition_skip(request).await
+    }
     async fn create_task(
         &self,
         request: CreateTaskRequest,
@@ -143,6 +155,10 @@ impl WebGateway for ServerFunctionGateway {
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum ClientResponse {
+    SetRepetitionSkip {
+        request_id: u64,
+        result: Result<ServerSnapshot, ServerFailure>,
+    },
     CreateTask {
         request_id: u64,
         result: Result<WebSuccess<CreateTaskResult>, ServerFailure>,
@@ -250,6 +266,13 @@ pub(crate) async fn execute_effect<G: WebGateway>(
             request_id,
             result: normalize_endpoint_result(gateway.auto_session(max_minutes).await),
         }),
+        ClientEffect::SetRepetitionSkip {
+            request_id,
+            request,
+        } => Some(ClientResponse::SetRepetitionSkip {
+            request_id,
+            result: normalize_endpoint_result(gateway.set_repetition_skip(request).await),
+        }),
         ClientEffect::DeferTask {
             request_id,
             request,
@@ -345,6 +368,9 @@ pub(crate) fn apply_response<S: KeyValueStorage>(
         }
         ClientResponse::AutoSession { request_id, result } => {
             state.apply_auto_session_result(storage, request_id, result)
+        }
+        ClientResponse::SetRepetitionSkip { request_id, result } => {
+            state.apply_repetition_skip_result(storage, request_id, result)
         }
         ClientResponse::DeferTask { request_id, result } => {
             state.apply_defer_task_result(storage, request_id, result)

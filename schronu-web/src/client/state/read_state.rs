@@ -21,6 +21,7 @@ pub(super) struct ReadState {
     pub(super) latest_list_request_id: Option<u64>,
     pub(super) latest_completed_list_request_id: Option<u64>,
     pub(super) latest_auto_request_id: Option<u64>,
+    pub(super) pending_repetition_skip: Option<(u64, crate::RepetitionSkipRequest)>,
     pub(super) pending_defer_task: Option<(u64, DeferTaskRequest)>,
     pub(super) pending_create_task: Option<(u64, CreateTaskRequest)>,
     pub(super) list_stale_after_create: bool,
@@ -43,6 +44,7 @@ impl ReadState {
             latest_list_request_id: None,
             latest_completed_list_request_id: None,
             latest_auto_request_id: None,
+            pending_repetition_skip: None,
             pending_defer_task: None,
             pending_create_task: None,
             list_stale_after_create: false,
@@ -70,6 +72,7 @@ impl ClientState {
     ) -> ClientEffect {
         if self.sessions.mutation_globally_blocked
             || !self.sessions.pending_mutations.is_empty()
+            || self.read.pending_repetition_skip.is_some()
             || self.read.pending_defer_task.is_some()
             || self.read.pending_create_task.is_some()
         {
@@ -230,6 +233,7 @@ impl ClientState {
     ) -> ClientEffect {
         if self.sessions.mutation_globally_blocked
             || !self.sessions.pending_mutations.is_empty()
+            || self.read.pending_repetition_skip.is_some()
             || self.read.pending_defer_task.is_some()
             || self.read.pending_create_task.is_some()
             || self

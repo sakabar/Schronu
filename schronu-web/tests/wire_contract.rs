@@ -424,6 +424,7 @@ fn band_dayは日付と累積差分と区分秒数をjsonで保持する() {
 #[test]
 fn load_dataは14日帯と28日繰返負荷を同じpayloadで保持する() {
     let data = LoadData {
+        repetition_skip_sources: Vec::new(),
         band_days: (3..17)
             .map(|day| BandDay {
                 logical_date: format!("2026-10-{day:02}"),

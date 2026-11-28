@@ -51,6 +51,7 @@ mod offline_sync;
 mod offline_view;
 #[cfg(test)]
 mod projection_boundary_tests;
+mod repetition_skip_view;
 mod routine_load_view;
 #[cfg(test)]
 mod routine_load_view_tests;
@@ -76,7 +77,8 @@ pub use environment_web_operations::web_worker_from_environment;
 pub use web_endpoint::{
     auto_session, bootstrap, complete_session, complete_work_slice, create_task, defer_task,
     list_all_tasks, list_completed_tasks, list_tasks, load_band, prepare_offline, record_session,
-    resolve_obsidian_search_uri, resolve_task_link, sync_offline_operation, WebOperationResult,
+    resolve_obsidian_search_uri, resolve_task_link, set_repetition_skip, sync_offline_operation,
+    WebOperationResult,
 };
 
 #[cfg(test)]

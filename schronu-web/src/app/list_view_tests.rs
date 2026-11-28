@@ -2293,3 +2293,99 @@ fn deviation_header_toggles_between_descending_and_schedule_order() {
     dom.render_immediate_to_vec();
     assert_eq!(dioxus::ssr::render(&dom), initial);
 }
+
+#[derive(Clone)]
+struct SkipHarnessProps {
+    blocked: bool,
+    completion: bool,
+    events: Arc<Mutex<Vec<crate::RepetitionSkipRequest>>>,
+}
+
+fn skip_harness(props: SkipHarnessProps) -> Element {
+    let source_id = "00000000-0000-4000-8000-000000000001";
+    let deadline = 1_797_685_200_000;
+    let mut projected = row("forecast occurrence", false, true);
+    projected.task.task_id = None;
+    projected.occurrence = crate::ScheduleOccurrence::Projected {
+        occurrence_key: format!("{source_id}:{deadline}"),
+        source_task_id: source_id.to_owned(),
+    };
+    let source = crate::RepetitionSkipSource {
+        source_task_id: source_id.to_owned(),
+        source_name: "recurrence source".to_owned(),
+        generation_token: "generation-token".to_owned(),
+        completion_anchor: props.completion,
+        skipped_deadline_epoch_ms: vec![],
+        skip_next_occurrence: false,
+        first_projected_deadline_epoch_ms: Some(deadline),
+    };
+    rsx! {
+        ListView {
+            dates: vec![], rows: vec![projected], repetition_skip_sources: vec![source], active_task_ids: vec![],
+            date_input_text: String::new(), date_input_error: None, filter_text: String::new(),
+            mutations_locked: props.blocked,
+            on_select_date: move |_| {}, on_date_input_change: move |_| {}, on_submit_date_input: move |_| {},
+            on_start_session: move |_| {}, on_filter_change: move |_| {},
+            on_repetition_skip: move |request| props.events.lock().unwrap().push(request),
+        }
+    }
+}
+
+#[test]
+fn repetition_skip_menu_confirms_anchor_specific_request_and_obeys_lock() {
+    for completion in [false, true] {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let mut dom = VirtualDom::new_with_props(
+            skip_harness,
+            SkipHarnessProps {
+                blocked: false,
+                completion,
+                events: Arc::clone(&events),
+            },
+        );
+        let menu = super::view_test_support::rebuild_with_click_listener_for_label(
+            &mut dom,
+            "task forecast occurrence: 見込みの操作",
+        );
+        let html = dioxus::ssr::render(&dom);
+        assert!(html.contains("task-skip-menu"), "{html}");
+        assert!(!html.contains("session-start"), "{html}");
+        dispatch_click(&dom, menu);
+        let confirmation = render_with_click_listeners(&mut dom);
+        let html = dioxus::ssr::render(&dom);
+        assert!(
+            html.contains(if completion {
+                "次の1回をスキップ"
+            } else {
+                "この回をスキップ"
+            }),
+            "{html}"
+        );
+        assert!(events.lock().unwrap().is_empty());
+        dispatch_click(&dom, *confirmation.last().unwrap());
+        assert_eq!(events.lock().unwrap().len(), 1);
+        let request = &events.lock().unwrap()[0];
+        assert_eq!(request.deadline_epoch_ms.is_none(), completion);
+        assert_eq!(
+            request.expected_first_deadline_epoch_ms.is_some(),
+            completion
+        );
+        assert!(request.skipped);
+    }
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let mut locked = VirtualDom::new_with_props(
+        skip_harness,
+        SkipHarnessProps {
+            blocked: true,
+            completion: false,
+            events: Arc::clone(&events),
+        },
+    );
+    let listeners = rebuild_with_click_listeners(&mut locked);
+    for listener in listeners {
+        dispatch_click(&locked, listener);
+    }
+    locked.render_immediate_to_vec();
+    assert!(!dioxus::ssr::render(&locked).contains("task-skip-confirmation"));
+    assert!(events.lock().unwrap().is_empty());
+}

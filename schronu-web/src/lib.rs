@@ -12,8 +12,8 @@ pub use wire::{
     CompleteSessionResponse, CompletedTaskReport, CompletedTaskRow, CreateTaskRequest,
     CreateTaskResult, DeadlineDisplayKind, DeferMode, DeferPlan, DeferTaskRequest,
     ListAllTasksRequest, ListCompletedTasksRequest, ListTasksRequest, LoadData, OfflineBundle,
-    OfflineOperation, OfflineOperationKind, RecordSessionRequest, RecordSessionResult, RetryAdvice,
-    RoutineLoadForecast, RoutineLoadReport, RoutineLoadRow, ScheduleOccurrence, ScheduledTask,
-    ScheduledTaskRow, ServerSnapshot, SessionTask, TaskCreationDay, TaskDisplayKind, WebError,
-    WebSuccess,
+    OfflineOperation, OfflineOperationKind, RecordSessionRequest, RecordSessionResult,
+    RepetitionSkipRequest, RepetitionSkipSource, RetryAdvice, RoutineLoadForecast,
+    RoutineLoadReport, RoutineLoadRow, ScheduleOccurrence, ScheduledTask, ScheduledTaskRow,
+    ServerSnapshot, SessionTask, TaskCreationDay, TaskDisplayKind, WebError, WebSuccess,
 };

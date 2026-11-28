@@ -1,3 +1,6 @@
+use super::repetition_skip_view::{
+    skip_request_for_row, SkipConfirmation, SkipSettingViewModel, SkipSettings,
+};
 use super::task_id_copy::TaskIdCopyButton;
 use dioxus::prelude::*;
 use std::rc::Rc;
@@ -64,6 +67,9 @@ pub fn ListView(
     #[props(default)] deviation_order: bool,
     #[props(default)] on_toggle_deviation_order: EventHandler<()>,
     rows: Vec<ListRowViewModel>,
+    #[props(default)] repetition_skip_sources: Vec<crate::RepetitionSkipSource>,
+    #[props(default)] skip_settings: Vec<SkipSettingViewModel>,
+    #[props(default)] on_repetition_skip: EventHandler<crate::RepetitionSkipRequest>,
     #[props(default)] now_epoch_ms: i64,
     active_task_ids: Vec<String>,
     date_input_text: String,
@@ -151,6 +157,12 @@ pub fn ListView(
                 on_submit_date_input,
                 on_filter_change,
             }
+            if !offline && !repetition_skip_sources.is_empty() {
+                SkipSettings { settings: skip_settings,
+                    blocked: mutations_locked || mutation_globally_blocked || server_actions_blocked,
+                    on_change: on_repetition_skip,
+                }
+            }
             if let Some(status) = all_tasks_status.as_ref() {
                 match status {
                     AllTasksViewStatus::Loading => rsx! {
@@ -198,12 +210,14 @@ pub fn ListView(
                                         active_task_ids.iter().any(|task_id| task_id == row_task_id)
                                     }),
                                     status: row.task.task_id.as_ref().and_then(|id| offline_row_status.as_ref()?.get(id).copied()),
+                                    skip_request: if offline { None } else { skip_request_for_row(&row.occurrence, &repetition_skip_sources) },
                                     row,
                                     mutations_locked,
                                     mutation_globally_blocked,
                                     server_actions_blocked: server_actions_blocked || offline,
                                     on_start_session,
                                     on_defer_task,
+                                    on_repetition_skip,
                                 }
                             }
                         }
@@ -736,6 +750,8 @@ fn TaskRow(
     mutation_globally_blocked: bool,
     server_actions_blocked: bool,
     on_start_session: EventHandler<(SessionTask, bool)>,
+    skip_request: Option<crate::RepetitionSkipRequest>,
+    on_repetition_skip: EventHandler<crate::RepetitionSkipRequest>,
     on_defer_task: EventHandler<(String, DeferPlan)>,
 ) -> Element {
     let task_name = super::task_name::display_task_name(&row.task.task_name);
@@ -746,6 +762,7 @@ fn TaskRow(
             super::task_name::display_task_name(&row.display_task_name)
         };
     let mut confirming_defer = use_signal(|| false);
+    let mut confirming_skip = use_signal(|| false);
     let schedule_class = match row.deadline_display_kind {
         DeadlineDisplayKind::None => "schedule-time",
         DeadlineDisplayKind::Overrun => "schedule-time deadline-kind-overrun",
@@ -842,6 +859,14 @@ fn TaskRow(
         }
         tr { class: row_class,
             td { class: "session-cell",
+                if is_projected && skip_request.is_some() {
+                    button { class: "task-skip-menu", r#type: "button",
+                        aria_label: format!("{}: 見込みの操作", task_name), aria_expanded: confirming_skip(),
+                        disabled: mutations_locked || mutation_globally_blocked || server_actions_blocked,
+                        onclick: move |_| if !mutations_locked && !mutation_globally_blocked && !server_actions_blocked { confirming_skip.toggle(); },
+                        "⋯"
+                    }
+                }
                 if !is_projected {
                     if let Some(status) = status {
                         span { "{status}" }
@@ -945,6 +970,15 @@ fn TaskRow(
                             "元: {source_task_id}"
                         }
                     }
+                }
+            }
+        }
+        if confirming_skip() {
+            if let Some(request) = skip_request {
+                SkipConfirmation { request, task_name: task_name.clone(), deadline_label: deadline.to_owned(),
+                    blocked: mutations_locked || mutation_globally_blocked || server_actions_blocked,
+                    on_cancel: move |_| confirming_skip.set(false),
+                    on_change: move |request| { confirming_skip.set(false); on_repetition_skip.call(request); },
                 }
             }
         }
