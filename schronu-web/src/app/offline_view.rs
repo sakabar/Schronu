@@ -229,7 +229,6 @@ fn Sessions(
                 id.clone(),
                 OfflineSessionDetails {
                     start_date_and_zone: format!("{start_date} {zone}"),
-                    elapsed_seconds: timing.elapsed_seconds,
                     can_split: state.bundle.splittable_task_ids.contains(id)
                         && timing.elapsed_seconds > 0,
                 },

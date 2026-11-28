@@ -27,7 +27,6 @@ pub struct SessionAction {
 #[derive(Clone, Debug, PartialEq)]
 pub struct OfflineSessionDetails {
     pub start_date_and_zone: String,
-    pub elapsed_seconds: i64,
     pub can_split: bool,
 }
 
@@ -368,11 +367,11 @@ fn SessionCard(
                         "開始時実績 {actual_at_start}"
                     }
                 }
-                if let Some(details) = &offline {
-                    span { class: "session-timing-meta",
+                span { class: "session-timing-meta",
+                    if let Some(details) = &offline {
                         span { "{details.start_date_and_zone}" }
-                        span { "経過 {format_hh_mm_ss(i128::from(details.elapsed_seconds))}" }
                     }
+                    span { "経過 {format_hh_mm_ss(i128::from(session.elapsed_seconds))}" }
                 }
                 if let Some(overrun_percent) = session.estimate_success_percentage.map(|percent| 100_u8.saturating_sub(percent)) {
                     div { class: "session-estimate-probability",
