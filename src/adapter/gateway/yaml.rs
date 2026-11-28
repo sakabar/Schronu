@@ -210,6 +210,23 @@ fn task_snapshot_to_yaml_recursive(snapshot: &TaskSnapshot, is_project_root: boo
         );
     }
 
+    if !task.skipped_occurrence_deadlines().is_empty() {
+        task_hash.insert(
+            Yaml::String("skipped_occurrence_deadlines".into()),
+            Yaml::Array(
+                task.skipped_occurrence_deadlines()
+                    .iter()
+                    .map(|datetime| Yaml::String(datetime.format("%Y/%m/%d %H:%M:%S").to_string()))
+                    .collect(),
+            ),
+        );
+    }
+    if task.skip_next_occurrence() {
+        task_hash.insert(
+            Yaml::String("skip_next_occurrence".into()),
+            Yaml::Boolean(true),
+        );
+    }
     let repetition_anchor = task.get_repetition_anchor();
     if repetition_anchor != default_attr.get_repetition_anchor() {
         task_hash.insert(
@@ -631,6 +648,39 @@ fn yaml_to_task_strict(
     }
     task.set_repetition_anchor(anchor)
         .map_err(map_task_tree_error)?;
+    if let Some(value) = yaml_field(yaml, "skipped_occurrence_deadlines") {
+        let field = "skipped_occurrence_deadlines";
+        if interval.is_none() || anchor != RepetitionAnchor::Deadline {
+            return Err(strict_error(
+                path,
+                field,
+                "requires a deadline-anchored repeating task",
+            ));
+        }
+        let values = value
+            .as_vec()
+            .ok_or_else(|| strict_error(path, field, "must be a list of datetimes"))?;
+        for value in values {
+            let deadline = strict_datetime(value, path, field, &["%Y/%m/%d %H:%M:%S"])?;
+            task.set_occurrence_skip(Some(deadline), true)
+                .map_err(map_task_tree_error)?;
+        }
+    }
+    if let Some(value) = yaml_field(yaml, "skip_next_occurrence") {
+        let field = "skip_next_occurrence";
+        if interval.is_none() || anchor != RepetitionAnchor::Completion {
+            return Err(strict_error(
+                path,
+                field,
+                "requires a completion-anchored repeating task",
+            ));
+        }
+        let skipped = value
+            .as_bool()
+            .ok_or_else(|| strict_error(path, field, "must be a boolean"))?;
+        task.set_occurrence_skip(None, skipped)
+            .map_err(map_task_tree_error)?;
+    }
     task.set_days_in_advance(nonnegative("days_in_advance", 0)?)
         .map_err(map_task_tree_error)?;
     task.sync_clock(now).map_err(map_task_tree_error)?;

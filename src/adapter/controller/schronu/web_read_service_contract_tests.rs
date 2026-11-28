@@ -2229,3 +2229,6 @@ fn recurring_session_handoff_predicts_the_same_total_that_completion_records() {
 
 #[path = "web_offline_contract_tests.rs"]
 mod offline;
+
+#[path = "web_repetition_skip_contract_tests.rs"]
+mod repetition_skip;

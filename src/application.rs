@@ -8,6 +8,7 @@ pub mod interface;
 pub(crate) mod obsidian_search;
 pub mod pack_use_case;
 mod projected_recurrence;
+pub mod repetition_skip;
 pub mod repository_transaction;
 pub mod routine_load;
 pub mod schedule_use_case;

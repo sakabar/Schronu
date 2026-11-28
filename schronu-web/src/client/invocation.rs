@@ -13,6 +13,7 @@ pub enum Operation {
     AutoSession,
     CreateTask,
     AddSession,
+    SetRepetitionSkip,
     DeferTask,
     DiscardSession,
     RecordSession,
@@ -31,6 +32,7 @@ pub enum ServerActionInvocation {
     LoadBand,
     AutoSession,
     CreateTask(CreateTaskRequest),
+    SetRepetitionSkip(crate::RepetitionSkipRequest),
     DeferTask(DeferTaskRequest),
     RecordSession(RecordSessionRequest),
     CompleteWorkSlice(RecordSessionRequest),
@@ -47,6 +49,7 @@ impl ServerActionInvocation {
             Self::LoadBand => Operation::LoadBand,
             Self::AutoSession => Operation::AutoSession,
             Self::CreateTask(_) => Operation::CreateTask,
+            Self::SetRepetitionSkip(_) => Operation::SetRepetitionSkip,
             Self::DeferTask(_) => Operation::DeferTask,
             Self::RecordSession(_) => Operation::RecordSession,
             Self::CompleteWorkSlice(_) => Operation::CompleteWorkSlice,
@@ -63,6 +66,7 @@ impl ServerActionInvocation {
             Self::CompleteWorkSlice(request) => Some(&request.task_id),
             Self::CompleteSession(request) => Some(&request.task_id),
             Self::DeferTask(request) => Some(&request.task_id),
+            Self::SetRepetitionSkip(request) => Some(&request.source_task_id),
             Self::Bootstrap
             | Self::ListTasks(_)
             | Self::ListCompletedTasks(_)

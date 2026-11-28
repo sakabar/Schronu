@@ -356,6 +356,20 @@ struct FakeGateway {
 }
 
 impl WebGateway for FakeGateway {
+    async fn set_repetition_skip(
+        &self,
+        request: crate::RepetitionSkipRequest,
+    ) -> Result<Result<ServerSnapshot, WebError>, ServerFnError> {
+        self.calls.borrow_mut().push(format!(
+            "skip:{}:{:?}:{:?}:{}",
+            request.source_task_id,
+            request.deadline_epoch_ms,
+            request.expected_generation_token,
+            request.skipped
+        ));
+        Ok(Ok(snapshot()))
+    }
+
     async fn bootstrap(&self) -> Result<Result<ServerSnapshot, WebError>, ServerFnError> {
         self.calls.borrow_mut().push("bootstrap".to_owned());
         Ok(Ok(snapshot()))
@@ -468,4 +482,34 @@ fn snapshot() -> ServerSnapshot {
         logical_date: "2026-09-05".to_owned(),
         buffer_seconds: 2,
     }
+}
+
+#[test]
+fn repetition_skip_effect_preserves_request_and_response_identity() {
+    let gateway = FakeGateway::default();
+    let request = crate::RepetitionSkipRequest {
+        source_task_id: "recurrence-source".to_owned(),
+        deadline_epoch_ms: None,
+        expected_first_deadline_epoch_ms: Some(123),
+        expected_generation_token: Some("generation-token".to_owned()),
+        skipped: true,
+    };
+    let response = futures::executor::block_on(execute_effect(
+        &gateway,
+        ClientEffect::SetRepetitionSkip {
+            request_id: 42,
+            request,
+        },
+    ));
+    assert_eq!(
+        response,
+        Some(ClientResponse::SetRepetitionSkip {
+            request_id: 42,
+            result: Ok(snapshot())
+        })
+    );
+    assert_eq!(
+        *gateway.calls.borrow(),
+        ["skip:recurrence-source:None:Some(\"generation-token\"):true"]
+    );
 }

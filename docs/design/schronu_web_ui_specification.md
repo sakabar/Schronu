@@ -287,7 +287,7 @@ RoutineLoadRow {
 
 `segment_index`は`get_schedule`の実task・予測occurrenceを含む全segmentに対する0始まりの連続indexとし、同一occurrenceの複数segmentと対応順を保持する。`schedule_date`は共有logical date helperがsegmentごとに算出する。`deadline_label`、`misses_deadline`、2種類の表示分類、`is_leaf`は日付別read modelと同じserver helperで確定する。`display_task_name`はapplication層がCLIと同じ共通関数で生成し、`total_work_seconds > scheduled_work_seconds`の場合だけ、両秒数を個別に分へ切り上げた`<segment分/total分>`を正規task名へ直結する。日付別・全件のclientはこの表示名を再計算・再整形せず共通`ListRowViewModel`へ投影し、task名cellとそのARIA labelだけに使用する。検索、セッション保存、先送り確認、操作labelはprefixを含まない`task.task_name`を使用する。旧保存payloadで`display_task_name`が欠落する場合だけ正規task名へfallbackし、clientで分割表示を再生成しない。保存済み日付別viewの旧payload由来で`deadline_display_kind == None`かつ`misses_deadline == true`なら`project_list_rows`だけが`Overrun`として表示する。保存しないlive全件行の`project_all_task_rows`は矛盾値も含めserver分類を無変換で保持する。task分類の欠落は`NonRepetitive`とする。全件行は先送りplanを持たず、clientはcursorをopaqueな文字列として扱う。row keyはactual task IDまたは予測`occurrence_key`にsegment timingまたは`segment_index`を組み合わせる。
 
-日付別、全件、完了は同じtask分類class契約を使う。task名は固定をCLIのANSI 256色127に相当する濃いマゼンタ`#af00af`、繰返`#0069c2`、単発`#a44a00`とし、締切は超過`#c33d43`、当日`#9a5a00`、将来`#196846`とする。serverは実task IDから固定、継承した繰返、単発の優先順で共通分類し、予測行はrepository検索を行わず繰返として扱い、clientは再分類しない。完了一覧のadditiveな`task_display_kind`がない旧payloadは`NonRepetitive`へfallbackする。予測行はtask名の前に`見込み`badge、後ろに`元: <source_task_id>`を表示し、actionableなtask IDを持たず操作をdispatchしない。`is_leaf`は予定・全件の太字と実taskのセッション追加可否だけを担い、予測行の操作可否には使わず、親rowにもtask分類色を付ける。CLIのicon・諦め候補色、セッションcardのtask名、dark modeはこの契約の対象外とする。
+日付別、全件、完了は同じtask分類class契約を使う。task名は固定をCLIのANSI 256色127に相当する濃いマゼンタ`#af00af`、繰返`#0069c2`、単発`#a44a00`とし、締切は超過`#c33d43`、当日`#9a5a00`、将来`#196846`とする。serverは実task IDから固定、継承した繰返、単発の優先順で共通分類し、予測行はrepository検索を行わず繰返として扱い、clientは再分類しない。完了一覧のadditiveな`task_display_kind`がない旧payloadは`NonRepetitive`へfallbackする。予測行はtask名の前に`見込み`badge、後ろに`元: <source_task_id>`を表示し、actionableなtask IDを持たない。セッション追加・先送りはdispatchせず、スキップだけ生成元と回の識別でdispatchする。`is_leaf`は予定・全件の太字と実taskのセッション追加可否だけを担い、予測行の操作可否には使わず、親rowにもtask分類色を付ける。CLIのicon・諦め候補色、セッションcardのtask名、dark modeはこの契約の対象外とする。
 
 ### 3.4 localStorage schema
 
@@ -1079,3 +1079,16 @@ server操作ごとに`operation_now`は1回だけ取得し、経過秒算出、�
 | 6.1、7.1、8、11.4、11.5 | REQ-COMMON-001..007、REQ-NET-001、002、008、010 |
 | 3.4、6.6、7.5、8、11.4、11.5 | REQ-LOCK-001..010 |
 | 10、11 | REQ-COMPAT-001..005、全受入条件 |
+
+
+### 見込みのスキップ
+
+`LoadData.repetition_skip_sources`は生成元UUID・名前、生成状態のtoken、完了日基準かどうか、保存済みの締切例外、次回スキップ予約、schedule全体の最初の見込み締切を返す。旧payloadの欠落時は空一覧とする。日付別・全件のfilterやpage分割によって「次の1回」の対象を変えない。serverで確定したsourceと既存のoccurrence keyの締切を照合して操作可否を判定する。
+
+`set_repetition_skip`は`source_task_id`、`deadline_epoch_ms`、`expected_first_deadline_epoch_ms`、`expected_generation_token`、`skipped`を受ける。締切基準は`deadline_epoch_ms`、完了日基準の追加は`expected_first_deadline_epoch_ms`を指定し、完了日基準の取り消しは両日時をnullにする。serverはstorage lock内で最新repositoryとscheduleを読み、生成元の基準と指定回の存在を検証してtransaction保存する。同じ設定への更新はno-opとし、消費済み予約の古いrequestは期待する最初の回または生成tokenの不一致で拒否する。生成tokenには生成元の最後の子UUIDを使い、別の実体回を完了した場合も新しい子の追加を検出する。
+
+見込み行の44pxの「⋯」は行内確認を開く。確認groupへfocusを移し、日時指定または完了日から次回を1回飛ばす意味を示す。共通の変更guardをbuttonと確定handlerの両方に適用する。読み上げ名はタスク名と「見込みの操作」を含める。「スキップ設定」の開閉buttonは保存済み設定が1件以上ある場合だけ表示する。検索欄の下へ右寄せし、枠と背景なし、0.75rem、通常weight、muted色とする。touch時の高さ44pxとfocus表示を維持し、最後の設定を取り消すとbuttonと設定欄を非表示にする。設定欄には生成元名、表示timezoneでの例外日時または次回予約、取り消しbuttonを表示する。実task行の「＋」「→」は既存の操作を使う。
+
+clientはrequest IDとmutation safety markerを持って1回送信し、成功後は対象回の古い予測行を除外し、保存成功した設定をmemoryへ反映して古い負荷応答を無効化し、既存の一覧・全件・負荷の再取得経路へ接続する。結果不明は共通の手動確認へ移す。締切例外は保存されたまま実生成と見込みの両方で除外し、完了日基準の予約は次回タスク生成と同じ保存で消費する。
+
+完了日基準の見込みは未完了の実体回を起点に展開する。次回生成後に完了済みの古い回を起点としてスキップ済み相当の予定が再表示されることを防ぐ。

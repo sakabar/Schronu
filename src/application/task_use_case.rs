@@ -1177,12 +1177,13 @@ fn prepare_next_repetition_task(
     let Some(parent_task) = task.parent().map_err(ApplicationError::TaskTree)? else {
         return Ok(None);
     };
-    let Some(repetition_interval_days) = parent_task
+    if parent_task
         .get_repetition_interval_days_opt()
         .map_err(ApplicationError::TaskTree)?
-    else {
+        .is_none()
+    {
         return Ok(None);
-    };
+    }
 
     let original_parent_estimated_work_seconds = parent_task
         .get_estimated_work_seconds()
@@ -1223,7 +1224,6 @@ fn prepare_next_repetition_task(
     let task_attr = build_next_repetition_task_attr(
         task,
         &parent_task,
-        repetition_interval_days,
         finished_at,
         adjusted_parent_estimated_work_seconds,
         factory,
@@ -1438,10 +1438,68 @@ pub(crate) fn next_repetition_occurrence_times(
     })
 }
 
+/// Select the next generated occurrence while keeping the recurrence time templates.
+fn next_unskipped_repetition_occurrence_times(
+    source: &TaskHandle,
+    anchor: DateTime<Local>,
+) -> Result<RepetitionOccurrenceTimes, ApplicationError> {
+    let interval = source
+        .get_repetition_interval_days_opt()
+        .map_err(ApplicationError::TaskTree)?
+        .filter(|days| *days > 0)
+        .ok_or(ApplicationError::InvalidInput {
+            field: "repetition_interval_days",
+            reason: "must be a positive integer",
+        })?;
+    let start = source
+        .get_repetition_start_time_opt()
+        .map_err(ApplicationError::TaskTree)?
+        .ok_or(ApplicationError::InvalidInput {
+            field: "repetition_start_time",
+            reason: "required",
+        })?;
+    let deadline = source
+        .get_repetition_deadline_time_opt()
+        .map_err(ApplicationError::TaskTree)?
+        .ok_or(ApplicationError::InvalidInput {
+            field: "repetition_deadline_time",
+            reason: "required",
+        })?;
+    let advance = source
+        .get_days_in_advance()
+        .map_err(ApplicationError::TaskTree)?;
+    let mut occurrence =
+        next_repetition_occurrence_times(anchor, interval, start, deadline, advance)?;
+    if source
+        .skip_next_occurrence()
+        .map_err(ApplicationError::TaskTree)?
+    {
+        occurrence = next_repetition_occurrence_times(
+            occurrence.deadline_time,
+            interval,
+            start,
+            deadline,
+            advance,
+        )?;
+    }
+    let skipped = source
+        .skipped_occurrence_deadlines()
+        .map_err(ApplicationError::TaskTree)?;
+    while skipped.contains(&occurrence.deadline_time) {
+        occurrence = next_repetition_occurrence_times(
+            occurrence.deadline_time,
+            interval,
+            start,
+            deadline,
+            advance,
+        )?;
+    }
+    Ok(occurrence)
+}
+
 fn build_next_repetition_task_attr(
     task: &TaskHandle,
     parent_task: &TaskHandle,
-    repetition_interval_days: i64,
     finished_at: DateTime<Local>,
     adjusted_parent_estimated_work_seconds: i64,
     factory: &mut TaskFactory<'_>,
@@ -1456,23 +1514,6 @@ fn build_next_repetition_task_attr(
             .unwrap_or(finished_at),
         RepetitionAnchor::Completion => finished_at,
     };
-    let repetition_start_time = parent_task
-        .get_repetition_start_time_opt()
-        .map_err(ApplicationError::TaskTree)?
-        .ok_or(ApplicationError::InvalidInput {
-            field: "repetition_start_time",
-            reason: "repeating task must have a start time template",
-        })?;
-    let repetition_deadline_time = parent_task
-        .get_repetition_deadline_time_opt()
-        .map_err(ApplicationError::TaskTree)?
-        .ok_or(ApplicationError::InvalidInput {
-            field: "repetition_deadline_time",
-            reason: "repeating task must have a deadline time template",
-        })?;
-    let days_in_advance = parent_task
-        .get_days_in_advance()
-        .map_err(ApplicationError::TaskTree)?;
     let parent_name = parent_task.get_name().map_err(ApplicationError::TaskTree)?;
     let parent_atomic = parent_task
         .get_atomic()
@@ -1481,13 +1522,8 @@ fn build_next_repetition_task_attr(
         .get_fixed_start()
         .map_err(ApplicationError::TaskTree)?;
 
-    let occurrence_times = next_repetition_occurrence_times(
-        occurrence_anchor,
-        repetition_interval_days,
-        repetition_start_time,
-        repetition_deadline_time,
-        days_in_advance,
-    )?;
+    let occurrence_times =
+        next_unskipped_repetition_occurrence_times(parent_task, occurrence_anchor)?;
 
     let mut new_task_attr = factory.create_task_attr(&format!(
         "{}({}/{})",

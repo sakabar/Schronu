@@ -487,6 +487,11 @@ button:disabled {
 }
 
 @media (hover: hover) and (pointer: fine) {
+    button.skip-settings-toggle:hover:not(:disabled) {
+        background: transparent;
+        text-decoration: underline;
+    }
+
     button.task-id-copy:hover:not(:disabled) {
         background: transparent;
         text-decoration: underline;
@@ -2710,4 +2715,65 @@ button.task-id-copy:focus-visible {
 
 .offline-status button {
     flex-shrink: 0;
+}
+
+.session-cell .task-skip-menu {
+    width: 44px;
+    min-height: 32px;
+    border-width: 0 1px 0 0;
+    border-radius: 0;
+    padding: 0;
+    font-size: 1.1rem;
+}
+
+.skip-settings {
+    margin: 0.25rem 0;
+}
+
+.skip-settings-toggle {
+    display: block;
+    margin-left: auto;
+    padding: 0.35rem 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.75rem;
+    font-weight: 400;
+}
+
+.skip-settings-panel,
+.task-skip-confirmation {
+    display: grid;
+    gap: 0.75rem;
+    padding: 0.65rem;
+    border: 1px solid var(--line);
+    border-radius: 0.65rem;
+    background: var(--surface);
+}
+
+.skip-setting {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    overflow-wrap: anywhere;
+}
+
+.skip-setting p,
+.task-skip-confirmation p {
+    margin: 0;
+    font-size: 0.85rem;
+}
+
+.skip-setting button {
+    flex-shrink: 0;
+}
+
+@media (pointer: coarse) {
+    .session-cell .task-skip-menu,
+    .skip-settings button,
+    .task-skip-confirmation button {
+        min-height: 44px;
+    }
 }

@@ -35,6 +35,8 @@ pub(crate) enum ComponentAction {
         is_leaf: bool,
     },
     #[cfg_attr(not(all(feature = "web", target_arch = "wasm32")), allow(dead_code))]
+    SetRepetitionSkip(crate::RepetitionSkipRequest),
+    #[cfg_attr(not(all(feature = "web", target_arch = "wasm32")), allow(dead_code))]
     DeferTask {
         task_id: String,
         expected_plan: DeferPlan,
@@ -418,6 +420,11 @@ impl ComponentOrchestrator {
                 background_state_for_effect(&effect).unwrap_or(RefreshState::Failed);
             return effect;
         }
+        if matches!(&action, ComponentAction::SetRepetitionSkip(_))
+            && self.server_effect_in_flight()
+        {
+            return ClientEffect::None;
+        }
         if self.server_actions_blocked() && action_requires_server(self.state(), &action) {
             return ClientEffect::None;
         }
@@ -677,6 +684,7 @@ fn action_requires_server(state: Option<&ClientState>, action: &ComponentAction)
             | ComponentAction::RefreshLoad
             | ComponentAction::AutoSession
             | ComponentAction::TimedAutoSession(_)
+            | ComponentAction::SetRepetitionSkip(_)
             | ComponentAction::DeferTask { .. }
             | ComponentAction::CreateTask(_)
             | ComponentAction::DiscardSession(_)
@@ -726,6 +734,9 @@ pub(crate) fn reduce_component_action_at<S: KeyValueStorage>(
         ComponentAction::AutoSession => state.request_auto_session(),
         ComponentAction::TimedAutoSession(max_minutes) => {
             state.request_auto_session_with_minutes(Some(max_minutes))
+        }
+        ComponentAction::SetRepetitionSkip(request) => {
+            state.request_repetition_skip(storage, request)
         }
         ComponentAction::DeferTask {
             task_id,
@@ -799,6 +810,7 @@ fn is_carry_lock_mutation(action: &ComponentAction) -> bool {
         action,
         ComponentAction::AutoSession
             | ComponentAction::TimedAutoSession(_)
+            | ComponentAction::SetRepetitionSkip(_)
             | ComponentAction::DeferTask { .. }
             | ComponentAction::CreateTask(_)
             | ComponentAction::AddSession { .. }

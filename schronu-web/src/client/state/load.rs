@@ -3,6 +3,7 @@ use crate::{BandDay, LoadData, RoutineLoadReport, WebSuccess};
 
 pub(super) struct LoadState {
     pub(super) rows: Vec<BandDay>,
+    pub(super) repetition_skip_sources: Vec<crate::RepetitionSkipSource>,
     pub(super) routine_load_report: Option<RoutineLoadReport>,
     pub(super) observed_at_epoch_ms: Option<i64>,
     pub(super) loading: bool,
@@ -14,6 +15,7 @@ impl LoadState {
     pub(super) fn new() -> Self {
         Self {
             rows: Vec::new(),
+            repetition_skip_sources: Vec::new(),
             routine_load_report: None,
             observed_at_epoch_ms: None,
             loading: false,
@@ -24,6 +26,10 @@ impl LoadState {
 }
 
 impl ClientState {
+    pub fn repetition_skip_sources(&self) -> &[crate::RepetitionSkipSource] {
+        &self.load.repetition_skip_sources
+    }
+
     pub fn band_rows(&self) -> &[BandDay] {
         &self.load.rows
     }
@@ -71,6 +77,7 @@ impl ClientState {
                 if self.apply_snapshot_metadata(success.snapshot).is_none() {
                     return ClientEffect::None;
                 }
+                self.load.repetition_skip_sources = success.data.repetition_skip_sources;
                 self.load.rows = success.data.band_days;
                 self.load.routine_load_report = Some(success.data.routine_load);
                 self.load.observed_at_epoch_ms = Some(observed_at);

@@ -139,6 +139,7 @@ impl ClientState {
         task_id: &str,
     ) -> ClientEffect {
         if self.sessions.mutation_globally_blocked
+            || self.read.pending_repetition_skip.is_some()
             || self.read.pending_create_task.is_some()
             || self.sessions.in_flight_task_ids.contains(task_id)
             || self
@@ -289,6 +290,7 @@ impl ClientState {
         kind: MutationKind,
     ) -> ClientEffect {
         if self.sessions.mutation_globally_blocked
+            || self.read.pending_repetition_skip.is_some()
             || self.read.pending_create_task.is_some()
             || self.sessions.in_flight_task_ids.contains(task_id)
             || self
@@ -613,6 +615,9 @@ impl ClientState {
         request: CompleteSessionRequest,
         ended_at_epoch_ms: i64,
     ) -> ClientEffect {
+        if self.read.pending_repetition_skip.is_some() {
+            return ClientEffect::None;
+        }
         let request_id = self.sessions.next_mutation_request_id;
         let Some(next_request_id) = request_id.checked_add(1) else {
             return ClientEffect::None;
@@ -700,6 +705,7 @@ impl ClientState {
         keep_armed: bool,
     ) -> bool {
         if keep_armed
+            || self.read.pending_repetition_skip.is_some()
             || !self.sessions.pending_mutations.is_empty()
             || self.sessions.mutation_globally_blocked
         {

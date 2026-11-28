@@ -2,6 +2,7 @@ mod all_tasks;
 mod diagnostics;
 mod load;
 mod read_state;
+mod repetition_skip;
 mod session_state;
 
 use super::carry_lock::{load_carry_lock, CarryLockMode, CarryLockState};

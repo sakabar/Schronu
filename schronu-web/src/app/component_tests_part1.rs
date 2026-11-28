@@ -1126,6 +1126,7 @@ fn 負荷取得は14日帯と28日繰返負荷を同時に置換する() {
         Ok(WebSuccess {
             snapshot: load_snapshot(1_100),
             data: LoadData {
+            repetition_skip_sources: Vec::new(),
                 band_days: (3..17)
                     .map(|day| band_day(&format!("2026-10-{day:02}"), 1))
                     .collect(),
@@ -1244,6 +1245,7 @@ fn band_day(logical_date: &str, unavailable_seconds: i64) -> BandDay {
 
 fn load_data(band_days: Vec<BandDay>) -> LoadData {
     LoadData {
+            repetition_skip_sources: Vec::new(),
         band_days,
         routine_load: RoutineLoadReport {
             start_date: "2026-09-27".to_owned(),
@@ -2073,4 +2075,40 @@ fn carry_lock_warningはbrowser_page_modelのwarningsへ合流する() {
         auto_session_empty,
         carry_lock,
     );
+}
+
+#[test]
+fn repetition_skip_action_uses_mutation_safety_and_refreshes_after_success() {
+    let storage = MemoryStorage::default();
+    let (mut state, _) = initialize_client(&storage, 1_000);
+    let request = crate::RepetitionSkipRequest {
+        source_task_id: "00000000-0000-4000-8000-000000000001".to_owned(),
+        deadline_epoch_ms: Some(1_797_685_200_000), expected_first_deadline_epoch_ms: None,
+        expected_generation_token: None, skipped: true,
+    };
+    let effect = reduce_component_action_at(&mut state, &storage, 1_000, ComponentAction::SetRepetitionSkip(request.clone()));
+    let ClientEffect::SetRepetitionSkip { request_id, request: sent } = effect else { panic!("expected skip mutation"); };
+    assert_eq!(sent, request);
+    assert_eq!(state.request_repetition_skip(&storage, request.clone()), ClientEffect::None);
+    assert_eq!(state.apply_repetition_skip_result(&storage, request_id + 1, Ok(ServerSnapshot { observed_at_epoch_ms:1_000, logical_date:"2026-09-05".to_owned(), buffer_seconds:0 })), ClientEffect::None);
+    let follow_up = state.apply_repetition_skip_result(&storage, request_id, Ok(ServerSnapshot { observed_at_epoch_ms:1_000, logical_date:"2026-09-05".to_owned(), buffer_seconds:0 }));
+    assert!(matches!(follow_up, ClientEffect::ListTasks { .. }));
+    assert!(!state.mutation_globally_blocked());
+    reduce_component_action_at(&mut state, &storage, 2_000, ComponentAction::EnableCarryLock);
+    assert_eq!(reduce_component_action_at(&mut state, &storage, 2_000, ComponentAction::SetRepetitionSkip(request)), ClientEffect::None);
+}
+
+#[test]
+fn repetition_skip_transport_failure_requires_repository_confirmation() {
+    let storage = MemoryStorage::default();
+    let (mut state, _) = initialize_client(&storage, 1_000);
+    let request = crate::RepetitionSkipRequest {
+        source_task_id: "00000000-0000-4000-8000-000000000001".to_owned(), deadline_epoch_ms:None,
+        expected_first_deadline_epoch_ms: Some(1_797_685_200_000),
+        expected_generation_token: None, skipped:true,
+    };
+    let ClientEffect::SetRepetitionSkip { request_id, .. } = state.request_repetition_skip(&storage, request.clone()) else { panic!("expected skip mutation"); };
+    assert_eq!(state.apply_repetition_skip_result(&storage, request_id, Err(ServerFailure::Transport("connection interrupted".to_owned()))), ClientEffect::None);
+    assert!(state.mutation_globally_blocked());
+    assert_eq!(state.request_repetition_skip(&storage, request), ClientEffect::None);
 }

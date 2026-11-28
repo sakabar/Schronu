@@ -18,6 +18,12 @@ pub trait WebOperations: 'static {
     fn sync_offline_operation(&mut self, _request: OfflineOperation) -> Result<(), WebError> {
         Err(unavailable_error())
     }
+    fn set_repetition_skip(
+        &mut self,
+        _request: crate::RepetitionSkipRequest,
+    ) -> Result<ServerSnapshot, WebError> {
+        Err(unavailable_error())
+    }
     fn create_task(
         &mut self,
         _request: CreateTaskRequest,
@@ -79,6 +85,10 @@ enum WebWorkerCommand {
     SyncOffline {
         request: OfflineOperation,
         response: oneshot::Sender<Result<(), WebError>>,
+    },
+    SetRepetitionSkip {
+        request: crate::RepetitionSkipRequest,
+        response: oneshot::Sender<Result<ServerSnapshot, WebError>>,
     },
     CreateTask {
         request: CreateTaskRequest,
@@ -145,6 +155,17 @@ impl WebWorkerHandle {
         let (response, receiver) = oneshot::channel();
         self.commands
             .send(WebWorkerCommand::SyncOffline { request, response })
+            .map_err(|_| unavailable_error())?;
+        receiver.await.map_err(|_| unavailable_error())?
+    }
+
+    pub async fn set_repetition_skip(
+        &self,
+        request: crate::RepetitionSkipRequest,
+    ) -> Result<ServerSnapshot, WebError> {
+        let (response, receiver) = oneshot::channel();
+        self.commands
+            .send(WebWorkerCommand::SetRepetitionSkip { request, response })
             .map_err(|_| unavailable_error())?;
         receiver.await.map_err(|_| unavailable_error())?
     }
@@ -303,6 +324,9 @@ fn run_worker<O: WebOperations>(mut operations: O, receiver: mpsc::Receiver<WebW
             }
             WebWorkerCommand::SyncOffline { request, response } => {
                 let _ = response.send(operations.sync_offline_operation(request));
+            }
+            WebWorkerCommand::SetRepetitionSkip { request, response } => {
+                let _ = response.send(operations.set_repetition_skip(request));
             }
             WebWorkerCommand::CreateTask { request, response } => {
                 let _ = response.send(operations.create_task(request));

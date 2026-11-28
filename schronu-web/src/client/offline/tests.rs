@@ -227,6 +227,7 @@ fn sample() -> OfflineState {
         .map(|day| (format!("2026-11-{day}"), vec![row.clone()]))
         .collect();
     let load = LoadData {
+        repetition_skip_sources: Vec::new(),
         band_days: vec![],
         routine_load: RoutineLoadReport {
             start_date: "2026-11-17".into(),

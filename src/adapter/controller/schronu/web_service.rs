@@ -89,6 +89,10 @@ fn load_from_schedule(
     offset: i64,
 ) -> Result<LoadDataDto, WebReadCoreError> {
     Ok(LoadDataDto {
+        repetition_skip_sources: crate::application::repetition_skip::repetition_skip_sources(
+            repository, schedule,
+        )
+        .map_err(WebReadCoreError::Application)?,
         band_days: build_band_days(
             repository,
             free_time_manager,
@@ -160,6 +164,37 @@ impl WebService {
     ) -> Result<Option<String>, WebReadError> {
         self.run_at(operation_now, |repository, _, _| {
             resolve_task_link_by_id(repository, task_id).map_err(WebReadCoreError::Application)
+        })
+    }
+
+    pub fn set_repetition_skip_at(
+        &mut self,
+        operation_now: DateTime<Local>,
+        source_task_id: Uuid,
+        deadline: Option<DateTime<Local>>,
+        expected_first_deadline: Option<DateTime<Local>>,
+        expected_generation_token: Option<String>,
+        skipped: bool,
+    ) -> Result<ServerSnapshot, WebReadError> {
+        self.run_mutation_at(operation_now, |repository, free_time_manager, offset| {
+            let schedule = get_schedule(repository).map_err(WebReadCoreError::Application)?;
+            let changed = crate::application::repetition_skip::set_repetition_skip(
+                repository,
+                &schedule,
+                source_task_id,
+                deadline,
+                expected_first_deadline,
+                expected_generation_token.as_deref(),
+                skipped,
+            )
+            .map_err(WebReadCoreError::Application)?;
+            let snapshot = build_server_snapshot_with_offset(
+                repository,
+                free_time_manager,
+                operation_now,
+                offset,
+            )?;
+            Ok((snapshot, changed))
         })
     }
 

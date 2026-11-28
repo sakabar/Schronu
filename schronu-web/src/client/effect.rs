@@ -32,6 +32,10 @@ pub enum ClientEffect {
         request_id: u64,
         request: CreateTaskRequest,
     },
+    SetRepetitionSkip {
+        request_id: u64,
+        request: crate::RepetitionSkipRequest,
+    },
     DeferTask {
         request_id: u64,
         request: DeferTaskRequest,

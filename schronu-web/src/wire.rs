@@ -84,6 +84,8 @@ fn legacy_routine_load_horizon_day_count() -> u64 {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LoadData {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repetition_skip_sources: Vec<RepetitionSkipSource>,
     pub band_days: Vec<BandDay>,
     pub routine_load: RoutineLoadReport,
 }
@@ -577,4 +579,24 @@ pub struct WebError {
     pub retry_advice: RetryAdvice,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_actual_work_seconds: Option<i64>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RepetitionSkipSource {
+    pub source_task_id: String,
+    pub source_name: String,
+    pub generation_token: String,
+    pub completion_anchor: bool,
+    pub skipped_deadline_epoch_ms: Vec<i64>,
+    pub skip_next_occurrence: bool,
+    pub first_projected_deadline_epoch_ms: Option<i64>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RepetitionSkipRequest {
+    pub source_task_id: String,
+    pub deadline_epoch_ms: Option<i64>,
+    pub expected_first_deadline_epoch_ms: Option<i64>,
+    pub expected_generation_token: Option<String>,
+    pub skipped: bool,
 }

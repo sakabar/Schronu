@@ -265,6 +265,8 @@ mod tests {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LoadDataDto {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repetition_skip_sources: Vec<crate::application::repetition_skip::RepetitionSkipSource>,
     pub band_days: Vec<BandDayDto>,
     pub routine_load: RoutineLoadReportDto,
 }
