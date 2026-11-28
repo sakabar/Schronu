@@ -22,3 +22,6 @@ docs/plans
 /verification/**/*.vok
 /verification/**/*.glob
 /verification/**/.*.aux
+
+# MacOS
+.DS_Store
