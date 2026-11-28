@@ -252,6 +252,57 @@ fn sample() -> OfflineState {
 }
 
 #[test]
+fn 全ては保存済みの予定行を維持し完了した実タスクだけを除外する() {
+    use crate::client::view_projection::{project_offline_all_task_rows, ScheduleDisplayViewModel};
+
+    let mut state = sample();
+    let mut forecast = state.bundle.days["2026-11-20"][0].clone();
+    forecast.task.task_id = None;
+    forecast.task.task_name = "見込みタスク".into();
+    forecast.task.duration_stddev_seconds = Some(120);
+    forecast.occurrence = ScheduleOccurrence::Projected {
+        source_task_id: TASK.into(),
+        occurrence_key: format!("{TASK}:1"),
+    };
+    state
+        .bundle
+        .days
+        .get_mut("2026-11-20")
+        .unwrap()
+        .push(forecast);
+
+    let offset_at = |_| Some(540);
+    let scheduled = project_offline_all_task_rows(&state, "", false, &offset_at);
+    assert_eq!(scheduled.rows.len(), 8);
+    assert_eq!(scheduled.matching_task_count, 2);
+    assert_eq!(
+        scheduled.rows[0].schedule_display,
+        ScheduleDisplayViewModel::AllTasksDate {
+            label: "2026/11/17(火)".into()
+        }
+    );
+    assert!(scheduled.rows[1].date_boundary_before);
+
+    let by_deviation = project_offline_all_task_rows(&state, "", true, &offset_at);
+    assert!(by_deviation.rows[0].occurrence.is_projected());
+
+    let start = state.bundle.snapshot.observed_at_epoch_ms;
+    state.start(TASK, start).unwrap();
+    state
+        .finish(
+            TASK,
+            OfflineOperationKind::Complete,
+            start + 1_000,
+            "finish".into(),
+        )
+        .unwrap();
+    let remaining = project_offline_all_task_rows(&state, "タスク", false, &offset_at);
+    assert_eq!(remaining.matching_task_count, 1);
+    assert_eq!(remaining.rows.len(), 1);
+    assert!(remaining.rows[0].occurrence.is_projected());
+}
+
+#[test]
 fn split_restart_and_complete_share_all_segments_and_preserve_capture_times_across_reload() {
     let mut result = sample();
     let original_load = result.bundle.load.clone();

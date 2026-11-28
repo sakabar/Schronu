@@ -9,7 +9,7 @@ use super::task_name::display_task_name;
 use crate::client::carry_lock::{load_carry_lock, CarryLockMode};
 use crate::client::local_time::JAPAN_UTC_OFFSET_MINUTES;
 use crate::client::offline::{format_at_offset, format_jst, OfflineState};
-use crate::client::state::ActiveTab;
+use crate::client::state::{ActiveTab, ListSelection};
 use crate::client::time_model::session_timing;
 use crate::client::view_projection::project_session_card;
 use crate::client::work_sessions::BrowserLocalStorage;
@@ -74,6 +74,11 @@ pub(super) fn OfflineView(
         }
     });
     let mut selected_date = use_signal(|| state.bundle.snapshot.logical_date.clone());
+    let mut list_selection = use_signal(|| ListSelection::Date);
+    let select_date = use_callback(move |date: String| {
+        selected_date.set(date);
+        list_selection.set(ListSelection::Date);
+    });
     let completed_ascending = use_signal(|| false);
     let mut filter = use_signal(String::new);
     let mut today = use_signal(|| OfflineState::current_logical_date(browser_now_epoch_ms()));
@@ -164,8 +169,8 @@ pub(super) fn OfflineView(
                 }
                 Sessions { state: state.clone(), zone: zone.clone(), offset_at, blocked, on_action }
             } else if tab() == ActiveTab::List {
-                Schedule { state: state.clone(), date: selected_date(), filter, completed_ascending, timezone, today: today(), blocked, on_action,
-                    on_select: move |date| selected_date.set(date),
+                Schedule { state: state.clone(), date: selected_date(), list_selection, filter, completed_ascending, timezone, today: today(), blocked, on_action,
+                    on_select: select_date,
                     offline_action: OfflineMenuAction::Sync { blocked, busy, saved, pending },
                     on_sync: move |_| if authorize.call(()) { on_sync.call(()) },
                 }
@@ -176,7 +181,7 @@ pub(super) fn OfflineView(
                     observed_at_epoch_ms: Some(state.bundle.snapshot.observed_at_epoch_ms),
                     loading: false, error: None, offline_last_schedule_date: last_date.clone(),
                     on_refresh: move |_| {},
-                    on_select_date: move |date| { selected_date.set(date); tab.set(ActiveTab::List); },
+                    on_select_date: move |date| { select_date.call(date); tab.set(ActiveTab::List); },
                 }
             }
             NavigationTabs { active_tab: tab(), create_disabled: true,

@@ -134,7 +134,7 @@ pub(crate) fn project_all_tasks_by_deviation(
     project_all_tasks_by_deviation_with_timezone(rows, filter, visible_limit, None)
 }
 
-#[cfg(all(feature = "web", any(test, target_arch = "wasm32")))]
+#[cfg(any(test, all(feature = "web", target_arch = "wasm32")))]
 pub(crate) fn project_all_tasks_by_deviation_with_timezone(
     rows: &[AllTaskRow],
     filter: &str,
@@ -148,6 +148,49 @@ pub(crate) fn project_all_tasks_by_deviation_with_timezone(
     matching.sort_by_key(|row| std::cmp::Reverse(row.task.duration_stddev_seconds));
     let count = matching.len();
     project_ordered_all_task_rows(matching, count, "", visible_limit, offset_at)
+}
+
+#[cfg(any(test, all(feature = "web", target_arch = "wasm32")))]
+pub(crate) fn project_offline_all_task_rows(
+    state: &super::offline::OfflineState,
+    filter: &str,
+    deviation_order: bool,
+    offset_at: &dyn Fn(i64) -> Option<i32>,
+) -> VisibleAllTaskRows {
+    // The saved logical date, rather than the viewer's time zone, defines the schedule day.
+    let rows = state
+        .bundle
+        .days
+        .keys()
+        .flat_map(|date| {
+            state
+                .visible_schedule(date)
+                .enumerate()
+                .map(move |(segment_index, row)| AllTaskRow {
+                    task: row.task.clone(),
+                    display_task_name: row.display_task_name.clone(),
+                    advanceable_days: row.advanceable_days,
+                    occurrence: row.occurrence.clone(),
+                    segment_index,
+                    schedule_date: date.clone(),
+                    deadline_epoch_ms: row.deadline_epoch_ms,
+                    deadline_label: row.deadline_label.clone(),
+                    misses_deadline: row.misses_deadline,
+                    task_display_kind: row.task_display_kind,
+                    deadline_display_kind: effective_deadline_display_kind(
+                        row.deadline_display_kind,
+                        row.misses_deadline,
+                    ),
+                    is_leaf: row.is_leaf,
+                })
+        })
+        .collect::<Vec<_>>();
+    let project = if deviation_order {
+        project_all_tasks_by_deviation_with_timezone
+    } else {
+        project_visible_all_task_rows_with_timezone
+    };
+    project(&rows, filter, rows.len(), Some(offset_at))
 }
 
 fn project_ordered_all_task_rows<'a>(

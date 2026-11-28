@@ -123,8 +123,7 @@ pub fn ListView(
                     class: if all_selected { "date-pill is-selected" } else { "date-pill" },
                     r#type: "button",
                     aria_pressed: all_selected,
-                    disabled: offline,
-                    onclick: move |_| if !offline { on_select_all_tasks.call(()) },
+                    onclick: move |_| on_select_all_tasks.call(()),
                     "全て"
                 }
                 for date in dates {

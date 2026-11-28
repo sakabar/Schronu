@@ -138,6 +138,7 @@ async function withBrowser(profile, url, timezoneId, visit, { offlineAtStartup =
         const page = {
             evaluate,
             requestCount: path => requestUrls.filter(url => new URL(url).pathname === path).length,
+            apiRequestCount: () => requestUrls.filter(url => new URL(url).pathname.startsWith("/api/")).length,
             setOffline: offline => command("Network.overrideNetworkState", {
                 offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
             }),
@@ -255,7 +256,7 @@ async function scheduleLayout(page, width) {
 }
 
 async function savedSchedule(page) {
-    await until("saved date buttons", () => page.evaluate("Boolean(document.querySelector('.offline-shell .date-pill:not(:disabled)'))"));
+    await until("saved date buttons", () => page.evaluate("Boolean(document.querySelector('.offline-shell .date-pill[title]:not(:disabled)'))"));
     assert.doesNotMatch(await page.evaluate("document.body.innerText"), /準備完了|準備が完了しました/);
 }
 
@@ -267,7 +268,7 @@ async function selectSavedDate(page, date) {
 }
 
 async function selectSavedTaskDate(page) {
-    const dates = await page.evaluate("Array.from(document.querySelectorAll('.offline-shell .date-pill:not(:disabled)'), b => b.title)");
+    const dates = await page.evaluate("Array.from(document.querySelectorAll('.offline-shell .date-pill[title]:not(:disabled)'), b => b.title)");
     assert.equal(dates.length, 7);
     for (const date of dates) {
         await selectSavedDate(page, date);
@@ -286,7 +287,11 @@ async function assertCompletedTaskHidden(page, date) {
         input.dispatchEvent(new Event('input', { bubbles: true }));
     }`);
     await page.show("一致するタスクがありません");
+    await page.click("全て");
+    await until("offline all excludes locally completed task", () => page.evaluate(`Boolean(
+        document.querySelector('.all-task-table .task-heading[aria-label="タスク 0件"]'))`));
     await page.click("検索文字列をクリア");
+    await selectSavedDate(page, date);
 }
 
 async function assertCompletedRows(page, epoch, expected, offline = true) {
@@ -531,7 +536,7 @@ test("offline schedule, cold timer restoration and replay of a committed split",
             selectedDate = await selectSavedTaskDate(page);
             assert.equal(await page.evaluate("getComputedStyle(document.body).backgroundColor"), "rgb(255, 243, 220)");
             for (const [width, layout] of onlineLayouts) assert.deepEqual(await scheduleLayout(page, width), layout);
-            assert(await page.evaluate("['.task-defer', '.date-pill'].every(s => document.querySelector(s + ':disabled'))"));
+            assert(await page.evaluate("Boolean(document.querySelector('.task-defer:disabled'))"));
             await page.evaluate("document.querySelector('.deviation-sort input').click()");
             await until("offline deviation sort", () => page.evaluate("Boolean(document.querySelector('.deviation-heading[aria-sort=descending]'))"));
             await page.evaluate(`const input = document.querySelector('.task-name-filter-input');
@@ -819,6 +824,20 @@ test("saved recurrence skips live in the list settings menu", {
     }
 });
 
+async function seedDisplayTasks(work, count, startTimes = {}) {
+    const tasks = Array.from({ length: count }, (_, index) => {
+        const number = String(index + 1).padStart(3, "0");
+        return [
+            "    - name: Display fixture " + number,
+            "      id: 00000000-0000-4000-8000-" + number.padStart(12, "0"),
+            "      estimated_work_seconds: 60",
+            '      create_time: "2025/01/01 07:00:00"',
+            `      start_time: "${startTimes[index + 1] ?? "2025/01/01 07:00:00"}"`,
+        ].join("\n");
+    });
+    await appendFile(join(work, "tasks", "fixture", "project.yaml"), "  children:\n" + tasks.join("\n") + "\n");
+}
+
 test("all tasks shows every acquired row without an extra display action", {
     skip: !(chrome && serverBinary && cliBinary), timeout: 90_000,
 }, async () => {
@@ -826,17 +845,7 @@ test("all tasks shows every acquired row without an extra display action", {
     let server;
     try {
         server = await isolatedServer(work);
-        const tasks = Array.from({ length: 501 }, (_, index) => {
-            const number = String(index + 1).padStart(3, "0");
-            return [
-                "    - name: Display fixture " + number,
-                "      id: 00000000-0000-4000-8000-" + number.padStart(12, "0"),
-                "      estimated_work_seconds: 60",
-                '      create_time: "2025/01/01 07:00:00"',
-                '      start_time: "2025/01/01 07:00:00"',
-            ].join("\n");
-        });
-        await appendFile(join(work, "tasks", "fixture", "project.yaml"), "  children:\n" + tasks.join("\n") + "\n");
+        await seedDisplayTasks(work, 501);
         await server.start();
         await withBrowser(join(work, "profile"), server.url, "Asia/Tokyo", async page => {
             await page.click("一覧");
@@ -875,6 +884,119 @@ test("all tasks shows every acquired row without an extra display action", {
             await expectRows("cached all rows on return", allRows);
             assert.equal(page.requestCount(endpoint), 2);
         });
+    } finally {
+        try { await server?.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }
+    }
+});
+
+test("offline all tasks shows only the saved week without requests", {
+    skip: !(chrome && serverBinary && cliBinary), timeout: 120_000,
+}, async () => {
+    const work = await mkdtemp(join(tmpdir(), "schronu-offline-list-all-"));
+    let server;
+    try {
+        server = await isolatedServer(work);
+        const profile = join(work, "profile");
+        await seedDisplayTasks(work, 502, {
+            501: jst(Date.now() + 2 * 24 * hour),
+            502: jst(Date.now() + 8 * 24 * hour),
+        });
+        await server.start();
+        await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await page.click("一覧");
+            await until("online dates ready", () => page.evaluate("Boolean(document.querySelector('.date-pill[title]:not(:disabled)'))"));
+            await page.click("設定");
+            await page.click("オフラインで使う");
+            await savedSchedule(page);
+        });
+        await server.stop();
+        await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await savedSchedule(page);
+            const calls = page.apiRequestCount();
+            const allRows = () => page.evaluate(`Array.from(document.querySelectorAll(".all-task-table .task-row"),
+                row => [row.querySelector(".schedule-date-time").textContent,
+                    row.querySelector(".task-name").textContent.match(/Display fixture [0-9]+/)?.[0]])
+                .filter(([, name]) => name)`);
+            const selectAll = async () => {
+                await page.click("全て");
+                await until("offline all-tasks table", () => page.evaluate("Boolean(document.querySelector('.offline-shell .all-task-table'))"));
+            };
+            const filterBy = value => page.evaluate(`{
+                const field = document.querySelector(".task-name-filter-input");
+                field.value = ${JSON.stringify(value)};
+                field.dispatchEvent(new Event("input", { bubbles: true }));
+            }`);
+            const selectDate = async () => {
+                const selectedDate = await page.evaluate("document.querySelector('.date-pill[title]').title");
+                await selectSavedDate(page, selectedDate);
+                assert.equal(await page.evaluate("Boolean(document.querySelector('.all-task-table'))"), false);
+            };
+
+            await selectAll();
+            const initial = await allRows();
+            assert.equal(new Set(initial.map(([, name]) => name)).size, 501);
+            assert(new Set(initial.map(([date]) => date)).size >= 2);
+            assert.deepEqual(initial.map(([date]) => date), initial.map(([date]) => date).sort());
+            assert(initial.some(([, name]) => name === "Display fixture 501"));
+            assert(!initial.some(([, name]) => name === "Display fixture 502"));
+            await filterBy("Display fixture");
+            await until("all 501 offline search matches", async () =>
+                (await allRows()).length === initial.length &&
+                await page.evaluate("document.querySelector('.task-heading').getAttribute('aria-label') === 'タスク 501件'"));
+            await filterBy("fixture 501");
+            await until("filtered offline task", async () => {
+                const rows = await allRows();
+                return rows.length && rows.every(([, name]) => name === "Display fixture 501");
+            });
+            await page.click("検索文字列をクリア");
+            await until("cleared offline filter", async () => (await allRows()).length === initial.length);
+            await selectDate();
+            await selectAll();
+            await page.click("完了");
+            await until("offline completed table", () => page.evaluate("Boolean(document.querySelector('.completed-list-view'))"));
+            await page.click("予定");
+            await until("offline daily table after mode change", () => page.evaluate("Boolean(document.querySelector('.task-table:not(.all-task-table)'))"));
+            await selectAll();
+            const selectedDate = await page.evaluate("document.querySelector('.date-pill[title]').title");
+            await page.evaluate(`{
+                const input = document.querySelector(".date-jump-input");
+                input.value = ${JSON.stringify(selectedDate.replaceAll("-", "/"))};
+                input.dispatchEvent(new Event("input", { bubbles: true }));
+            }`);
+            await page.click("入力した日付を表示");
+            await until("offline daily table after date submit", () => page.evaluate("!document.querySelector('.all-task-table')"));
+            await selectAll();
+            await page.click("負荷");
+            await until("saved load date", () => page.evaluate("Boolean(document.querySelector('.load-day:not(:disabled)'))"));
+            await page.evaluate("document.querySelector('.load-day:not(:disabled)').click()");
+            await until("offline daily table after load date", () => page.evaluate("Boolean(document.querySelector('.task-table:not(.all-task-table)'))"));
+            await selectAll();
+            await page.click("セッション");
+            await page.click("持ち歩きロック");
+            await page.click("一覧");
+            await until("session starts locked in offline all", () => page.evaluate(`Boolean(
+                document.querySelector('.all-task-table .session-start:disabled')) &&
+                [...document.querySelectorAll('.all-task-table .session-start')].every(button => button.disabled)`));
+            assert.equal(page.apiRequestCount(), calls);
+        }, { offlineAtStartup: true });
+        await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await savedSchedule(page);
+            await page.click("全て");
+            await until("offline all after restart", () => page.evaluate("document.querySelectorAll('.all-task-table .task-row').length >= 501"));
+            await page.click("セッション");
+            await page.click("通常モードへ戻す");
+            await page.click("確認して解除");
+            await page.click("一覧");
+            await page.click("Display fixture 501: セッションに追加");
+            await page.show("記録して完了");
+            await page.click("計測を破棄して完了");
+            await page.click("Display fixture 501: 計測を破棄して完了を確定");
+            await savedSchedule(page);
+            await until("locally completed task disappears from offline all", () => page.evaluate(`Boolean(
+                document.querySelector('.all-task-table .task-row')) &&
+                !document.querySelector('.all-task-table').textContent.includes("Display fixture 501")`));
+            assert.equal(page.apiRequestCount(), 0);
+        }, { offlineAtStartup: true });
     } finally {
         try { await server?.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }
     }
