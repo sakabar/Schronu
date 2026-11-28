@@ -523,7 +523,7 @@ test("offline schedule, cold timer restoration and replay of a committed split",
             await savedSchedule(page);
             await page.click("負荷");
             await page.show("から14日の負荷");
-            assert.equal(await page.evaluate("getComputedStyle(document.body).backgroundColor"), "rgb(255, 243, 220)");
+            assert.equal(await page.evaluate("getComputedStyle(document.body).backgroundColor"), "rgb(240, 235, 247)");
             assert.equal(await page.evaluate("document.querySelector('.offline-sync')"), null);
             assert.equal(await page.evaluate("document.querySelectorAll('.load-day').length"), 14);
             assert.equal(await page.evaluate("document.querySelectorAll('.load-day:disabled').length"), 7);
@@ -534,7 +534,7 @@ test("offline schedule, cold timer restoration and replay of a committed split",
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
             await savedSchedule(page);
             selectedDate = await selectSavedTaskDate(page);
-            assert.equal(await page.evaluate("getComputedStyle(document.body).backgroundColor"), "rgb(255, 243, 220)");
+            assert.equal(await page.evaluate("getComputedStyle(document.body).backgroundColor"), "rgb(240, 235, 247)");
             for (const [width, layout] of onlineLayouts) assert.deepEqual(await scheduleLayout(page, width), layout);
             assert(await page.evaluate("Boolean(document.querySelector('.task-defer:disabled'))"));
             await page.evaluate("document.querySelector('.deviation-sort input').click()");
@@ -547,6 +547,7 @@ test("offline schedule, cold timer restoration and replay of a committed split",
             await page.clock(start);
             await page.click(taskName + ": セッションに追加");
             await page.show("記録して分割");
+            assert.equal(await page.evaluate("getComputedStyle(document.body).backgroundColor"), "rgb(240, 235, 247)");
             for (const [width, layout] of sessionLayouts) assert.deepEqual(await sessionLayout(page, width), layout);
             assert.equal(await page.evaluate("document.querySelector('.session-action-complete-without-recording').disabled"), false);
             await page.clock(split);

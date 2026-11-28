@@ -2688,7 +2688,7 @@ button.task-id-copy:focus-visible {
 }
 
 body:has(.offline-shell) {
-    --page: #fff3dc;
+    --page: #f0ebf7;
 }
 
 .offline-menu-status {
