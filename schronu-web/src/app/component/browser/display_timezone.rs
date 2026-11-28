@@ -179,6 +179,7 @@ pub(in crate::app) fn DisplayTimezoneSettings(
     mut timezone: Signal<DisplayTimezone>,
     offline_action: OfflineMenuAction,
     on_offline_action: EventHandler<()>,
+    skip_settings: Option<Element>,
 ) -> Element {
     let mut choosing_city = use_signal(|| false);
     let mut query = use_signal(String::new);
@@ -257,8 +258,8 @@ pub(in crate::app) fn DisplayTimezoneSettings(
             summary { aria_label: "設定", title: "設定",
                 span { aria_hidden: "true", "⚙" }
             }
-            section { class: "display-timezone-menu", aria_labelledby: "display-timezone-heading",
-                h2 { id: "display-timezone-heading", "表示時刻" }
+            section { class: "display-timezone-menu", aria_label: "一覧の設定",
+                h2 { "表示時刻" }
                 button {
                     r#type: "button",
                     aria_pressed: uses_device,
@@ -314,6 +315,7 @@ pub(in crate::app) fn DisplayTimezoneSettings(
                 if let Some(error) = error() {
                     p { class: "display-timezone-error", role: "alert", "{error}" }
                 }
+                if let Some(settings) = skip_settings { {settings} }
                 match offline_action {
                     OfflineMenuAction::Prepare { blocked } => rsx! {
                         button {

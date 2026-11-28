@@ -1087,7 +1087,7 @@ server操作ごとに`operation_now`は1回だけ取得し、経過秒算出、�
 
 `set_repetition_skip`は`source_task_id`、`deadline_epoch_ms`、`expected_first_deadline_epoch_ms`、`expected_generation_token`、`skipped`を受ける。締切基準は`deadline_epoch_ms`、完了日基準の追加は`expected_first_deadline_epoch_ms`を指定し、完了日基準の取り消しは両日時をnullにする。serverはstorage lock内で最新repositoryとscheduleを読み、生成元の基準と指定回の存在を検証してtransaction保存する。同じ設定への更新はno-opとし、消費済み予約の古いrequestは期待する最初の回または生成tokenの不一致で拒否する。生成tokenには生成元の最後の子UUIDを使い、別の実体回を完了した場合も新しい子の追加を検出する。
 
-見込み行の44pxの「⋯」は行内確認を開く。確認groupへfocusを移し、日時指定または完了日から次回を1回飛ばす意味を示す。共通の変更guardをbuttonと確定handlerの両方に適用する。読み上げ名はタスク名と「見込みの操作」を含める。「スキップ設定」の開閉buttonは保存済み設定が1件以上ある場合だけ表示する。検索欄の下へ右寄せし、枠と背景なし、0.75rem、通常weight、muted色とする。touch時の高さ44pxとfocus表示を維持し、最後の設定を取り消すとbuttonと設定欄を非表示にする。設定欄には生成元名、表示timezoneでの例外日時または次回予約、取り消しbuttonを表示する。実task行の「＋」「→」は既存の操作を使う。
+見込み行の44pxの「⋯」は行内確認を開く。確認groupへfocusを移し、日時指定または完了日から次回を1回飛ばす意味を示す。共通の変更guardをbuttonと確定handlerの両方に適用する。読み上げ名はタスク名と「見込みの操作」を含める。保存済み設定が1件以上ある場合、オンラインの予定一覧の歯車メニューに「スキップ設定 (N)」の開閉buttonを表示する。日付別と全件一覧で共用する。メニューと内訳は一覧の上に重ね、設定が多い場合はメニュー内を縦scrollする。touch時の高さ44pxとfocus表示を維持し、最後の設定を取り消すとbuttonと設定欄を非表示にする。設定欄には生成元名、表示timezoneでの例外日時または次回予約、取り消しbuttonを表示する。実task行の「＋」「→」は既存の操作を使う。
 
 clientはrequest IDとmutation safety markerを持って1回送信し、成功後は対象回の古い予測行を除外し、保存成功した設定をmemoryへ反映して古い負荷応答を無効化し、既存の一覧・全件・負荷の再取得経路へ接続する。結果不明は共通の手動確認へ移す。締切例外は保存されたまま実生成と見込みの両方で除外し、完了日基準の予約は次回タスク生成と同じ保存で消費する。
 

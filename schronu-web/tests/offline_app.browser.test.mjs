@@ -741,3 +741,76 @@ test("two splits in the same minute remain distinct across the logical day bound
         try { await server?.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }
     }
 });
+
+test("saved recurrence skips live in the list settings menu", {
+    skip: !(chrome && serverBinary && cliBinary), timeout: 60_000,
+}, async () => {
+    const work = await mkdtemp(join(tmpdir(), "schronu-list-settings-"));
+    let server;
+    try {
+        server = await isolatedServer(work);
+        const deadlines = Array.from({ length: 10 }, (_, index) =>
+            `    - "2025/01/${String(index + 1).padStart(2, "0")} 18:00:00"`);
+        await appendFile(join(work, "tasks", "fixture", "project.yaml"), [
+            "  repetition_interval_days: 7",
+            "  repetition_anchor: deadline",
+            '  repetition_start_time: "09:00:00"',
+            '  repetition_deadline_time: "18:00:00"',
+            "  skipped_occurrence_deadlines:",
+            ...deadlines,
+            "",
+        ].join("\n"));
+        await server.start();
+        await withBrowser(join(work, "profile"), server.url, "Asia/Tokyo", async page => {
+            await page.setViewport(320);
+            await page.click("一覧");
+            await until("initial skip settings", () => page.evaluate(
+                "document.querySelector('.display-timezone-menu .skip-settings-toggle')?.textContent.includes('10')"
+            ));
+            const tableTop = () => page.evaluate("document.querySelector('.task-table').getBoundingClientRect().top");
+            const originalTop = await tableTop();
+            await page.click("設定");
+            await page.evaluate("document.querySelector('.skip-settings-toggle').click()");
+            await until("open skip settings", () => page.evaluate("document.querySelector('.skip-settings-toggle').getAttribute('aria-expanded') === 'true'"));
+            assert.equal(await tableTop(), originalTop);
+            assert(await page.evaluate(`(() => {
+                const menu = document.querySelector(".display-timezone-menu");
+                const last = menu.querySelector(".skip-setting:last-child button");
+                if (menu.scrollHeight <= menu.clientHeight) return false;
+                last.scrollIntoView({ block: "nearest" });
+                return last.getBoundingClientRect().bottom <= menu.getBoundingClientRect().bottom &&
+                    document.documentElement.scrollWidth === innerWidth;
+            })()`));
+            await page.click("設定");
+
+            await page.click("セッション");
+            await page.click("持ち歩きロック");
+            await page.click("一覧");
+            await page.click("設定");
+            await page.evaluate("document.querySelector('.skip-settings-toggle').click()");
+            await until("open skip settings", () => page.evaluate("document.querySelector('.skip-settings-toggle').getAttribute('aria-expanded') === 'true'"));
+            assert(await page.evaluate("[...document.querySelectorAll('.skip-setting button')].every(button => button.disabled)"));
+            await page.click("セッション");
+            await page.click("通常モードへ戻す");
+            await page.click("確認して解除");
+            await page.click("一覧");
+            await page.click("全て");
+            await until("all task table after loading", () => page.evaluate("Boolean(document.querySelector('.all-task-table'))"));
+            await page.click("設定");
+            await page.evaluate("document.querySelector('.skip-settings-toggle').click()");
+            await until("open skip settings", () => page.evaluate("document.querySelector('.skip-settings-toggle').getAttribute('aria-expanded') === 'true'"));
+            for (let remaining = 10; remaining > 0; remaining--) {
+                await page.click("取り消す");
+                await until("saved skip count " + (remaining - 1), () => page.evaluate(`(() => {
+                    if (document.querySelector("main[inert]")) return false;
+                    const toggle = document.querySelector(".skip-settings-toggle");
+                    return ${remaining === 1} ? !toggle : toggle?.textContent.includes("(${remaining - 1})");
+                })()`));
+            }
+            assert.equal(await page.evaluate("document.querySelector('.display-timezone-settings').open"), true);
+            assert.doesNotMatch(await server.yaml(), /skipped_occurrence_deadlines/);
+        });
+    } finally {
+        try { await server?.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }
+    }
+});

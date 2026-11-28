@@ -13,6 +13,7 @@ use super::super::list_view::{AllTasksViewStatus, CompletedListView, ListModeCon
 use super::super::load_view::LoadView;
 use super::super::long_press_browser::BrowserLongPressScheduler;
 use super::super::long_press_controller::LongPressSchedulerHandle;
+use super::super::repetition_skip_view::SkipSettings;
 use super::super::session_links::SessionLinks;
 use super::super::session_view::SessionView;
 use super::{
@@ -425,6 +426,13 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
                         DisplayTimezoneSettings {
                             timezone: display_timezone,
                             offline_action: OfflineMenuAction::Prepare { blocked: !can_prepare() },
+                            skip_settings: (list_mode == ListMode::Scheduled && !skip_settings.is_empty()).then(|| rsx! {
+                                SkipSettings {
+                                    settings: skip_settings,
+                                    blocked: mutations_locked || global_blocked || server_actions_blocked || server_effect_in_flight,
+                                    on_change: move |request| dispatch_action(client, ComponentAction::SetRepetitionSkip(request)),
+                                }
+                            }),
                             on_offline_action: move |_| {
                                 if can_prepare() {
                                     if let Some(state) = client.read().state() {
@@ -474,7 +482,6 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
                         dates,
                         rows,
                         repetition_skip_sources,
-                        skip_settings,
                         on_repetition_skip: move |request| dispatch_action(client, ComponentAction::SetRepetitionSkip(request)),
                         active_task_ids,
                         date_input_text,

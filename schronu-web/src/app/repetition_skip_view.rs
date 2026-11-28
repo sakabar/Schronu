@@ -90,6 +90,10 @@ pub(super) fn skip_settings(
     settings
 }
 
+#[cfg(any(
+    all(test, feature = "server"),
+    all(feature = "web", target_arch = "wasm32")
+))]
 #[component]
 pub(super) fn SkipSettings(
     settings: Vec<SkipSettingViewModel>,
@@ -110,6 +114,7 @@ pub(super) fn SkipSettings(
                 section { class: "skip-settings-panel", aria_label: "スキップ設定",
                     for setting in settings {
                         div { class: "skip-setting",
+                            key: "{setting.request.source_task_id}:{setting.request.deadline_epoch_ms:?}",
                             div { span { "{setting.source_name}" } p { "{setting.description}" } }
                             button { r#type: "button", disabled: blocked,
                                 aria_label: format!("{}: {}のスキップを取り消す", setting.source_name, setting.description),

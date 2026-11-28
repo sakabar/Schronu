@@ -1,6 +1,4 @@
-use super::repetition_skip_view::{
-    skip_request_for_row, SkipConfirmation, SkipSettingViewModel, SkipSettings,
-};
+use super::repetition_skip_view::{skip_request_for_row, SkipConfirmation};
 use super::task_id_copy::TaskIdCopyButton;
 use dioxus::prelude::*;
 use std::rc::Rc;
@@ -68,7 +66,6 @@ pub fn ListView(
     #[props(default)] on_toggle_deviation_order: EventHandler<()>,
     rows: Vec<ListRowViewModel>,
     #[props(default)] repetition_skip_sources: Vec<crate::RepetitionSkipSource>,
-    #[props(default)] skip_settings: Vec<SkipSettingViewModel>,
     #[props(default)] on_repetition_skip: EventHandler<crate::RepetitionSkipRequest>,
     #[props(default)] now_epoch_ms: i64,
     active_task_ids: Vec<String>,
@@ -156,12 +153,6 @@ pub fn ListView(
                 on_date_input_change,
                 on_submit_date_input,
                 on_filter_change,
-            }
-            if !offline && !repetition_skip_sources.is_empty() {
-                SkipSettings { settings: skip_settings,
-                    blocked: mutations_locked || mutation_globally_blocked || server_actions_blocked,
-                    on_change: on_repetition_skip,
-                }
             }
             if let Some(status) = all_tasks_status.as_ref() {
                 match status {
