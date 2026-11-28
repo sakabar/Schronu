@@ -1,5 +1,5 @@
 use super::super::load_view::LoadView;
-use super::super::view_test_support::{dispatch_click, rebuild_with_click_listeners};
+use super::super::view_test_support::{dispatch_click, rebuild_with_class_click_listeners};
 use crate::{BandDay, BandDurations};
 use dioxus::prelude::*;
 use std::sync::{Arc, Mutex};
@@ -125,9 +125,9 @@ fn 日別負荷の各行は対象日の一覧選択を通知する() {
             start_date: None,
         },
     );
-    let listeners = rebuild_with_click_listeners(&mut dom);
-    assert_eq!(listeners.len(), 6);
-    for id in &listeners[3..] {
+    let listeners = rebuild_with_class_click_listeners(&mut dom, "load-day");
+    assert_eq!(listeners.len(), 3);
+    for id in &listeners {
         dispatch_click(&dom, *id);
     }
     assert_eq!(
@@ -181,7 +181,7 @@ fn オフライン負荷は保存日から十四日を表示し七日分の予�
             start_date: None,
         },
     );
-    let listeners = rebuild_with_click_listeners(&mut dom);
+    let listeners = rebuild_with_class_click_listeners(&mut dom, "load-day");
     let html = dioxus::ssr::render(&dom);
     assert!(html.contains("2026-11-25から14日の負荷"));
     assert!(html.contains("8日目以降は予定の保存範囲外"));
@@ -194,7 +194,7 @@ fn オフライン負荷は保存日から十四日を表示し七日分の予�
         .unwrap()
         .0;
     assert!(refresh.contains("hidden=true") && refresh.contains("disabled=true"));
-    for id in listeners.iter().skip(3) {
+    for id in &listeners {
         dispatch_click(&dom, *id);
     }
     let dates = selected.lock().unwrap();
@@ -278,7 +278,7 @@ fn 日別負荷は月境界を跨ぐ14日を表示し最終日を選択できる
             start_date: None,
         },
     );
-    let listeners = rebuild_with_click_listeners(&mut dom);
+    let listeners = rebuild_with_class_click_listeners(&mut dom, "load-day");
     let html = dioxus::ssr::render(&dom);
     assert!(html.contains("今日から14日の負荷"), "{html}");
     assert_eq!(html.matches("<button class=\"load-day").count(), 14);
@@ -286,7 +286,7 @@ fn 日別負荷は月境界を跨ぐ14日を表示し最終日を選択できる
     assert!(html.contains("<span>12/8</span><span class=\"load-weekday\">(火)</span>"));
     assert!(!html.contains("14日間"));
     assert!(!html.contains('〜'));
-    assert_eq!(listeners.len(), 17);
+    assert_eq!(listeners.len(), 14);
     dispatch_click(&dom, *listeners.last().unwrap());
     assert_eq!(*selected.lock().unwrap(), ["2026-12-08"]);
 }
@@ -301,7 +301,7 @@ fn 日別負荷は日曜と月曜の間で週を分け月境界でも日付選�
             start_date: None,
         },
     );
-    let listeners = rebuild_with_click_listeners(&mut dom);
+    let listeners = rebuild_with_class_click_listeners(&mut dom, "load-day");
     let html = dioxus::ssr::render(&dom);
     let weeks = html
         .split("<div class=\"load-week\">")
@@ -318,7 +318,7 @@ fn 日別負荷は日曜と月曜の間で週を分け月境界でも日付選�
         assert!(week.contains(&format!("<span>{first}</span>")));
         assert!(week.contains(&format!("<span>{last}</span>")));
     }
-    for id in &listeners[3..] {
+    for id in &listeners {
         dispatch_click(&dom, *id);
     }
     let start = chrono::NaiveDate::from_ymd_opt(2026, 11, 25).unwrap();

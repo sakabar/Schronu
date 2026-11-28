@@ -142,6 +142,16 @@ async function withBrowser(profile, url, timezoneId, visit, { offlineAtStartup =
             setOffline: offline => command("Network.overrideNetworkState", {
                 offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
             }),
+            async tap(x, y) {
+                await command("Emulation.setTouchEmulationEnabled", { enabled: true });
+                await command("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+                await command("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+            },
+            async arrowRight() {
+                const key = { key:"ArrowRight", code:"ArrowRight", windowsVirtualKeyCode:39 };
+                await command("Input.dispatchKeyEvent", {type:"keyDown", ...key});
+                await command("Input.dispatchKeyEvent", {type:"keyUp", ...key});
+            },
             async openOfflineSettings() {
                 await this.click("一覧");
                 const open = await evaluate("document.querySelector('.offline-shell .display-timezone-settings')?.open");
@@ -1000,5 +1010,102 @@ test("offline all tasks shows only the saved week without requests", {
         }, { offlineAtStartup: true });
     } finally {
         try { await server?.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }
+    }
+});
+
+test("mobile rho history supports date selection, chart inspection and cached dates", {
+    skip: !(chrome && serverBinary), timeout: 90_000,
+}, async () => {
+    const work = await mkdtemp(join(tmpdir(), "schronu-rho-mobile-"));
+    let server;
+    try {
+        server = await isolatedServer(work);
+        await writeFile(join(work, "config.yaml"), "busy_time_slots_yaml_path: slots.yaml\nend_of_day_offset_minutes: 30\n");
+        await appendFile(join(work, "tasks/fixture/project.yaml"), `  children:
+    - name: 終端後に完了する単発工程
+      id: 1b7275f8-23b5-4f65-81ea-c86484f88801
+      estimated_work_seconds: 1006
+      actual_work_seconds: 1
+      status: done
+      end_time: "2025/01/05 00:40:00"
+      create_time: "2025/01/04 06:00:00"
+      start_time: "2025/01/04 06:00:00"
+    - name: 反復工程の設定
+      id: d9ba1363-882b-4128-8566-1974633a77d1
+      repetition_interval_days: 7
+      children:
+        - name: 終端後に完了する反復工程
+          id: 10354f71-961b-46ad-b995-b0da7a56bd65
+          estimated_work_seconds: 2679
+          actual_work_seconds: 1
+          status: done
+          end_time: "2025/01/05 00:41:00"
+          create_time: "2025/01/04 06:00:00"
+          start_time: "2025/01/04 06:00:00"
+`);
+        await server.start();
+        await withBrowser(join(work, "profile"), server.url, "Asia/Tokyo", async page => {
+            await page.setViewport(390);
+            await page.click("負荷");
+            await page.click("ρ推移");
+            const input = ".rho-date-controls input[type=date]";
+            const endpoint = "/api/web_rho_history";
+            await until("current history fetched", () => page.requestCount(endpoint) >= 1);
+            await page.evaluate(`{
+                const input = document.querySelector('${input}');
+                input.value = "2025-01-04";
+                input.dispatchEvent(new Event("change", {bubbles:true}));
+            }`);
+            const expectGraph = () => until("historical chart rendered", () => page.evaluate(
+                `document.querySelector('${input}')?.value === '2025-01-04' &&
+                !!document.querySelector('.rho-plot') && !document.querySelector('.rho-observed')`));
+            await expectGraph();
+
+            for (const width of [320,390]) {
+                await page.setViewport(width);
+                await until("chart fits viewport", () => page.evaluate(`(() => {
+                    const bounds = document.querySelector('.rho-plot').getBoundingClientRect();
+                    return bounds.width > 100 && bounds.left >= 0 && bounds.right <= ${width} &&
+                        document.documentElement.scrollWidth === ${width};
+                })()`));
+            }
+            const calls = page.requestCount(endpoint);
+            const [x,y] = await page.evaluate(`(() => {
+                const plot = document.querySelector(".rho-plot");
+                plot.scrollIntoView({block:"center"});
+                const bounds = plot.getBoundingClientRect();
+                return [bounds.left+1, bounds.top+12];
+            })()`);
+            await page.tap(x,y);
+            await page.show("単発残量 0:16:46");
+            const inputTime = "document.querySelector('.rho-time-picker input')";
+            await until("touch selects a time near day start", () => page.evaluate(
+                `Number(${inputTime}.value) - Number(${inputTime}.min) < 3600`));
+            const selected = await page.evaluate(`Number(${inputTime}.value)`);
+            await page.evaluate(`${inputTime}.focus()`);
+            await page.arrowRight();
+            await until("keyboard advances selected time one second", () =>
+                page.evaluate(`Number(${inputTime}.value) === ${selected+1}`));
+            const oracleTime = Date.parse("2025-01-05T00:06:37+09:00") / 1000;
+            await page.evaluate(`{
+                const input = ${inputTime};
+                input.value = ${oracleTime};
+                input.dispatchEvent(new Event("input", {bubbles:true}));
+            }`);
+            for (const label of ["24:06:37","rep ρ 2.67","one ρ ∞","反復残量 0:44:39","残り利用可能時間 0:23:00"]) {
+                await page.show(label);
+            }
+            assert.equal(page.requestCount(endpoint), calls, "inspecting the chart needs no requests");
+
+            await page.click("前日");
+            await page.show("対象タスクなし");
+            await page.click("翌日");
+            await expectGraph();
+            assert.equal(page.requestCount(endpoint), calls+1, "return to the same historical day uses cache");
+            await page.click("ρ推移を更新");
+            await until("manual refresh fetched", () => page.requestCount(endpoint) === calls+2);
+        });
+    } finally {
+        try { await server?.stop(); } finally { await rm(work, { recursive:true, force:true,maxRetries:3 }); }
     }
 });

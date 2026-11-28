@@ -11,7 +11,7 @@ pub(super) fn local_datetime(
     Some(DateTime::<Utc>::from_timestamp_millis(epoch_ms)?.with_timezone(&offset))
 }
 
-pub(super) fn logical_date_with_offset(
+pub(crate) fn logical_date_with_offset(
     epoch_ms: i64,
     offset_at: &impl Fn(i64) -> Option<i32>,
 ) -> Option<NaiveDate> {

@@ -8,6 +8,27 @@ pub fn rebuild_with_click_listeners(dom: &mut VirtualDom) -> Vec<ElementId> {
     rebuild_with_event_listeners(dom, "click")
 }
 
+pub fn rebuild_with_class_click_listeners(dom: &mut VirtualDom, class: &str) -> Vec<ElementId> {
+    ensure_event_converter();
+    let edits = dom.rebuild_to_vec().edits;
+    let matching: std::collections::HashSet<_> = edits
+        .iter()
+        .filter_map(|mutation| match mutation {
+            Mutation::SetAttribute {
+                name: "class",
+                value: AttributeValue::Text(classes),
+                id,
+                ..
+            } if classes.split_ascii_whitespace().any(|c| c == class) => Some(*id),
+            _ => None,
+        })
+        .collect();
+    click_listener_ids(edits)
+        .into_iter()
+        .filter(|id| matching.contains(id))
+        .collect()
+}
+
 pub fn render_with_click_listeners(dom: &mut VirtualDom) -> Vec<ElementId> {
     ensure_event_converter();
     click_listener_ids(dom.render_immediate_to_vec().edits)
