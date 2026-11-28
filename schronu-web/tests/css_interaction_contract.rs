@@ -26,6 +26,12 @@ fn button_hover_styles_are_limited_to_hover_capable_fine_pointers() {
     );
     assert!(css_outside_hover_guard.contains("button:active:not(:disabled)"));
     assert!(css_outside_hover_guard.contains("button:focus-visible"));
+    let skip_settings_hover = block_body(
+        hover_block,
+        "button.skip-settings-toggle:hover:not(:disabled)",
+    );
+    assert!(skip_settings_hover.contains("background: transparent;"));
+    assert!(skip_settings_hover.contains("text-decoration: underline;"));
 
     for selector in [
         "button:hover:not(:disabled)",

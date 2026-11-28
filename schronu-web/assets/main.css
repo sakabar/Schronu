@@ -487,6 +487,11 @@ button:disabled {
 }
 
 @media (hover: hover) and (pointer: fine) {
+    button.skip-settings-toggle:hover:not(:disabled) {
+        background: transparent;
+        text-decoration: underline;
+    }
+
     button.task-id-copy:hover:not(:disabled) {
         background: transparent;
         text-decoration: underline;
@@ -2735,10 +2740,6 @@ button.task-id-copy:focus-visible {
     color: var(--muted);
     font-size: 0.75rem;
     font-weight: 400;
-}
-
-.skip-settings-toggle:hover {
-    text-decoration: underline;
 }
 
 .skip-settings-panel,
