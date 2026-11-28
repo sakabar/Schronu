@@ -2232,3 +2232,76 @@ mod offline;
 
 #[path = "web_repetition_skip_contract_tests.rs"]
 mod repetition_skip;
+
+#[test]
+fn rho_historyは当日の分割予定を一度だけ数え設定の終端と拘束分を返す() {
+    let observed = Local.with_ymd_and_hms(2026, 9, 5, 6, 0, 0).unwrap();
+    let fixture = WebReadServiceFixture::new();
+    fixture.seed_task_split_by_fixed_blocker(observed);
+    let before = fixture.persisted_bytes();
+    let mut service = WebService::new(fixture.storage.clone(), fixture.config());
+
+    let history = service
+        .rho_history_at(observed, observed.date_naive())
+        .unwrap();
+    assert!(history.today);
+    assert_eq!(
+        (history.one, history.repeat, history.unfinished_count),
+        (3660, 0, 2)
+    );
+    assert_eq!(history.start, observed.timestamp());
+    assert_eq!(history.end - history.start, 20 * 3600);
+    assert_eq!(history.free_minutes.len(), 20 * 60);
+    assert!(history.free_minutes[..14 * 60].iter().all(|free| *free));
+    assert!(history.free_minutes[14 * 60..15 * 60]
+        .iter()
+        .all(|free| !free));
+    assert!(history.free_minutes[15 * 60..].iter().all(|free| *free));
+    assert_eq!(fixture.persisted_bytes(), before);
+}
+
+#[test]
+fn rho_historyは固定の繰返子を反復に含め終端後完了も元の論理日に含める() {
+    let today = NaiveDate::from_ymd_opt(2026, 9, 5).unwrap();
+    let observed = Local.with_ymd_and_hms(2026, 9, 5, 20, 0, 0).unwrap();
+    let fixture = WebReadServiceFixture::new();
+    let id = fixture.seed_fixed_repetition_task(observed);
+    let mut service = WebService::new(fixture.storage.clone(), fixture.config());
+    let history = service.rho_history_at(observed, today).unwrap();
+    assert_eq!(history.repeat, 600);
+    let late = Local.with_ymd_and_hms(2026, 9, 6, 2, 10, 0).unwrap();
+    service
+        .complete_session_at(
+            late,
+            CompleteSessionRequest {
+                task_id: id.to_string(),
+                started_at_epoch_ms: (late - Duration::minutes(1)).timestamp_millis(),
+                ended_at_epoch_ms: None,
+                expected_actual_work_seconds: 0,
+                record_elapsed_seconds: false,
+            },
+        )
+        .unwrap();
+    let past = service
+        .rho_history_at(late + Duration::hours(6), today)
+        .unwrap();
+    assert!(!past.today);
+    assert_eq!((past.one, past.repeat, past.unfinished_count), (0, 0, 0));
+    assert_eq!(past.completed.len(), 1);
+    let task = &past.completed[0];
+    assert!(task.repetitive);
+    assert_eq!(
+        (task.end, task.estimate, task.actual),
+        (late.timestamp(), 600, 0)
+    );
+    assert!(task.end > past.end);
+    assert!(matches!(
+        service.rho_history_at(observed, today.succ_opt().unwrap()),
+        Err(WebReadError::Application(
+            crate::application::task_use_case::ApplicationError::InvalidInput {
+                field: "logical_date",
+                ..
+            }
+        ))
+    ));
+}

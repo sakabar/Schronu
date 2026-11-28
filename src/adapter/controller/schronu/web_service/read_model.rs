@@ -183,16 +183,8 @@ where
         if segment.is_projected() {
             *repetitive.entry(date).or_default() += segment.scheduled_work_seconds;
         } else if let Some(task_id) = segment.actual_task_id() {
-            let task = repository
-                .get_by_id(task_id)
-                .map_err(|error| WebReadCoreError::Application(ApplicationError::TaskTree(error)))?
-                .ok_or(WebReadCoreError::Application(
-                    ApplicationError::TaskNotFound(task_id),
-                ))?;
-            if task
-                .get_inherited_repetition_interval_days_opt()
-                .map_err(|error| WebReadCoreError::Application(ApplicationError::TaskTree(error)))?
-                .is_some()
+            if has_repetitive_ancestor(repository, task_id)
+                .map_err(WebReadCoreError::Application)?
             {
                 *repetitive.entry(date).or_default() += segment.scheduled_work_seconds;
             }
@@ -424,6 +416,19 @@ fn classify_deadline_kind(
             DeadlineDisplayStatus::Future => DeadlineDisplayKind::Future,
         },
     )
+}
+
+pub(super) fn has_repetitive_ancestor(
+    repository: &dyn TaskRepositoryTrait,
+    task_id: Uuid,
+) -> Result<bool, ApplicationError> {
+    repository
+        .get_by_id(task_id)
+        .map_err(ApplicationError::TaskTree)?
+        .ok_or(ApplicationError::TaskNotFound(task_id))?
+        .get_inherited_repetition_interval_days_opt()
+        .map(|interval| interval.is_some())
+        .map_err(ApplicationError::TaskTree)
 }
 
 pub(in crate::adapter::controller) fn classify_task_display_kind(

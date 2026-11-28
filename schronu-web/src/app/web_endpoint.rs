@@ -6,6 +6,7 @@ use crate::{
     WebError, WebSuccess,
 };
 use dioxus::prelude::*;
+use schronu_shared::rho::RhoHistory;
 
 #[cfg(feature = "server")]
 use crate::WebWorkerHandle;
@@ -107,6 +108,18 @@ pub async fn list_completed_tasks(
     #[cfg(feature = "server")]
     {
         Ok(dispatch_list_completed_tasks(extract_worker().await?, request).await)
+    }
+    #[cfg(not(feature = "server"))]
+    unreachable!("server function body only runs on the server")
+}
+
+#[server(endpoint = "web_rho_history")]
+pub async fn rho_history(
+    request: ListCompletedTasksRequest,
+) -> Result<WebOperationResult<RhoHistory>, ServerFnError> {
+    #[cfg(feature = "server")]
+    {
+        Ok(extract_worker().await?.rho_history(request).await)
     }
     #[cfg(not(feature = "server"))]
     unreachable!("server function body only runs on the server")

@@ -219,6 +219,24 @@ impl FreeTimeManager {
         Ok(day_of_week_map)
     }
 
+    /// Sample minute-aligned capacity without rebuilding a day's slots for every minute.
+    pub(crate) fn free_minute_flags(
+        &self,
+        start: DateTime<Local>,
+        end: DateTime<Local>,
+    ) -> Vec<bool> {
+        let mut days = HashMap::new();
+        (0..(end - start).num_minutes())
+            .map(|offset| {
+                let minute = start + Duration::minutes(offset);
+                let slots = days
+                    .entry(minute.date_naive())
+                    .or_insert_with(|| self.get_free_time_slot(minute.date_naive()));
+                slots[(minute.hour() * 60 + minute.minute()) as usize] != 0
+            })
+            .collect()
+    }
+
     fn get_free_time_slot(&self, date: NaiveDate) -> Vec<i64> {
         let mut free_time_slot = vec![1; MINUTES_PER_DAY as usize];
 
