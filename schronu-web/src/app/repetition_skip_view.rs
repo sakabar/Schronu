@@ -97,14 +97,17 @@ pub(super) fn SkipSettings(
     on_change: EventHandler<RepetitionSkipRequest>,
 ) -> Element {
     let mut opened = use_signal(|| false);
+    if settings.is_empty() {
+        return rsx! {};
+    }
     rsx! {
         div { class: "skip-settings",
-            button { r#type: "button", aria_expanded: opened(), onclick: move |_| opened.toggle(),
-                "スキップ設定 ({settings.len()})"
+            button { class: "skip-settings-toggle", r#type: "button", aria_expanded: opened(), onclick: move |_| opened.toggle(),
+                "スキップ設定 ({settings.len()}) "
+                span { aria_hidden: "true", if opened() { "⌃" } else { "⌄" } }
             }
             if opened() {
                 section { class: "skip-settings-panel", aria_label: "スキップ設定",
-                    if settings.is_empty() { p { "スキップ設定はありません。" } }
                     for setting in settings {
                         div { class: "skip-setting",
                             div { span { "{setting.source_name}" } p { "{setting.description}" } }
@@ -198,17 +201,21 @@ mod tests {
     }
 
     fn settings_harness(props: SettingsHarnessProps) -> Element {
+        let mut reserved = use_signal(|| true);
         let source = RepetitionSkipSource {
             source_task_id: "00000000-0000-4000-8000-000000000001".to_owned(),
             source_name: "recurrence source".to_owned(),
             generation_token: "generation-token".to_owned(),
             completion_anchor: true,
             skipped_deadline_epoch_ms: vec![],
-            skip_next_occurrence: true,
+            skip_next_occurrence: reserved(),
             first_projected_deadline_epoch_ms: None,
         };
         rsx! { SkipSettings { settings:skip_settings(&[source], &|_| Some(540)), blocked:false,
-            on_change: move |request| props.events.lock().unwrap().push(request),
+            on_change: move |request| {
+                props.events.lock().unwrap().push(request);
+                reserved.set(false);
+            },
         } }
     }
 
@@ -226,6 +233,10 @@ mod tests {
         let opened = render_with_click_listeners(&mut dom);
         assert!(dioxus::ssr::render(&dom).contains("次の1回 · 次回生成時に適用"));
         dispatch_click(&dom, *opened.last().unwrap());
+        render_with_click_listeners(&mut dom);
+        let cleared = dioxus::ssr::render(&dom);
+        assert!(!cleared.contains("スキップ設定"));
+        assert!(!cleared.contains("skip-settings"));
         let events = events.lock().unwrap();
         assert_eq!(events.len(), 1);
         assert!(!events[0].skipped);

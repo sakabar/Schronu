@@ -2722,7 +2722,23 @@ button.task-id-copy:focus-visible {
 }
 
 .skip-settings {
-    margin: 0.5rem 0;
+    margin: 0.25rem 0;
+}
+
+.skip-settings-toggle {
+    display: block;
+    margin-left: auto;
+    padding: 0.35rem 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.75rem;
+    font-weight: 400;
+}
+
+.skip-settings-toggle:hover {
+    text-decoration: underline;
 }
 
 .skip-settings-panel,
