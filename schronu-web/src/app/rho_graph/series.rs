@@ -2,6 +2,12 @@ use schronu_shared::rho::{RhoHistory, RhoPlanSegment};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
+pub(super) const MAX_RATIO: f64 = 1.1;
+
+pub(super) fn plot_y(ratio: f64) -> f64 {
+    130. - 100. * ratio / MAX_RATIO
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Point {
     pub time: i64,
@@ -301,9 +307,22 @@ impl Series {
 fn plot_position(ratio: f64) -> (u8, f64) {
     if ratio.is_infinite() {
         (2, 4.)
-    } else if ratio > 1. {
+    } else if ratio > MAX_RATIO {
         (1, 16.)
     } else {
-        (0, 130. - 100. * ratio)
+        (0, plot_y(ratio))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 上限以下と有限超過と無限を区別する() {
+        assert_eq!(plot_position(1.05).0, 0);
+        assert_eq!(plot_position(1.1), (0, 30.));
+        assert_eq!(plot_position(1.10001), (1, 16.));
+        assert_eq!(plot_position(f64::INFINITY), (2, 4.));
     }
 }

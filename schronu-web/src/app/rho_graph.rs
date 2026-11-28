@@ -2,7 +2,7 @@ mod series;
 
 use dioxus::prelude::*;
 use schronu_shared::rho::RhoHistory;
-use series::Series;
+use series::{plot_y, Series, MAX_RATIO};
 
 fn clock(start: i64, time: i64, seconds: bool) -> String {
     let elapsed = time - start + 6 * 3600;
@@ -54,6 +54,8 @@ pub(super) fn RhoGraph(report: ReadSignal<RhoHistory>) -> Element {
     let point = data.at(time);
     let x = data.x(time);
     let observed_x = data.x(cutoff);
+    let green_y = plot_y(0.7);
+    let green_height = 130. - green_y;
     let [rep, one] = point.ratios().map(ratio);
     let pointer = move |evt: PointerEvent| {
         if width() > 0. {
@@ -76,7 +78,7 @@ pub(super) fn RhoGraph(report: ReadSignal<RhoHistory>) -> Element {
             }
             div {class:"rho-axes",
                 div {class:"rho-scale",aria_label:"ρ",
-                    for (label,coord) in [("∞",4.),(">1",16.),("1.0",30.),("0.7",60.),("0.0",130.)] {
+                    for (label,coord) in [("∞",4.),(">1.1",16.),("1.1",plot_y(MAX_RATIO)),("0.7",green_y),("0.0",130.)] {
                         span {style:"top:{coord/136.*100.}%", "{label}"}
                     }
                 }
@@ -84,11 +86,11 @@ pub(super) fn RhoGraph(report: ReadSignal<RhoHistory>) -> Element {
                     onresize:move |evt| if let Ok(size)=evt.get_content_box_size(){width.set(size.width);},
                     onpointermove:pointer, onpointerdown:pointer,
                     svg { view_box:"0 0 1000 136", preserve_aspect_ratio:"none", role:"img", "aria-label":"時刻別の全体と単発のρ",
-                        rect {class:"rho-green",x:"0",y:"60",width:"1000",height:"70"}
+                        rect {class:"rho-green",x:"0",y:"{green_y}",width:"1000",height:"{green_height}"}
                         if let Some(from) = forecast_from {
                             rect {class:"rho-forecast-background",x:"{data.x(from)}",y:"0",width:"{1000. - data.x(from)}",height:"130"}
                         }
-                        for level in [30,60,130] {line {class:"rho-grid",x1:"0",x2:"1000",y1:"{level}",y2:"{level}"}}
+                        for level in [plot_y(MAX_RATIO),green_y,130.] {line {class:"rho-grid",x1:"0",x2:"1000",y1:"{level}",y2:"{level}"}}
                         RhoPaths { series }
                         if r.today {line {class:"rho-observed",x1:"{observed_x}",x2:"{observed_x}",y1:"0",y2:"130"}}
                         if time!=cutoff || !r.today {line {class:"rho-selected",x1:"{x}",x2:"{x}",y1:"0",y2:"130"}}
@@ -240,7 +242,7 @@ mod tests {
         assert_eq!(data.at(31).ratios()[1], 10.);
         assert_eq!(data.at(40).ratios()[1], 1.);
         assert!(data.paths[1].contains(&format!("M{:.3},16.000", data.x(31))));
-        assert!(data.paths[1].contains(&format!("M{:.3},30.000", data.x(40))));
+        assert!(data.paths[1].contains(&format!("M{:.3},{:.3}", data.x(40), plot_y(1.))));
     }
 
     #[test]
