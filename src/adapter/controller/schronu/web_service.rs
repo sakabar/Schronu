@@ -4,6 +4,8 @@ mod all_tasks;
 mod error;
 #[path = "web_service/offline.rs"]
 mod offline;
+#[path = "web_service/rho_history.rs"]
+mod rho_history;
 pub use offline::{OfflineBundleDto, OfflineOperationDto, OfflineOperationKind};
 #[path = "web_service/model.rs"]
 mod model;

@@ -301,7 +301,7 @@ fn 負荷viewは日別負荷を初期表示して繰返集計表へlocal切替�
     let daily_tab = initial_html.find(">日別負荷</button>").unwrap();
     let routine_tab = initial_html.find(">繰返負荷</button>").unwrap();
     assert!(daily_tab < routine_tab, "{initial_html}");
-    assert_eq!(click_ids.len(), 4, "更新と2表示tabと日別rowが初期表示される");
+    assert_eq!(click_ids.len(), 5, "更新と3表示tabと日別rowが初期表示される");
 
     dispatch_click(&dom, click_ids[2]);
     dom.render_immediate_to_vec();
@@ -727,7 +727,7 @@ fn 背景更新中の負荷操作はbuttonを無効化する() {
     let mut dom = VirtualDom::new(root);
     let html = render_band_load_view(&mut dom);
 
-    assert_eq!(html.matches(" disabled").count(), 2, "{html}");
+    assert_eq!(html.matches(" disabled").count(), 3, "{html}");
 }
 
 #[test]
@@ -1317,6 +1317,8 @@ fn 作成formは成功時だけ入力を消して作成tabに留まる() {
         request_id: bootstrap_id,
         result: Ok(initial),
     });
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 9, 5).unwrap();
+    assert_eq!(orchestrator.state().unwrap().rho_cache_key(), Some((today, 0)));
     orchestrator.action(&storage, 1_000, ComponentAction::SwitchTab(ActiveTab::Create));
     orchestrator.edit_create_name("contract task https://example.com/created".to_owned());
     orchestrator.edit_create_minutes("25".to_owned());
@@ -1345,6 +1347,7 @@ fn 作成formは成功時だけ入力を消して作成tabに留まる() {
             },
         }),
     });
+    assert_eq!(orchestrator.state().unwrap().rho_cache_key(), Some((today, 1)));
     assert_eq!(orchestrator.create_name(), "");
     assert_eq!(orchestrator.create_minutes(), "");
     assert_eq!(orchestrator.creation_day(), TaskCreationDay::SevenDaysLater);
@@ -1370,6 +1373,7 @@ fn 作成formは成功時だけ入力を消して作成tabに留まる() {
     assert_eq!(orchestrator.create_minutes(), "");
     assert_eq!(orchestrator.creation_day(), TaskCreationDay::Today);
     assert!(orchestrator.create_success().is_none());
+    assert_eq!(orchestrator.state().unwrap().rho_cache_key(), Some((today, 1)));
 }
 
 #[test]

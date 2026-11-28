@@ -509,6 +509,39 @@ fn test_calculate_rho_metrics_混在ケースでも整合すること() {
 }
 
 #[test]
+fn 暦は対象の残量ゼロを容量不足より優先する() {
+    let assert_ratios = |output: String, rep: &str, one: &str| {
+        for (series, expected) in [("rep ρ", rep), ("one ρ", one)] {
+            let value = format!(" = {expected:>4}, Lq");
+            assert!(
+                output.lines().any(|line| line.starts_with(series) && line.contains(&value)),
+                "{series} {expected}: {output}"
+            );
+        }
+    };
+    let midnight = Local.with_ymd_and_hms(2026, 11, 9, 0, 0, 0).unwrap();
+    let project = new_test_task_handle("反復設定").unwrap();
+    project.set_estimated_work_seconds(0).unwrap();
+    project.set_repetition_interval_days_opt(Some(7)).unwrap();
+    let task = project.create_as_last_child(new_test_task_attr("反復作業"));
+    task.set_start_time(midnight).unwrap();
+    task.set_estimated_work_seconds(3741).unwrap();
+    task.set_fixed_start(true).unwrap();
+
+    let output = execute_calendar_command_for_test("暦", midnight, project, 30);
+    assert_ratios(output, "2.08", "0.00");
+
+    for (offset, seconds, expected) in [(1741, 0, "0.00"), (1800, 0, "0.00"), (1741, 1, "inf")] {
+        let now = midnight + Duration::seconds(offset);
+        let task = new_test_task_handle("単発作業").unwrap();
+        task.set_start_time(now).unwrap();
+        task.set_estimated_work_seconds(seconds).unwrap();
+        let output = execute_calendar_command_for_test("暦", now, task, 0);
+        assert_ratios(output, expected, expected);
+    }
+}
+
+#[test]
 fn test_calculate_lq_opt_負荷率が1以上ならinf扱いになること() {
     assert_eq!(calculate_lq_opt(1.0), None);
     assert_eq!(calculate_lq_opt(f64::INFINITY), None);

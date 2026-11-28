@@ -2232,3 +2232,157 @@ mod offline;
 
 #[path = "web_repetition_skip_contract_tests.rs"]
 mod repetition_skip;
+
+#[test]
+fn rho_historyは当日の分割予定を一度だけ数え設定の終端と拘束分を返す() {
+    let observed = Local.with_ymd_and_hms(2026, 9, 5, 6, 0, 0).unwrap();
+    let fixture = WebReadServiceFixture::new();
+    fixture.seed_task_split_by_fixed_blocker(observed);
+    let before = fixture.persisted_bytes();
+    let mut service = WebService::new(fixture.storage.clone(), fixture.config());
+
+    let history = service
+        .rho_history_at(observed, observed.date_naive())
+        .unwrap();
+    assert!(history.today);
+    assert_eq!(
+        (history.one, history.repeat, history.unfinished_count),
+        (3660, 0, 2)
+    );
+    assert_eq!(
+        history
+            .forecast
+            .iter()
+            .map(|segment| segment.work)
+            .sum::<i64>(),
+        3660
+    );
+    assert_eq!(history.forecast.len(), 3);
+    assert_eq!(history.start, observed.timestamp());
+    assert_eq!(history.end - history.start, 20 * 3600);
+    assert_eq!(history.free_minutes.len(), 20 * 60);
+    assert!(history.free_minutes[..14 * 60].iter().all(|free| *free));
+    assert!(history.free_minutes[14 * 60..15 * 60]
+        .iter()
+        .all(|free| !free));
+    assert!(history.free_minutes[15 * 60..].iter().all(|free| *free));
+    assert_eq!(fixture.persisted_bytes(), before);
+}
+
+#[test]
+fn rho_historyは固定の繰返子を反復に含め終端後完了も元の論理日に含める() {
+    let today = NaiveDate::from_ymd_opt(2026, 9, 5).unwrap();
+    let observed = Local.with_ymd_and_hms(2026, 9, 5, 20, 0, 0).unwrap();
+    let fixture = WebReadServiceFixture::new();
+    let id = fixture.seed_fixed_repetition_task(observed);
+    let mut service = WebService::new(fixture.storage.clone(), fixture.config());
+    let history = service.rho_history_at(observed, today).unwrap();
+    assert_eq!(history.repeat, 600);
+    let late = Local.with_ymd_and_hms(2026, 9, 6, 2, 10, 0).unwrap();
+    service
+        .complete_session_at(
+            late,
+            CompleteSessionRequest {
+                task_id: id.to_string(),
+                started_at_epoch_ms: (late - Duration::minutes(1)).timestamp_millis(),
+                ended_at_epoch_ms: None,
+                expected_actual_work_seconds: 0,
+                record_elapsed_seconds: false,
+            },
+        )
+        .unwrap();
+    let past = service
+        .rho_history_at(late + Duration::hours(6), today)
+        .unwrap();
+    assert!(!past.today);
+    assert_eq!((past.one, past.repeat, past.unfinished_count), (0, 0, 0));
+    assert_eq!(past.completed.len(), 1);
+    let task = &past.completed[0];
+    assert!(task.repetitive);
+    assert_eq!(
+        (task.end, task.estimate, task.actual),
+        (late.timestamp(), 600, 0)
+    );
+    assert!(task.end > past.end);
+    assert!(matches!(
+        service.rho_history_at(observed, today + Duration::days(28)),
+        Err(WebReadError::Application(
+            crate::application::task_use_case::ApplicationError::InvalidInput {
+                field: "logical_date",
+                ..
+            }
+        ))
+    ));
+}
+
+#[test]
+fn rho_historyは未来の反復発生を含め二十八日範囲を検証する() {
+    let now = Local.with_ymd_and_hms(2026, 9, 5, 8, 0, 0).unwrap();
+    let fixture = WebReadServiceFixture::new();
+    fixture.seed_repetition_task(now);
+    let before = fixture.persisted_bytes();
+    let mut service = WebService::new(fixture.storage.clone(), fixture.config());
+    for offset in [7, 14, 21] {
+        let history = service
+            .rho_history_at(now, now.date_naive() + Duration::days(offset))
+            .unwrap();
+        assert!(!history.today);
+        assert_eq!(history.last_selectable_date, "2026-10-02");
+        assert_eq!(
+            (history.one, history.repeat, history.unfinished_count),
+            (0, 600, 1)
+        );
+        assert_eq!(
+            history
+                .forecast
+                .iter()
+                .map(|segment| segment.work)
+                .sum::<i64>(),
+            600
+        );
+        assert!(history.forecast.iter().all(|segment| segment.repetitive));
+    }
+    let limit = service
+        .rho_history_at(now, now.date_naive() + Duration::days(27))
+        .unwrap();
+    assert_eq!(limit.last_selectable_date, "2026-10-02");
+    assert!(service
+        .rho_history_at(now, now.date_naive() + Duration::days(28))
+        .is_err());
+    assert_eq!(fixture.persisted_bytes(), before);
+}
+
+#[test]
+fn rho_historyは固定予約の作業量を論理日境界で配賦する() {
+    let now = Local.with_ymd_and_hms(2026, 9, 5, 8, 0, 0).unwrap();
+    let fixture = WebReadServiceFixture::new();
+    let task = TaskHandle::with_identity("cross boundary allocation", Uuid::new_v4(), now).unwrap();
+    task.set_estimated_work_seconds(3600).unwrap();
+    task.set_actual_work_seconds(2400).unwrap();
+    let start = Local.with_ymd_and_hms(2026, 9, 6, 5, 30, 0).unwrap();
+    task.set_start_time(start).unwrap();
+    task.set_deadline_time_opt(Some(start + Duration::hours(1)))
+        .unwrap();
+    task.set_fixed_start(true).unwrap();
+    let mut repository = TaskRepository::new(fixture.storage.to_str().unwrap());
+    repository.sync_clock(now).unwrap();
+    repository.load().unwrap();
+    repository.start_new_project(task).unwrap();
+    repository.save().unwrap();
+    let mut service = WebService::new(fixture.storage.clone(), fixture.config());
+    let current = service.rho_history_at(now, now.date_naive()).unwrap();
+    assert_eq!(current.one, 1200);
+    assert!(current
+        .forecast
+        .iter()
+        .all(|segment| segment.start > current.end));
+    let future = service
+        .rho_history_at(now, now.date_naive().succ_opt().unwrap())
+        .unwrap();
+    assert_eq!(future.one, 600);
+    assert_eq!(future.unfinished_count, 1);
+    assert_eq!(future.forecast.len(), 1);
+    assert_eq!(future.forecast[0].start, future.start);
+    assert_eq!(future.forecast[0].end - future.forecast[0].start, 1800);
+    assert_eq!(future.forecast[0].work, 600);
+}

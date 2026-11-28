@@ -584,18 +584,11 @@ pub(super) fn calculate_rho_metrics(
     let available_hours = available_minutes as f64 / 60.0;
     let free_hours = available_hours - total_work_hours;
 
-    let rho = if available_minutes > 0 {
-        total_work_seconds as f64 / (available_minutes * 60) as f64
-    } else {
-        f64::INFINITY
-    };
-
-    let non_repetitive_available_hours = available_hours - repetitive_work_hours;
-    let non_repetitive_rho = if non_repetitive_available_hours > 0.0 {
-        non_repetitive_work_hours / non_repetitive_available_hours
-    } else {
-        f64::INFINITY
-    };
+    let [rho, non_repetitive_rho] = schronu_shared::rho::load_ratios(
+        i128::from(total_work_seconds) - i128::from(repetitive_work_seconds),
+        i128::from(repetitive_work_seconds),
+        i128::from(available_minutes) * 60,
+    );
 
     RhoMetrics {
         _total_work_hours: total_work_hours,

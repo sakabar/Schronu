@@ -81,11 +81,11 @@ impl DailyLoadAccumulator {
         self.accumulated_free_diff += chrono::Duration::minutes(daily_free_diff_minutes);
 
         let non_repetitive_free_hours = free_time_hours - repetitive_work_hours;
-        let non_repetitive_rho = if non_repetitive_free_hours > 0.0 {
-            (total_work_hours - repetitive_work_hours) / non_repetitive_free_hours
-        } else {
-            f64::INFINITY
-        };
+        let [_, non_repetitive_rho] = schronu_shared::rho::load_ratios(
+            i128::from(input.total_work_seconds) - i128::from(input.repetitive_work_seconds),
+            i128::from(input.repetitive_work_seconds),
+            i128::from(input.free_time_minutes) * 60,
+        );
         let accumulated_rho_ratio = if non_repetitive_free_hours > 0.0 {
             self.accumulated_free_diff.num_minutes() as f64 / 60.0 / non_repetitive_free_hours
         } else {

@@ -68,6 +68,7 @@ pub struct ClientState {
     read: ReadState,
     load: load::LoadState,
     all_tasks: all_tasks::AllTasksState,
+    task_revision: i64,
     sessions: SessionState,
     diagnostics: DiagnosticsState,
     carry_lock: CarryLockState,
@@ -88,6 +89,7 @@ impl ClientState {
             read: ReadState::new(),
             load: load::LoadState::new(),
             all_tasks: all_tasks::AllTasksState::new(),
+            task_revision: 0,
             sessions: SessionState::new(work_sessions, mutation_safety),
             diagnostics: DiagnosticsState::new(),
             carry_lock,
@@ -95,6 +97,23 @@ impl ClientState {
             view_state_warning: None,
             refresh_list_after_bootstrap: false,
         }
+    }
+
+    /// In-memory version of task data used by the current day's history cache.
+    #[cfg(any(
+        all(feature = "web", target_arch = "wasm32"),
+        all(test, feature = "server")
+    ))]
+    pub(crate) fn rho_cache_key(&self) -> Option<(chrono::NaiveDate, i64)> {
+        Some((
+            self.snapshot()?.logical_date.parse().ok()?,
+            self.task_revision,
+        ))
+    }
+
+    fn invalidate_task_caches(&mut self) {
+        self.task_revision = self.task_revision.wrapping_add(1);
+        self.invalidate_all_tasks();
     }
 
     pub fn active_tab(&self) -> ActiveTab {

@@ -52,6 +52,8 @@ mod offline_view;
 #[cfg(test)]
 mod projection_boundary_tests;
 mod repetition_skip_view;
+mod rho_graph;
+mod rho_view;
 mod routine_load_view;
 #[cfg(test)]
 mod routine_load_view_tests;

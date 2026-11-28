@@ -1818,7 +1818,8 @@ button:disabled {
 
 .load-mode-tabs {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
     gap: 0.25rem;
     margin-bottom: 0.8rem;
     padding: 0.2rem;
@@ -2683,7 +2684,7 @@ button.task-id-copy:focus-visible {
     box-shadow: 0 3px 12px rgb(0 0 0 / 20%);
 }
 
-.offline-shell .load-refresh[hidden] {
+.load-refresh[hidden] {
     display: none;
 }
 
@@ -2771,3 +2772,41 @@ body:has(.offline-shell) {
         min-height: 44px;
     }
 }
+
+.rho-graph { margin: .75rem 0; min-width: 0; }
+.rho-graph figcaption, .rho-readout { display: flex; flex-wrap: wrap; gap: .35rem 1rem; }
+.rho-key::before { display: inline-block; content: ""; width: 1.5rem; margin-right: .3rem; vertical-align: middle; border-top: 3px solid var(--band-repetitive); }
+.rho-key.one::before { border-top: 3px solid var(--band-single); }
+.rho-axes { display: grid; grid-template-columns: 2.4rem minmax(0,1fr); margin-block: .7rem; }
+.rho-scale, .rho-times, .rho-readout { font-variant-numeric: tabular-nums; }
+.rho-scale { position: relative; font-size: .85rem; }
+.rho-scale span { position: absolute; right: .45rem; transform: translateY(-50%); }
+.rho-plot { position: relative; height: 14rem; touch-action: pan-y; }
+.rho-plot svg { width: 100%; height: 100%; display: block; pointer-events: none; overflow: hidden; }
+.rho-plot line, .rho-line { vector-effect: non-scaling-stroke; }
+.rho-line { fill: none; stroke-width: 2.5; stroke-linecap: round; }
+.rho-line.rep { stroke: var(--band-repetitive); }
+.rho-line.one { stroke: var(--band-single); }
+.rho-green { fill: var(--band-free); opacity: .18; }
+.rho-grid { stroke: currentColor; opacity: .24; }
+.rho-observed, .rho-selected { stroke: currentColor; opacity: .55; }
+.rho-observed { stroke-dasharray: 2 3; }
+.rho-times { display: flex; justify-content: space-between; grid-column: 2; font-size: .85rem; }
+.rho-time-picker { display: flex; align-items: center; gap: .6rem; }
+.rho-time-picker input { flex: 1; min-width: 0; min-height: 44px; }
+
+.rho-date-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+}
+.rho-date-controls input, .rho-date-controls button {
+    min-width: 0;
+    min-height: 44px;
+}
+
+.rho-line.forecast { stroke-dasharray: 5 4; }
+.rho-forecast-background { fill: var(--band-repetitive); opacity: .07; }
+.rho-forecast-label { position: absolute; top: .2rem; margin-left: .2rem; max-width: calc(100% - .4rem); font-size: .8rem; pointer-events: none; }
+.rho-style-legend { display: flex; flex-wrap: wrap; gap: 1rem; font-size: .85rem; margin-top: .25rem; }
