@@ -5,6 +5,7 @@ use crate::{
     OfflineOperation, RecordSessionRequest, RecordSessionResult, RetryAdvice, ScheduledTaskRow,
     ServerSnapshot, SessionTask, WebError, WebSuccess,
 };
+use schronu_shared::rho::RhoHistory;
 use std::sync::mpsc;
 use std::thread;
 use tokio::sync::oneshot;
@@ -45,6 +46,9 @@ pub trait WebOperations: 'static {
         &mut self,
         request: ListCompletedTasksRequest,
     ) -> Result<WebSuccess<CompletedTaskReport>, WebError>;
+    fn rho_history(&mut self, _request: ListCompletedTasksRequest) -> Result<RhoHistory, WebError> {
+        Err(unavailable_error())
+    }
     fn list_all_tasks(
         &mut self,
         request: ListAllTasksRequest,
@@ -112,6 +116,10 @@ enum WebWorkerCommand {
     ListCompletedTasks {
         request: ListCompletedTasksRequest,
         response: oneshot::Sender<Result<WebSuccess<CompletedTaskReport>, WebError>>,
+    },
+    RhoHistory {
+        request: ListCompletedTasksRequest,
+        response: oneshot::Sender<Result<RhoHistory, WebError>>,
     },
     ListAllTasks {
         request: ListAllTasksRequest,
@@ -241,6 +249,17 @@ impl WebWorkerHandle {
         receiver.await.map_err(|_| unavailable_error())?
     }
 
+    pub async fn rho_history(
+        &self,
+        request: ListCompletedTasksRequest,
+    ) -> Result<RhoHistory, WebError> {
+        let (response, receiver) = oneshot::channel();
+        self.commands
+            .send(WebWorkerCommand::RhoHistory { request, response })
+            .map_err(|_| unavailable_error())?;
+        receiver.await.map_err(|_| unavailable_error())?
+    }
+
     pub async fn list_all_tasks(
         &self,
         request: ListAllTasksRequest,
@@ -345,6 +364,9 @@ fn run_worker<O: WebOperations>(mut operations: O, receiver: mpsc::Receiver<WebW
             }
             WebWorkerCommand::ListCompletedTasks { request, response } => {
                 let _ = response.send(operations.list_completed_tasks(request));
+            }
+            WebWorkerCommand::RhoHistory { request, response } => {
+                let _ = response.send(operations.rho_history(request));
             }
             WebWorkerCommand::ListAllTasks { request, response } => {
                 let _ = response.send(operations.list_all_tasks(request));

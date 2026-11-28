@@ -112,7 +112,7 @@ impl ClientState {
                 if !self.finish_mutation_safety(storage, false) {
                     self.sessions.mutation_globally_blocked = true;
                 }
-                self.invalidate_all_tasks();
+                self.invalidate_task_caches();
                 self.read.latest_list_request_id = None;
                 self.read.latest_completed_list_request_id = None;
                 self.read.has_list = false;
@@ -509,7 +509,7 @@ impl ClientState {
         &mut self,
         snapshot: ServerSnapshot,
     ) -> ClientEffect {
-        self.invalidate_all_tasks();
+        self.invalidate_task_caches();
         let _ = self.apply_snapshot_metadata(snapshot);
         self.request_selected_or_current_list()
     }

@@ -4,6 +4,29 @@ use crate::app::effect_dispatcher::apply_response;
 use crate::client::state::ListMode;
 
 #[test]
+fn 負荷の読取は当日の推移キャッシュを維持し翌論理日には日付だけ変わる() {
+    let mut state = session_state(&MemoryStorage::default());
+    let (today, revision) = state.rho_cache_key().unwrap();
+    let tomorrow = today.succ_opt().unwrap();
+    for (observed_at, date) in [(1_100, today), (1_200, tomorrow)] {
+        let ClientEffect::LoadBand { request_id } = state.request_load_band() else {
+            panic!("expected load band request")
+        };
+        state.apply_load_band_result(
+            request_id,
+            Ok(WebSuccess {
+                snapshot: ServerSnapshot {
+                    logical_date: date.to_string(),
+                    ..load_snapshot(observed_at)
+                },
+                data: load_data(Vec::new()),
+            }),
+        );
+        assert_eq!(state.rho_cache_key(), Some((date, revision)));
+    }
+}
+
+#[test]
 fn 初回bootstrapの成功失敗とも負荷を背景取得し重複応答を無視する() {
     for fail in [false, true] {
         let storage = MemoryStorage::default();

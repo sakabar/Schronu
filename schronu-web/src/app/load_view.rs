@@ -59,6 +59,7 @@ pub(super) fn failure_percentage(
 
 #[derive(Clone, Copy, PartialEq)]
 enum LoadMode {
+    Rho,
     Routine,
     Band,
 }
@@ -72,6 +73,7 @@ pub(crate) fn LoadView(
     error: Option<String>,
     #[props(default)] server_actions_blocked: bool,
     #[props(default)] offline_last_schedule_date: Option<String>,
+    #[props(default)] rho_snapshot: Option<(chrono::NaiveDate, i64)>,
     on_refresh: EventHandler<()>,
     on_select_date: EventHandler<String>,
 ) -> Element {
@@ -100,7 +102,7 @@ pub(crate) fn LoadView(
         (LoadMode::Routine, true) => "load-view is-routine has-error",
         (LoadMode::Routine, false) => "load-view is-routine",
         (LoadMode::Band, true) => "load-view has-error",
-        (LoadMode::Band, false) => "load-view",
+        (LoadMode::Band, false) | (LoadMode::Rho, _) => "load-view",
     };
     let updated = observed_at_epoch_ms
         .and_then(|epoch| Local.timestamp_millis_opt(epoch).single())
@@ -140,7 +142,7 @@ pub(crate) fn LoadView(
             div { class: "load-toolbar",
                 div {
                     h2 {
-                        if mode() == LoadMode::Routine {
+                        if mode() == LoadMode::Rho { "ρ推移" } else if mode() == LoadMode::Routine {
                             "{routine_heading}"
                         } else {
                             "{horizon_label}から14日の負荷"
@@ -151,7 +153,7 @@ pub(crate) fn LoadView(
                     class: "load-refresh",
                     aria_label: format!("負荷を更新。{updated}"),
                     r#type: "button",
-                    hidden: frozen,
+                    hidden: frozen || mode() == LoadMode::Rho,
                     disabled: frozen || loading || server_actions_blocked,
                     onclick: move |_| {
                         if !frozen && !loading && !server_actions_blocked {
@@ -176,11 +178,24 @@ pub(crate) fn LoadView(
                     onclick: move |_| mode.set(LoadMode::Routine),
                     "繰返負荷"
                 }
+                if !frozen {
+                    button {
+                        class: if mode() == LoadMode::Rho { "load-mode-tab is-selected" } else { "load-mode-tab" },
+                        r#type: "button", aria_pressed: mode() == LoadMode::Rho,
+                        disabled: rho_snapshot.is_none(),
+                        onclick: move |_| mode.set(LoadMode::Rho),
+                        "ρ推移"
+                    }
+                }
             }
-            if let Some(error) = error {
+            if let Some(error) = error.filter(|_| mode() != LoadMode::Rho) {
                 p { class: "load-error", role: "alert", "{error}" }
             }
-            if mode() == LoadMode::Routine {
+            if mode() == LoadMode::Rho {
+                if let Some((today,version)) = rho_snapshot {
+                    super::rho_view::RhoView { today, version, blocked: server_actions_blocked }
+                }
+            } else if mode() == LoadMode::Routine {
                 RoutineLoadTable {
                     report: routine_load_report,
                     loading,

@@ -114,12 +114,30 @@ pub fn build_completed_task_report(
     })
 }
 
+pub(crate) fn list_completed_tasks_on(
+    repository: &dyn TaskRepositoryTrait,
+    logical_date: NaiveDate,
+) -> Result<Vec<crate::application::task_view::TaskView>, ApplicationError> {
+    let from = try_logical_date_start(logical_date)?;
+    let until = try_next_logical_date_start(from)?;
+    list_tasks(
+        repository,
+        ListTasksFilter {
+            period: Some(TaskPeriodFilter {
+                field: TaskPeriodField::CompletedAt,
+                from,
+                until,
+            }),
+            statuses: vec![Status::Done],
+            categories: vec![],
+        },
+    )
+}
+
 pub fn list_completed_task_report(
     repository: &dyn TaskRepositoryTrait,
     logical_date: NaiveDate,
 ) -> Result<Vec<CompletedTaskReportRow>, ApplicationError> {
-    let from = try_logical_date_start(logical_date)?;
-    let until = try_next_logical_date_start(from)?;
     let project_names = repository
         .get_all_projects()
         .into_iter()
@@ -131,19 +149,7 @@ pub fn list_completed_task_report(
         })
         .collect::<Result<HashMap<_, _>, ApplicationError>>()?;
 
-    let tasks = list_tasks(
-        repository,
-        ListTasksFilter {
-            period: Some(TaskPeriodFilter {
-                field: TaskPeriodField::CompletedAt,
-                from,
-                until,
-            }),
-            statuses: vec![Status::Done],
-            categories: vec![],
-        },
-    )?;
-
+    let tasks = list_completed_tasks_on(repository, logical_date)?;
     let mut rows = tasks
         .into_iter()
         .map(|task| {

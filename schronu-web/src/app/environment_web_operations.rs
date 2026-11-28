@@ -24,6 +24,7 @@ use schronu::adapter::gateway::schronu_config::load_schronu_config;
 use schronu::application::task_use_case::{
     DeferMode as CoreDeferMode, TaskCreationDay as CoreTaskCreationDay,
 };
+use schronu_shared::rho::RhoHistory;
 use std::env;
 use std::ffi::OsString;
 use uuid::Uuid;
@@ -208,6 +209,14 @@ impl<C: Clock> WebOperations for EnvironmentWebOperations<C> {
         self.service()?
             .list_completed_tasks_at(operation_now, logical_date)
             .map(convert_success)
+            .map_err(Into::into)
+    }
+
+    fn rho_history(&mut self, request: ListCompletedTasksRequest) -> Result<RhoHistory, WebError> {
+        let logical_date = parse_strict_logical_date(&request.logical_date)?;
+        let operation_now = self.clock.now();
+        self.service()?
+            .rho_history_at(operation_now, logical_date)
             .map_err(Into::into)
     }
 
@@ -711,6 +720,53 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+
+    #[test]
+    fn rho_history_endpointは選択日と観測時点を維持して履歴を返す() {
+        use crate::app::web_endpoint::rho_history;
+        use dioxus::fullstack::{axum::http::Request, FullstackContext};
+        use futures::executor::block_on;
+
+        let fixture = Fixture::new();
+        let now = Local.with_ymd_and_hms(2026, 9, 5, 19, 0, 59).unwrap();
+        fixture.seed_completed_tasks(now);
+        let config = fixture.config.clone();
+        let storage = fixture.storage.clone();
+        let worker = crate::WebWorkerHandle::spawn(move || {
+            EnvironmentWebOperations::with_environment_and_clock(
+                Some(config.into_os_string()),
+                Some(storage.into_os_string()),
+                CountingClock {
+                    now,
+                    calls: Arc::new(AtomicUsize::new(0)),
+                },
+            )
+        });
+        let mut http_request = Request::builder().body(()).unwrap();
+        http_request.extensions_mut().insert(worker);
+        let context = FullstackContext::new(http_request.into_parts().0);
+        let read = |logical_date: &str| {
+            block_on(
+                context
+                    .clone()
+                    .scope(rho_history(ListCompletedTasksRequest {
+                        logical_date: logical_date.to_owned(),
+                    })),
+            )
+            .expect("transport must succeed")
+        };
+        let current = read("2026-09-05").unwrap();
+        assert_eq!(current.observed, now.timestamp());
+        assert!(current.today);
+        assert_eq!(current.completed.len(), 2);
+        let past = read("2026-09-04").unwrap();
+        assert!(!past.today);
+        assert!(past.completed.is_empty());
+        assert_eq!(
+            read("2026-9-5").unwrap_err().code,
+            web_error_codes::INVALID_INPUT
+        );
+    }
 
     #[test]
     fn offline_endpointは保存範囲と再送結果を同じstorageへ反映する() {
