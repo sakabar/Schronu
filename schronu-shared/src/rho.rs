@@ -9,12 +9,23 @@ pub struct RhoCompletion {
     pub repetitive: bool,
 }
 
+/// A work allocation, independent of the duration of a fixed reservation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RhoPlanSegment {
+    pub start: i64,
+    pub end: i64,
+    pub work: i64,
+    pub repetitive: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RhoHistory {
     pub start: i64,
     pub end: i64,
     pub observed: i64,
     pub today: bool,
+    pub last_selectable_date: String,
+    pub forecast: Vec<RhoPlanSegment>,
     pub completed: Vec<RhoCompletion>,
     pub one: i64,
     pub repeat: i64,

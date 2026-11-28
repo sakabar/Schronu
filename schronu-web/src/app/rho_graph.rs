@@ -45,10 +45,12 @@ pub(super) fn RhoGraph(report: ReadSignal<RhoHistory>) -> Element {
     let start = data.start;
     let end = data.end;
     let cutoff = data.cutoff;
+    let future = r.observed < start && !r.today;
+    let forecast_from = data.forecast_from;
     let time = selection()
         .filter(|(day, _)| *day == start)
-        .map(|(_, t)| t.clamp(start, cutoff))
-        .unwrap_or(cutoff);
+        .map(|(_, t)| t.clamp(start, end))
+        .unwrap_or(if future { start } else { cutoff });
     let point = data.at(time);
     let x = data.x(time);
     let observed_x = data.x(cutoff);
@@ -58,7 +60,7 @@ pub(super) fn RhoGraph(report: ReadSignal<RhoHistory>) -> Element {
             let fraction = (evt.element_coordinates().x / width()).clamp(0., 1.);
             selection.set(Some((
                 start,
-                (start + (fraction * (end - start) as f64).round() as i64).min(cutoff),
+                (start + (fraction * (end - start) as f64).round() as i64).min(end),
             )));
         }
     };
@@ -68,6 +70,10 @@ pub(super) fn RhoGraph(report: ReadSignal<RhoHistory>) -> Element {
     rsx! {
         figure { class:"rho-graph",
             figcaption { span {class:"rho-key rep","rep ρ (全体)"} span {class:"rho-key one","one ρ (単発)"} }
+            div { class:"rho-style-legend",
+                span { class:"rho-style actual", "実線 実績" }
+                span { class:"rho-style forecast", "破線 予測" }
+            }
             div {class:"rho-axes",
                 div {class:"rho-scale",aria_label:"ρ",
                     for (label,coord) in [("∞",4.),(">1",16.),("1.0",30.),("0.7",60.),("0.0",130.)] {
@@ -79,10 +85,16 @@ pub(super) fn RhoGraph(report: ReadSignal<RhoHistory>) -> Element {
                     onpointermove:pointer, onpointerdown:pointer,
                     svg { view_box:"0 0 1000 136", preserve_aspect_ratio:"none", role:"img", "aria-label":"時刻別の全体と単発のρ",
                         rect {class:"rho-green",x:"0",y:"60",width:"1000",height:"70"}
+                        if let Some(from) = forecast_from {
+                            rect {class:"rho-forecast-background",x:"{data.x(from)}",y:"0",width:"{1000. - data.x(from)}",height:"130"}
+                        }
                         for level in [30,60,130] {line {class:"rho-grid",x1:"0",x2:"1000",y1:"{level}",y2:"{level}"}}
                         RhoPaths { series }
                         if r.today {line {class:"rho-observed",x1:"{observed_x}",x2:"{observed_x}",y1:"0",y2:"130"}}
                         if time!=cutoff || !r.today {line {class:"rho-selected",x1:"{x}",x2:"{x}",y1:"0",y2:"130"}}
+                    }
+                    if forecast_from.is_some() {
+                        span {class:"rho-forecast-label", style:"right:.3rem", "予測"}
                     }
                 }
                 div {class:"rho-times",
@@ -90,12 +102,13 @@ pub(super) fn RhoGraph(report: ReadSignal<RhoHistory>) -> Element {
                 }
             }
             label {class:"rho-time-picker","時刻"
-                input {r#type:"range",min:"{start}",max:"{cutoff}",step:"1",value:"{time}",aria_valuetext:clock(start,time,true),
+                input {r#type:"range",min:"{start}",max:"{end}",step:"1",value:"{time}",aria_valuetext:clock(start,time,true),
                     oninput:move |e| if let Ok(t)=e.value().parse(){selection.set(Some((start,t)))}
                 }
             }
             output {class:"rho-readout",
                 strong {"{clock(start,time,true)}"}
+                span {if future || (r.today && time > cutoff) { "予測" } else { "実績" }}
                 span {"rep ρ {rep}"} span {"one ρ {one}"}
                 span {"単発残量 {duration(point.one)}"} span {"反復残量 {duration(point.repeat)}"}
                 span {"残り利用可能時間 {duration(i128::from(point.available))}"}
@@ -110,6 +123,8 @@ fn RhoPaths(series: Memo<Series>) -> Element {
     rsx! {
         path {class:"rho-line rep", d:"{data.paths[0]}"}
         path {class:"rho-line one", d:"{data.paths[1]}"}
+        path {class:"rho-line rep forecast", d:"{data.forecast_paths[0]}"}
+        path {class:"rho-line one forecast", d:"{data.forecast_paths[1]}"}
     }
 }
 
@@ -124,6 +139,8 @@ mod tests {
             end: 90 * 60,
             observed: 66 * 60 + 37,
             today: true,
+            last_selectable_date: "2026-12-26".into(),
+            forecast: vec![],
             completed: vec![],
             one: 1006,
             repeat: 2679,
@@ -195,7 +212,7 @@ mod tests {
         assert_eq!(data.at(66 * 60).available, 23 * 60);
         assert_eq!(data.at(66 * 60 + 37).available, 23 * 60);
         assert_eq!(data.cutoff, report.observed);
-        assert_eq!(data.at(report.end).time, report.observed);
+        assert_eq!(data.at(report.end).time, report.end);
     }
 
     #[test]
@@ -205,6 +222,8 @@ mod tests {
             end: 180,
             observed: 60,
             today: true,
+            last_selectable_date: "2026-12-26".into(),
+            forecast: vec![],
             one: 10,
             repeat: 0,
             unfinished_count: 1,
@@ -222,6 +241,95 @@ mod tests {
         assert_eq!(data.at(40).ratios()[1], 1.);
         assert!(data.paths[1].contains(&format!("M{:.3},16.000", data.x(31))));
         assert!(data.paths[1].contains(&format!("M{:.3},30.000", data.x(40))));
+    }
+
+    #[test]
+    fn 予測は観測値から連続し分割区間と固定枠の作業量だけを消化する() {
+        use schronu_shared::rho::RhoPlanSegment;
+        let mut report = fixture();
+        report.observed = 600;
+        report.one = 1200;
+        report.repeat = 600;
+        report.forecast = vec![
+            RhoPlanSegment {
+                start: 600,
+                end: 900,
+                work: 300,
+                repetitive: false,
+            },
+            RhoPlanSegment {
+                start: 1200,
+                end: 3000,
+                work: 600,
+                repetitive: true,
+            },
+            RhoPlanSegment {
+                start: 3000,
+                end: 3900,
+                work: 900,
+                repetitive: false,
+            },
+        ];
+        let data = Series::build(&report);
+        assert_eq!(data.at(599).one, 1200);
+        assert_eq!((data.at(600).one, data.at(600).repeat), (1200, 600));
+        assert_eq!(data.at(750).one, 1050);
+        assert_eq!(data.at(900).one, 900);
+        assert_eq!(data.at(1100).one, 900);
+        assert_eq!(data.at(2100).repeat, 300);
+        assert_eq!(data.at(3900).one, 0);
+        assert_eq!(data.at(report.end).repeat, 0);
+        assert_eq!(data.forecast_from, Some(600));
+        assert!(data.forecast_paths.iter().all(|path| !path.is_empty()));
+    }
+
+    #[test]
+    fn 未来日の初期選択は開始時刻で全区間が予測となる() {
+        let mut dom = VirtualDom::new(|| {
+            let mut report = fixture();
+            report.observed = -3600;
+            report.today = false;
+            rsx! {RhoGraph{report}}
+        });
+        dom.rebuild_in_place();
+        let html = dioxus::ssr::render(&dom);
+        assert!(html.contains("06:00:00"));
+        assert!(html.contains("rho-forecast-background"));
+        assert!(html.contains("rho-line one forecast"));
+        assert!(!html.contains("rho-observed"));
+        assert!(html.contains("実線 実績"));
+        assert!(html.contains("破線 予測"));
+    }
+
+    #[test]
+    fn 未来日の均等配分は秒丸めを保存し終端後の予定を消さない() {
+        use schronu_shared::rho::RhoPlanSegment;
+        let mut report = fixture();
+        report.today = false;
+        report.observed = -1;
+        report.one = 100;
+        report.repeat = 0;
+        report.forecast = vec![
+            RhoPlanSegment {
+                start: 60,
+                end: 180,
+                work: 47,
+                repetitive: false,
+            },
+            RhoPlanSegment {
+                start: report.end + 60,
+                end: report.end + 120,
+                work: 53,
+                repetitive: false,
+            },
+        ];
+        let data = Series::build(&report);
+        for time in 60..=180 {
+            assert_eq!(data.at(time).one, 100 - i128::from(47 * (time - 60) / 120));
+        }
+        assert_eq!(data.at(report.end).one, 53);
+        assert!(data.at(report.end).ratios()[0].is_infinite());
+        assert_eq!(data.paths, [String::new(), String::new()]);
     }
 
     #[test]

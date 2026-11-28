@@ -1043,6 +1043,21 @@ test("mobile rho history supports date selection, chart inspection and cached da
           create_time: "2025/01/04 06:00:00"
           start_time: "2025/01/04 06:00:00"
 `);
+        const nextLogicalDay = new Date(Date.now() + 3*hour);
+        nextLogicalDay.setUTCDate(nextLogicalDay.getUTCDate()+1);
+        const tomorrow = nextLogicalDay.toISOString().slice(0,10);
+        const futureProject = join(work, "tasks/future-fixture");
+        await mkdir(futureProject);
+        await writeFile(join(futureProject, "project.yaml"), `project:
+  name: 予測予約の作業配賦
+  id: 453e253d-5356-4c58-b47c-292076091916
+  estimated_work_seconds: 1200
+  actual_work_seconds: 300
+  fixed_start: true
+  create_time: "2025/01/01 07:00:00"
+  start_time: "${tomorrow.replaceAll("-", "/")} 08:00:00"
+  deadline_time: "${tomorrow.replaceAll("-", "/")} 09:00:00"
+`);
         await server.start();
         await withBrowser(join(work, "profile"), server.url, "Asia/Tokyo", async page => {
             await page.setViewport(390);
@@ -1051,6 +1066,8 @@ test("mobile rho history supports date selection, chart inspection and cached da
             const input = ".rho-date-controls input[type=date]";
             const endpoint = "/api/web_rho_history";
             await until("current history fetched", () => page.requestCount(endpoint) >= 1);
+            await until("current history rendered", () => page.evaluate(
+                `!!document.querySelector(".rho-observed") || document.body.innerText.includes("対象タスクなし")`));
             await page.evaluate(`{
                 const input = document.querySelector('${input}');
                 input.value = "2025-01-04";
@@ -1104,6 +1121,75 @@ test("mobile rho history supports date selection, chart inspection and cached da
             assert.equal(page.requestCount(endpoint), calls+1, "return to the same historical day uses cache");
             await page.click("ρ推移を更新");
             await until("manual refresh fetched", () => page.requestCount(endpoint) === calls+2);
+            await page.evaluate(`{
+                const input = document.querySelector('${input}');
+                input.value = "${tomorrow}";
+                input.dispatchEvent(new Event("change", {bubbles:true}));
+            }`);
+            await until("future chart uses only forecast lines", () => page.evaluate(`(() => {
+                const plot = document.querySelector(".rho-plot");
+                return document.querySelector('${input}')?.value === "${tomorrow}" &&
+                    !!plot?.querySelector(".rho-forecast-background") &&
+                    !plot.querySelector(".rho-observed") &&
+                    !plot.querySelector(".rho-line.rep:not(.forecast)").getAttribute("d") &&
+                    !!plot.querySelector(".rho-line.one.forecast").getAttribute("d");
+            })()`));
+            await page.show("06:00:00");
+            for (const width of [320,390]) {
+                await page.setViewport(width);
+                assert.equal(await page.evaluate(`document.documentElement.scrollWidth <= ${width}`), true);
+            }
+            const futureCalls = page.requestCount(endpoint);
+            const futureTime = Date.parse(tomorrow+"T08:30:00+09:00") / 1000;
+            await page.evaluate(`{
+                const slider = ${inputTime};
+                slider.value = ${futureTime};
+                slider.dispatchEvent(new Event("input", {bubbles:true}));
+            }`);
+            await page.show("08:30:00");
+            await until("future readout identifies forecast", () => page.evaluate(
+                `document.querySelector(".rho-readout").textContent.includes("予測")`));
+            assert.equal(page.requestCount(endpoint), futureCalls);
+            await page.click("前日");
+            await until("today retains observation boundary", () => page.evaluate(
+                `!!document.querySelector(".rho-observed") || document.body.innerText.includes("対象タスクなし")`));
+            await page.click("翌日");
+            await until("future cache reused", () => page.evaluate(
+                `document.querySelector('${input}')?.value === "${tomorrow}" && !!document.querySelector(".rho-forecast-background")`));
+            assert.equal(page.requestCount(endpoint), futureCalls, "today and future use cached responses");
+            await page.click("作成");
+            await page.show("新しいタスク");
+            await page.evaluate(`{
+                const name = document.querySelector("#create-task-name");
+                name.value = "予測更新の検証工程";
+                name.dispatchEvent(new Event("input", {bubbles:true}));
+            }`);
+            await page.click("タスクを作成");
+            await until("task mutation succeeded", () => page.evaluate(
+                `!!document.querySelector(".create-task-success")?.textContent`));
+            await page.click("負荷");
+            await page.click("ρ推移");
+            await until("today reloads after task mutation", () => page.requestCount(endpoint) > futureCalls);
+            const afterMutation = page.requestCount(endpoint);
+            await page.evaluate(`{
+                const date = document.querySelector('${input}');
+                date.value = "${tomorrow}";
+                date.dispatchEvent(new Event("change", {bubbles:true}));
+            }`);
+            await until("future cache invalidated after task mutation", () =>
+                page.requestCount(endpoint) === afterMutation+1 &&
+                page.evaluate(`document.querySelector('${input}')?.value === "${tomorrow}" && !!document.querySelector(".rho-forecast-background")`));
+
+            const lastDate = await page.evaluate(`document.querySelector('${input}').max`);
+            await page.evaluate(`{
+                const date = document.querySelector('${input}');
+                date.value = "${lastDate}";
+                date.dispatchEvent(new Event("change", {bubbles:true}));
+            }`);
+            await until("last future date disables next button", () => page.evaluate(`(() => {
+                const next = [...document.querySelectorAll(".rho-date-controls button")].find(button => button.textContent === "翌日");
+                return document.querySelector('${input}')?.value === "${lastDate}" && next?.disabled;
+            })()`));
         });
     } finally {
         try { await server?.stop(); } finally { await rm(work, { recursive:true, force:true,maxRetries:3 }); }

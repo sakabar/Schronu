@@ -2776,17 +2776,17 @@ body:has(.offline-shell) {
 .rho-graph { margin: .75rem 0; min-width: 0; }
 .rho-graph figcaption, .rho-readout { display: flex; flex-wrap: wrap; gap: .35rem 1rem; }
 .rho-key::before { display: inline-block; content: ""; width: 1.5rem; margin-right: .3rem; vertical-align: middle; border-top: 3px solid var(--band-repetitive); }
-.rho-key.one::before { border-top: 3px dashed var(--band-single); }
+.rho-key.one::before { border-top: 3px solid var(--band-single); }
 .rho-axes { display: grid; grid-template-columns: 2.4rem minmax(0,1fr); margin-block: .7rem; }
 .rho-scale, .rho-times, .rho-readout { font-variant-numeric: tabular-nums; }
 .rho-scale { position: relative; font-size: .85rem; }
 .rho-scale span { position: absolute; right: .45rem; transform: translateY(-50%); }
-.rho-plot { height: 14rem; touch-action: pan-y; }
+.rho-plot { position: relative; height: 14rem; touch-action: pan-y; }
 .rho-plot svg { width: 100%; height: 100%; display: block; pointer-events: none; overflow: hidden; }
 .rho-plot line, .rho-line { vector-effect: non-scaling-stroke; }
 .rho-line { fill: none; stroke-width: 2.5; stroke-linecap: round; }
 .rho-line.rep { stroke: var(--band-repetitive); }
-.rho-line.one { stroke: var(--band-single); stroke-dasharray: 5 4; }
+.rho-line.one { stroke: var(--band-single); }
 .rho-green { fill: var(--band-free); opacity: .18; }
 .rho-grid { stroke: currentColor; opacity: .24; }
 .rho-observed, .rho-selected { stroke: currentColor; opacity: .55; }
@@ -2805,3 +2805,8 @@ body:has(.offline-shell) {
     min-width: 0;
     min-height: 44px;
 }
+
+.rho-line.forecast { stroke-dasharray: 5 4; }
+.rho-forecast-background { fill: var(--band-repetitive); opacity: .07; }
+.rho-forecast-label { position: absolute; top: .2rem; margin-left: .2rem; max-width: calc(100% - .4rem); font-size: .8rem; pointer-events: none; }
+.rho-style-legend { display: flex; flex-wrap: wrap; gap: 1rem; font-size: .85rem; margin-top: .25rem; }

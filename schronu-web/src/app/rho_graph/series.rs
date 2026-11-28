@@ -1,4 +1,4 @@
-use schronu_shared::rho::RhoHistory;
+use schronu_shared::rho::{RhoHistory, RhoPlanSegment};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
@@ -50,16 +50,50 @@ struct Change {
 pub(super) struct Series {
     pub(super) points: Vec<Point>,
     pub paths: [String; 2],
+    pub forecast_paths: [String; 2],
+    pub forecast_from: Option<i64>,
+    forecast: Option<Forecast>,
     pub start: i64,
     pub end: i64,
     pub cutoff: i64,
+}
+
+#[derive(PartialEq)]
+struct Forecast {
+    initial: Point,
+    segments: Vec<RhoPlanSegment>,
+}
+
+impl Forecast {
+    fn at(&self, time: i64, available: i64) -> Point {
+        let mut remaining = [self.initial.one, self.initial.repeat];
+        for segment in &self.segments {
+            let consumed = if segment.end <= segment.start {
+                i128::from(segment.work) * i128::from(time > segment.start)
+            } else {
+                i128::from(segment.work)
+                    * i128::from((time - segment.start).clamp(0, segment.end - segment.start))
+                    / i128::from(segment.end - segment.start)
+            };
+            remaining[usize::from(segment.repetitive)] -= consumed;
+        }
+        Point {
+            time,
+            one: remaining[0].max(0),
+            repeat: remaining[1].max(0),
+            available,
+        }
+    }
 }
 
 impl Series {
     pub fn build(report: &RhoHistory) -> Self {
         let start = report.start;
         let end = report.end;
-        let cutoff = if report.today {
+        let future = report.observed < start && !report.today;
+        let cutoff = if future {
+            start
+        } else if report.today {
             report.observed.clamp(start, end)
         } else {
             end
@@ -74,7 +108,11 @@ impl Series {
         }
         let mut remaining = [i128::from(report.one), i128::from(report.repeat)];
         let mut active = [0_i128; 2];
-        for task in report.completed.iter().filter(|row| row.end > start) {
+        for task in report
+            .completed
+            .iter()
+            .filter(|row| !future && row.end > start)
+        {
             let class = usize::from(task.repetitive);
             let began = task.end.saturating_sub(task.actual);
             let stop = task.end.min(began.saturating_add(task.estimate));
@@ -128,21 +166,66 @@ impl Series {
             });
             previous = time;
         }
+        let history_length = points.len();
+        let forecast_from = (report.today || future)
+            .then_some(cutoff)
+            .filter(|time| *time < end);
+        let forecast = forecast_from.map(|_| Forecast {
+            initial: *points.last().unwrap(),
+            segments: report.forecast.clone(),
+        });
+        if let Some(model) = &forecast {
+            let mut times = std::collections::BTreeSet::from([cutoff, end]);
+            for minute in (start..=end).step_by(60) {
+                for time in [minute, minute + 1] {
+                    if cutoff < time && time <= end {
+                        times.insert(time);
+                    }
+                }
+            }
+            for segment in &model.segments {
+                for time in [segment.start, segment.start.saturating_add(1), segment.end] {
+                    if cutoff < time && time <= end {
+                        times.insert(time);
+                    }
+                }
+            }
+            for time in times {
+                let index = ((time - start) / 60) as usize;
+                let available = 60 * ((end - time) / 60).min(free.get(index).copied().unwrap_or(0));
+                points.push(model.at(time, available));
+            }
+        }
         let mut result = Self {
             points,
+            forecast,
+            forecast_from,
+            forecast_paths: Default::default(),
             paths: Default::default(),
             start,
             end,
             cutoff,
         };
-        result.paths = result.plot_paths();
+        if !future {
+            result.paths = result.plot_paths(&result.points[..history_length]);
+        }
+        if result.forecast.is_some() {
+            result.forecast_paths = result.plot_paths(&result.points[history_length - 1..]);
+        }
         result
     }
 
     pub fn at(&self, time: i64) -> Point {
-        let time = time.clamp(self.start, self.cutoff);
+        let time = time.clamp(self.start, self.end);
         let after = self.points.partition_point(|p| p.time <= time);
         let left = self.points[after - 1];
+        if let Some(model) = self
+            .forecast
+            .as_ref()
+            .filter(|model| time > model.initial.time)
+        {
+            return model.at(time, left.available);
+        }
         let Some(right) = self.points.get(after) else {
             return left;
         };
@@ -153,7 +236,7 @@ impl Series {
         (t - self.start) as f64 / (self.end - self.start).max(1) as f64 * 1000.
     }
 
-    fn plot_paths(&self) -> [String; 2] {
+    fn plot_paths(&self, points: &[Point]) -> [String; 2] {
         let mut paths = [String::new(), String::new()];
         for (series, path) in paths.iter_mut().enumerate() {
             let mut previous_zone = None;
@@ -170,8 +253,8 @@ impl Series {
                 previous_zone = Some(zone);
                 previous_time = Some(point.time);
             };
-            emit(self.points[0]);
-            for pair in self.points.windows(2) {
+            emit(points[0]);
+            for pair in points.windows(2) {
                 let (left, right) = (pair[0], pair[1]);
                 if left.time < right.time {
                     // Work is linear here, capacity is constant. Each ratio is monotone
