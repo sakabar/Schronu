@@ -2,7 +2,14 @@ use super::super::component::{BufferPanel, BufferPanelProps, TimeDisplayMode, TI
 use dioxus::prelude::*;
 
 fn render_panel(mode: TimeDisplayMode, value: Option<i128>) -> String {
-    let mut dom = VirtualDom::new_with_props(BufferPanel, BufferPanelProps { value, mode });
+    let mut dom = VirtualDom::new_with_props(
+        BufferPanel,
+        BufferPanelProps {
+            value,
+            mode,
+            estimate_basis: None,
+        },
+    );
     dom.rebuild_in_place();
     dioxus::ssr::render(&dom)
 }
@@ -95,4 +102,19 @@ fn 既定の時間表示はcompile_time定数に従う() {
         dioxus::ssr::render(&dom),
         render_panel(TIME_DISPLAY_MODE, Some(0))
     );
+}
+
+#[test]
+fn オフラインの推定基準日は時間表示の既存ラベルに含める() {
+    let mut dom = VirtualDom::new_with_props(
+        BufferPanel,
+        BufferPanelProps {
+            value: Some(0),
+            mode: TimeDisplayMode::Sleep,
+            estimate_basis: Some("前日以前の推定 (2026-09-05)".to_owned()),
+        },
+    );
+    dom.rebuild_in_place();
+    let html = dioxus::ssr::render(&dom);
+    assert!(html.contains("class=\"buffer-label\">睡眠時間 · 前日以前の推定 (2026-09-05)</span>"));
 }

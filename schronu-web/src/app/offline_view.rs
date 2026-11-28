@@ -1,7 +1,5 @@
 use super::carry_lock_view::{CarryLockBar, CarryLockViewModel};
-use super::component::{
-    BufferPanel, DisplayTimezone, NavigationTabs, TimeDisplayMode, TIME_DISPLAY_MODE,
-};
+use super::component::{BufferPanel, DisplayTimezone, NavigationTabs, OfflineMenuAction};
 use super::component_models::{browser_monotonic_now_ms, browser_now_epoch_ms};
 use super::load_view::LoadView;
 use super::long_press_browser::BrowserLongPressScheduler;
@@ -151,18 +149,6 @@ pub(super) fn OfflineView(
     let pending = state.pending.len();
     rsx! {
         main { class: "shell offline-shell", id: "schronu-web-ready",
-            if tab() == ActiveTab::Session {
-                header { class: "offline-status",
-                    div {
-                        strong { "オフライン利用" }
-                        span { "保存時点 {saved} JST・未送信{pending}件" }
-                    }
-                    button { class: "primary-action", r#type: "button", disabled: blocked,
-                        onclick: move |_| if authorize.call(()) { on_sync.call(()) },
-                        if busy { "処理中…" } else { "同期" }
-                    }
-                }
-            }
             if let Some(error) = local_error() { p { class: "error", role: "alert", "{error}" } }
             if let Some(error) = lock_warning { p { class: "error", role: "alert", "{error}" } }
             if !state.conflicts.is_empty() {
@@ -180,6 +166,8 @@ pub(super) fn OfflineView(
             } else if tab() == ActiveTab::List {
                 Schedule { state: state.clone(), date: selected_date(), filter, completed_ascending, timezone, today: today(), blocked, on_action,
                     on_select: move |date| selected_date.set(date),
+                    offline_action: OfflineMenuAction::Sync { blocked, busy, saved, pending },
+                    on_sync: move |_| if authorize.call(()) { on_sync.call(()) },
                 }
             } else {
                 LoadView {
@@ -253,11 +241,13 @@ fn Sessions(
             card
         })
         .collect();
+    let estimate_basis = if state.prior_day_estimate(epoch) {
+        format!("前日以前の推定 ({date})")
+    } else {
+        format!("{date}の推定")
+    };
     rsx! {
-        if TIME_DISPLAY_MODE != TimeDisplayMode::Hidden {
-            p { class: "offline-period", if state.prior_day_estimate(epoch) { "前日以前の推定 ({date})" } else { "{date}の推定" } }
-            BufferPanel { value: Some(state.display_buffer_seconds(epoch)) }
-        }
+        BufferPanel { value: Some(state.display_buffer_seconds(epoch)), estimate_basis: Some(estimate_basis) }
         SessionView {
             sessions: cards, offline_sessions: details, global_blocked: blocked, mutations_locked: blocked,
             on_auto_session: move |_| {},

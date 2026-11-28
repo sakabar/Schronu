@@ -22,7 +22,9 @@ use super::{
 use crate::client::state::{ActiveTab, AllTasksStatus, ClientState, ListMode, ListSelection};
 use crate::client::work_sessions::{BrowserLocalStorage, WorkSession};
 use dioxus::prelude::*;
-pub(in crate::app) use display_timezone::{DisplayTimezone, DisplayTimezoneSettings};
+pub(in crate::app) use display_timezone::{
+    DisplayTimezone, DisplayTimezoneSettings, OfflineMenuAction,
+};
 use std::rc::Rc;
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{Element as DomElement, HtmlElement, KeyboardEvent as DomKeyboardEvent, Window};
@@ -422,8 +424,8 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
                         }
                         DisplayTimezoneSettings {
                             timezone: display_timezone,
-                            offline_blocked: !can_prepare(),
-                            on_prepare: move |_| {
+                            offline_action: OfflineMenuAction::Prepare { blocked: !can_prepare() },
+                            on_offline_action: move |_| {
                                 if can_prepare() {
                                     if let Some(state) = client.read().state() {
                                         on_prepare.call(state.sessions().to_vec());

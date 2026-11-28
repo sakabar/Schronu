@@ -138,8 +138,28 @@ async function withBrowser(profile, url, timezoneId, visit, { offlineAtStartup =
             setOffline: offline => command("Network.overrideNetworkState", {
                 offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
             }),
-            waitForSyncDisabled: disabled => until("sync disabled = " + disabled, () =>
-                evaluate(`document.querySelector('.offline-status button')?.disabled === ${disabled}`), 3000),
+            async openOfflineSettings() {
+                await this.click("一覧");
+                const open = await evaluate("document.querySelector('.offline-shell .display-timezone-settings')?.open");
+                if (!open) await this.click("設定");
+                await this.show("オフライン利用");
+            },
+            async showPending(count) {
+                const fromSession = await evaluate("document.querySelector('.tabs .is-selected')?.textContent === 'セッション'");
+                await this.openOfflineSettings();
+                await this.show("未送信" + count + "件");
+                await this.click("設定");
+                if (fromSession) await this.click("セッション");
+            },
+            async waitForSyncDisabled(disabled) {
+                await this.openOfflineSettings();
+                await until("sync disabled = " + disabled, () =>
+                    evaluate(`document.querySelector('.offline-sync')?.disabled === ${disabled}`), 3000);
+            },
+            async sync() {
+                await this.openOfflineSettings();
+                await this.click("同期");
+            },
             setViewport: width => command("Emulation.setDeviceMetricsOverride", {
                 width, height: 760, deviceScaleFactor: 1, mobile: width < 768,
             }),
@@ -160,6 +180,10 @@ async function withBrowser(profile, url, timezoneId, visit, { offlineAtStartup =
                 onPaused = async ({ requestId, responseStatusCode }) => {
                     try {
                         assert.equal(responseStatusCode, 200);
+                        await until("sync is busy", () => evaluate(`(() => {
+                            const button = document.querySelector(".offline-sync");
+                            return button?.disabled && button.textContent === "処理中…";
+                        })()`), 3000);
                         await command("Fetch.failRequest", { requestId, errorReason: "ConnectionReset" });
                         interrupted.resolve();
                     } catch (error) { interrupted.reject(error); }
@@ -168,7 +192,7 @@ async function withBrowser(profile, url, timezoneId, visit, { offlineAtStartup =
                     urlPattern: "*/api/web_sync_offline_operation*", requestStage: "Response",
                 }] });
                 try {
-                    await page.click("同期");
+                    await page.sync();
                     await Promise.race([interrupted.promise, sleep(15_000, null, { ref: false })
                         .then(() => { throw Error("No sync response to drop"); })]);
                 } finally {
@@ -322,6 +346,11 @@ async function sessionLayout(page, width) {
         return {
             width: document.documentElement.scrollWidth,
             columns: [heading, timing, progress, actions].map(box => [box.left, box.width]),
+            cardTop: card.getBoundingClientRect().top,
+            nav: Array.from(document.querySelectorAll(".tabs"), nav => {
+                const { top, height } = nav.getBoundingClientRect();
+                return [top, height];
+            }),
             stacked: heading.bottom <= timing.top && timing.bottom <= progress.top && progress.bottom <= actions.top,
             sideBySide: heading.right <= progress.left && timing.right <= progress.left && progress.right <= actions.left,
             buttons: buttons.map(button => {
@@ -389,7 +418,7 @@ for (const completion of ["記録して完了", "計測を破棄して完了"]) 
                 }`);
                 await complete();
                 await page.show("handoff write interrupted");
-                await page.show("未送信0件");
+                await page.showPending(0);
                 assert.match(await page.evaluate("document.querySelector('.session-card-heading').textContent"), new RegExp(childName));
                 await page.click("一覧");
                 await assertCompletedRows(page, finished, []);
@@ -398,7 +427,7 @@ for (const completion of ["記録して完了", "計測を破棄して完了"]) 
                 await until("last child starts parent", () => page.evaluate(
                     `document.querySelector('.session-card-heading')?.textContent.includes(${JSON.stringify(taskName)})`
                 ), 4000);
-                await page.show("未送信1件");
+                await page.showPending(1);
             }, { offlineAtStartup: true });
             await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
                 await page.clock(finished + minute);
@@ -413,10 +442,10 @@ for (const completion of ["記録して完了", "計測を破棄して完了"]) 
                 await page.click("記録して完了");
                 await savedSchedule(page);
                 await page.click("セッション");
-                await page.show("未送信2件");
+                await page.showPending(2);
                 await server.start();
                 await page.setOffline(false);
-                await page.click("同期");
+                await page.sync();
                 await page.show("同期しました");
             }, { offlineAtStartup: true });
             const persisted = await server.yaml();
@@ -469,10 +498,24 @@ test("offline schedule, cold timer restoration and replay of a committed split",
             await page.click("設定");
             await page.click("オフラインで使う");
             await savedSchedule(page);
-            assert.equal(await page.evaluate("document.querySelector('.offline-status') !== null"), false, "Schedule has no status header");
+            const toolbarTop = await page.evaluate("document.querySelector('.task-table').getBoundingClientRect().top");
+            await page.openOfflineSettings();
+            await page.show("未送信0件");
+            await page.show("保存時点");
+            assert.equal(await page.evaluate("document.querySelector('.task-table').getBoundingClientRect().top"), toolbarTop);
+            await page.click("設定");
+            await page.click("完了");
+            await page.sync();
+            await page.show("同期しました");
+            await until("online background", () => page.evaluate("getComputedStyle(document.body).backgroundColor === 'rgb(245, 248, 246)'"));
+            await page.click("一覧");
+            await page.click("設定");
+            await page.click("オフラインで使う");
+            await savedSchedule(page);
             await page.click("負荷");
             await page.show("から14日の負荷");
-            assert.equal(await page.evaluate("document.querySelector('.offline-status') !== null"), false, "Load has no status header");
+            assert.equal(await page.evaluate("getComputedStyle(document.body).backgroundColor"), "rgb(255, 243, 220)");
+            assert.equal(await page.evaluate("document.querySelector('.offline-sync')"), null);
             assert.equal(await page.evaluate("document.querySelectorAll('.load-day').length"), 14);
             assert.equal(await page.evaluate("document.querySelectorAll('.load-day:disabled').length"), 7);
             await page.click("繰返負荷");
@@ -482,6 +525,7 @@ test("offline schedule, cold timer restoration and replay of a committed split",
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
             await savedSchedule(page);
             selectedDate = await selectSavedTaskDate(page);
+            assert.equal(await page.evaluate("getComputedStyle(document.body).backgroundColor"), "rgb(255, 243, 220)");
             for (const [width, layout] of onlineLayouts) assert.deepEqual(await scheduleLayout(page, width), layout);
             assert(await page.evaluate("['.task-defer', '.date-pill'].every(s => document.querySelector(s + ':disabled'))"));
             await page.evaluate("document.querySelector('.deviation-sort input').click()");
@@ -501,12 +545,12 @@ test("offline schedule, cold timer restoration and replay of a committed split",
             await savedSchedule(page);
             await assertCompletedRows(page, split, [[splitName, "00:25:00"]]);
             await page.click("セッション");
-            await page.show("未送信1件");
+            await page.showPending(1);
             assert(await page.evaluate("document.querySelector('.session-empty input')?.disabled && document.querySelector('.session-empty button')?.disabled"));
         });
         await withBrowser(profile, server.url, "America/Los_Angeles", async page => {
             await page.click("セッション");
-            await page.show("未送信1件");
+            await page.showPending(1);
             await page.click("一覧");
             await page.click(selectedDate);
             await page.show("ロサンゼルス");
@@ -531,23 +575,24 @@ test("offline schedule, cold timer restoration and replay of a committed split",
             await assertCompletedTaskHidden(page, selectedDate);
             await assertCompletedRows(page, finished, finalRows);
             await page.click("セッション");
-            await page.show("未送信2件");
+            await page.showPending(2);
             assert.doesNotMatch(await server.yaml(), /status: done/);
             await page.click("持ち歩きロック");
             await page.waitForSyncDisabled(true);
+            await page.click("セッション");
             await page.click("通常モードへ戻す");
             await page.click("確認して解除");
             await page.waitForSyncDisabled(false);
-            await page.click("同期");
+            await page.sync();
             await page.show("サーバーに接続できません");
-            await page.show("未送信2件");
+            await page.showPending(2);
             await server.start();
             await page.setOffline(false);
             await page.dropSyncReply();
             await page.show("サーバーに接続できません");
-            await page.show("未送信2件");
+            await page.showPending(2);
             assert.match(await server.yaml(), /actual_work_seconds: 1500\b/);
-            await page.click("同期");
+            await page.sync();
             await page.show("同期しました");
             assert.equal(await page.evaluate("getComputedStyle(document.querySelector('.offline-notice')).position"), "fixed");
             await page.click("一覧");
@@ -602,7 +647,7 @@ test("discarded measurement persists through offline restart and sync replay", {
             await page.clock(start + 10 * minute);
             await page.click("計測を破棄して完了");
             await page.click("キャンセル");
-            await page.show("未送信0件");
+            await page.showPending(0);
             await page.click("一覧");
             await assertCompletedRows(page, confirmed, []);
             await selectSavedDate(page, selectedDate);
@@ -618,7 +663,7 @@ test("discarded measurement persists through offline restart and sync replay", {
             await assertCompletedTaskHidden(page, selectedDate);
             await assertCompletedRows(page, confirmed, [[taskName, "00:30:00"]]);
             await page.click("セッション");
-            await page.show("未送信1件");
+            await page.showPending(1);
             assert.doesNotMatch(await server.yaml(), /status: done/);
         }, { offlineAtStartup: true });
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
@@ -626,14 +671,14 @@ test("discarded measurement persists through offline restart and sync replay", {
             await assertCompletedTaskHidden(page, selectedDate);
             await assertCompletedRows(page, confirmed, [[taskName, "00:30:00"]]);
             await page.click("セッション");
-            await page.show("未送信1件");
+            await page.showPending(1);
             await page.waitForSyncDisabled(false);
             await server.start();
             await page.setOffline(false);
             await page.dropSyncReply();
             await page.show("サーバーに接続できません");
-            await page.show("未送信1件");
-            await page.click("同期");
+            await page.showPending(1);
+            await page.sync();
             await page.show("同期しました");
         }, { offlineAtStartup: true });
         const persisted = await server.yaml();
@@ -686,7 +731,7 @@ test("two splits in the same minute remain distinct across the logical day bound
             await page.click("セッション");
             await server.start();
             await page.setOffline(false);
-            await page.click("同期");
+            await page.sync();
             await page.show("同期しました");
             await page.click("一覧");
             await assertCompletedRows(page, boundary - 1000, splitRows, false);

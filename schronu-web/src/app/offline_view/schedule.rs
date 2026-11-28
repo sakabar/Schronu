@@ -1,5 +1,5 @@
 use super::{Action, DisplayTimezone, OfflineState};
-use crate::app::component::DisplayTimezoneSettings;
+use crate::app::component::{DisplayTimezoneSettings, OfflineMenuAction};
 use crate::app::component_models::browser_now_epoch_ms;
 use crate::app::list_view::{CompletedListView, DateButtonViewModel, ListModeControl, ListView};
 use crate::client::date_buttons::{logical_date_buttons_for_mode, scheduled_date_button};
@@ -22,6 +22,8 @@ pub(super) fn Schedule(
     blocked: bool,
     on_action: EventHandler<Action>,
     on_select: EventHandler<String>,
+    offline_action: OfflineMenuAction,
+    on_sync: EventHandler<()>,
 ) -> Element {
     let mut deviation_order = use_signal(|| false);
     let mut date_input = use_signal(String::new);
@@ -145,7 +147,7 @@ pub(super) fn Schedule(
                         mode.set(next);
                     }
                 }
-                DisplayTimezoneSettings { timezone, offline_blocked: true, on_prepare: |_| {} }
+                DisplayTimezoneSettings { timezone, offline_action, on_offline_action: on_sync }
             }
             if let Some(label) = date_basis {
                 p { class: "list-date-basis", "{label}" }
