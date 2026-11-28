@@ -1442,11 +1442,6 @@ button:disabled {
     margin: 0 0 0.5rem;
 }
 
-.all-tasks-more {
-    width: 100%;
-    min-height: 36px;
-}
-
 .task-table thead tr {
     min-height: 1.75rem;
     align-items: stretch;

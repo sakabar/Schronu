@@ -73,8 +73,6 @@ pub fn ListView(
     date_input_error: Option<String>,
     filter_text: String,
     #[props(default)] all_tasks_status: Option<AllTasksViewStatus>,
-    #[props(default)] visible_row_limit: Option<usize>,
-    #[props(default)] has_more_rows: Option<bool>,
     #[props(default)] matching_task_count: Option<usize>,
     #[props(default)] mutations_locked: bool,
     #[props(default)] mutation_globally_blocked: bool,
@@ -82,7 +80,6 @@ pub fn ListView(
     on_select_date: EventHandler<String>,
     #[props(default)] on_select_all_tasks: EventHandler<()>,
     #[props(default)] on_retry_all_tasks: EventHandler<()>,
-    #[props(default)] on_show_more: EventHandler<()>,
     on_date_input_change: EventHandler<String>,
     on_submit_date_input: EventHandler<()>,
     on_start_session: EventHandler<(SessionTask, bool)>,
@@ -93,27 +90,17 @@ pub fn ListView(
     let search_available = all_tasks_status
         .as_ref()
         .is_none_or(|status| matches!(status, AllTasksViewStatus::Loaded));
-    let mut matching_rows = rows
-        .into_iter()
-        .filter(|row| task_name_matches(&filter_text, &row.task.task_name))
-        .collect::<Vec<_>>();
     let all_selected = all_tasks_status.is_some();
+    let mut matching_rows = rows;
+    if !all_selected || matching_task_count.is_none() {
+        matching_rows.retain(|row| task_name_matches(&filter_text, &row.task.task_name));
+    }
     let show_separators = !deviation_order && (all_selected || filter_text.trim().is_empty());
     if deviation_order && !all_selected {
         matching_rows.sort_by_key(|row| std::cmp::Reverse(row.task.duration_stddev_seconds));
     }
-    let visible_limit = if all_selected {
-        visible_row_limit.unwrap_or(500)
-    } else {
-        usize::MAX
-    };
-    let has_more = has_more_rows.unwrap_or(matching_rows.len() > visible_limit);
     let task_count = matching_task_count.unwrap_or_else(|| count_unique_list_tasks(&matching_rows));
-    let filtered_rows = matching_rows
-        .into_iter()
-        .take(visible_limit)
-        .collect::<Vec<_>>();
-    let no_matches = !filter_text.trim().is_empty() && filtered_rows.is_empty();
+    let no_matches = !filter_text.trim().is_empty() && matching_rows.is_empty();
     let table_class = if all_selected {
         "task-table all-task-table"
     } else {
@@ -192,11 +179,11 @@ pub fn ListView(
                             }
                         }
                         tbody {
-                            for row in filtered_rows {
+                            for row in matching_rows {
                                 TaskRow {
                                     key: "{row.row_key}",
                                     show_separators,
-                                    now_epoch_ms,
+                                    future_start: row.task.start_time_epoch_ms.is_some_and(|start| start > now_epoch_ms),
                                     active: row.task.task_id.as_ref().is_some_and(|row_task_id| {
                                         active_task_ids.iter().any(|task_id| task_id == row_task_id)
                                     }),
@@ -216,9 +203,6 @@ pub fn ListView(
                 }
                 if no_matches {
                     p { class: "task-filter-empty", role: "status", "一致するタスクがありません。" }
-                }
-                if has_more {
-                    button { class: "all-tasks-more", r#type: "button", onclick: move |_| on_show_more.call(()), "さらに表示" }
                 }
             }
         }
@@ -733,7 +717,7 @@ fn DateButton(
 #[component]
 fn TaskRow(
     status: Option<&'static str>,
-    now_epoch_ms: i64,
+    future_start: bool,
     row: ListRowViewModel,
     show_separators: bool,
     active: bool,
@@ -792,11 +776,7 @@ fn TaskRow(
     } else {
         format!("{}: セッションに追加", task_name)
     };
-    let start_class = if row
-        .task
-        .start_time_epoch_ms
-        .is_some_and(|start| start > now_epoch_ms)
-    {
+    let start_class = if future_start {
         "session-start is-future"
     } else {
         "session-start"

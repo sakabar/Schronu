@@ -104,10 +104,12 @@ async function withBrowser(profile, url, timezoneId, visit, { offlineAtStartup =
         await once(socket, "open");
         let nextId = 0;
         const replies = new Map();
+        const requestUrls = [];
         let onPaused;
         socket.addEventListener("message", ({ data }) => {
             const packet = JSON.parse(data);
             if (packet.method === "Fetch.requestPaused") onPaused?.(packet.params);
+            if (packet.method === "Network.requestWillBeSent") requestUrls.push(packet.params.request.url);
             const reply = replies.get(packet.id);
             if (reply) {
                 replies.delete(packet.id);
@@ -135,6 +137,7 @@ async function withBrowser(profile, url, timezoneId, visit, { offlineAtStartup =
         }
         const page = {
             evaluate,
+            requestCount: path => requestUrls.filter(url => new URL(url).pathname === path).length,
             setOffline: offline => command("Network.overrideNetworkState", {
                 offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
             }),
@@ -201,6 +204,7 @@ async function withBrowser(profile, url, timezoneId, visit, { offlineAtStartup =
             },
         };
         await command("Page.enable");
+        await command("Network.enable");
         await command("Emulation.setTimezoneOverride", { timezoneId });
         await page.setViewport(412);
         if (offlineAtStartup) await page.setOffline(true);
@@ -809,6 +813,67 @@ test("saved recurrence skips live in the list settings menu", {
             }
             assert.equal(await page.evaluate("document.querySelector('.display-timezone-settings').open"), true);
             assert.doesNotMatch(await server.yaml(), /skipped_occurrence_deadlines/);
+        });
+    } finally {
+        try { await server?.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }
+    }
+});
+
+test("all tasks shows every acquired row without an extra display action", {
+    skip: !(chrome && serverBinary && cliBinary), timeout: 90_000,
+}, async () => {
+    const work = await mkdtemp(join(tmpdir(), "schronu-list-all-"));
+    let server;
+    try {
+        server = await isolatedServer(work);
+        const tasks = Array.from({ length: 501 }, (_, index) => {
+            const number = String(index + 1).padStart(3, "0");
+            return [
+                "    - name: Display fixture " + number,
+                "      id: 00000000-0000-4000-8000-" + number.padStart(12, "0"),
+                "      estimated_work_seconds: 60",
+                '      create_time: "2025/01/01 07:00:00"',
+                '      start_time: "2025/01/01 07:00:00"',
+            ].join("\n");
+        });
+        await appendFile(join(work, "tasks", "fixture", "project.yaml"), "  children:\n" + tasks.join("\n") + "\n");
+        await server.start();
+        await withBrowser(join(work, "profile"), server.url, "Asia/Tokyo", async page => {
+            await page.click("一覧");
+            await until("date buttons ready", () => page.evaluate("Boolean(document.querySelector('.date-pill:nth-child(2):not(:disabled)'))"));
+            await page.click("全て");
+            const endpoint = "/api/web_list_all_tasks";
+            const renderedTasks = () => page.evaluate(
+                "Array.from(document.querySelectorAll('.all-task-table .task-name'), row => row.textContent.match(/Display fixture \\d+/)?.[0]).filter(Boolean)"
+            );
+            const allRows = await until("all 501 tasks", async () => {
+                const rows = await renderedTasks();
+                if (new Set(rows).size === 501) return rows;
+            });
+            assert(allRows.includes("Display fixture 501"));
+            assert.equal(page.requestCount(endpoint), 2);
+            assert.equal(await page.evaluate("Boolean(document.querySelector('.all-tasks-more'))"), false);
+            const search = async value => page.evaluate(`(() => {
+                const field = document.querySelector(".task-name-filter-input");
+                field.value = ${JSON.stringify(value)};
+                field.dispatchEvent(new Event("input", { bubbles: true }));
+            })()`);
+            const expectRows = (label, expected) => until(label, async () => {
+                const rows = await renderedTasks();
+                return rows.length === expected.length && rows.every((name, index) => name === expected[index]);
+            });
+            await search("Display fixture");
+            await expectRows("all matching rows", allRows);
+            await search("fixture 501");
+            await expectRows("task from the final page", allRows.filter(name => name === "Display fixture 501"));
+            await page.click("検索文字列をクリア");
+            await expectRows("all rows after clearing the search", allRows);
+            const selectedDate = await page.evaluate("document.querySelector('.date-pill:nth-child(2)').title");
+            await page.click(selectedDate);
+            await until("daily task table", () => page.evaluate("Boolean(document.querySelector('.task-table:not(.all-task-table)')) && !document.querySelector('main[inert]')"));
+            await page.click("全て");
+            await expectRows("cached all rows on return", allRows);
+            assert.equal(page.requestCount(endpoint), 2);
         });
     } finally {
         try { await server?.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }

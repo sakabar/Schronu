@@ -203,7 +203,6 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
                 state,
                 browser_monotonic_now_ms(),
                 client.task_name_filter(),
-                client.all_tasks_visible_limit(),
                 deviation_order(),
                 &|epoch_ms| timezone.offset_at(epoch_ms),
             )
@@ -229,7 +228,6 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
         band_observed_at_epoch_ms,
         band_loading,
         band_error,
-        has_more_rows,
         matching_task_count,
         list_selection,
         all_tasks_status,
@@ -257,7 +255,6 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
         date_input_text,
         date_input_error,
         filter_text,
-        all_tasks_visible_limit,
         create_name,
         create_minutes,
         creation_day,
@@ -274,7 +271,6 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
             client.date_input().text().to_owned(),
             client.date_input().error().map(|error| error.to_string()),
             client.task_name_filter().to_owned(),
-            client.all_tasks_visible_limit(),
             client.create_name().to_owned(),
             client.create_minutes().to_owned(),
             client.creation_day(),
@@ -488,9 +484,6 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
                         date_input_error,
                         filter_text,
                         all_tasks_status: all_tasks_view_status,
-                        visible_row_limit: (list_selection == ListSelection::All)
-                            .then_some(all_tasks_visible_limit),
-                        has_more_rows: (list_selection == ListSelection::All).then_some(has_more_rows),
                         matching_task_count,
                         mutations_locked,
                         mutation_globally_blocked: global_blocked,
@@ -504,9 +497,6 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
                         },
                         on_retry_all_tasks: move |_| {
                         dispatch_action(client, ComponentAction::RetryAllTasks);
-                        },
-                        on_show_more: move |_| {
-                        client.write().show_more_all_tasks();
                         },
                         on_date_input_change: move |text| {
                         client.write().edit_date_input(&BrowserLocalStorage, text);

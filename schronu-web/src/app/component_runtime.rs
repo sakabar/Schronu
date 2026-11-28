@@ -150,7 +150,6 @@ pub(crate) struct ComponentOrchestrator {
     background_load_request_id: Option<u64>,
     date_input: DateInputState,
     task_name_filter: String,
-    all_tasks_visible_limit: usize,
     create_name: String,
     create_minutes: String,
     creation_day: TaskCreationDay,
@@ -177,7 +176,6 @@ impl ComponentOrchestrator {
             background_load_request_id: None,
             date_input: DateInputState::default(),
             task_name_filter: String::new(),
-            all_tasks_visible_limit: 500,
             create_name: String::new(),
             create_minutes: String::new(),
             creation_day: TaskCreationDay::default(),
@@ -235,10 +233,6 @@ impl ComponentOrchestrator {
 
     pub fn task_name_filter(&self) -> &str {
         &self.task_name_filter
-    }
-
-    pub fn all_tasks_visible_limit(&self) -> usize {
-        self.all_tasks_visible_limit
     }
 
     pub fn create_name(&self) -> &str {
@@ -321,10 +315,6 @@ impl ComponentOrchestrator {
             .unwrap_or_default()
     }
 
-    pub fn show_more_all_tasks(&mut self) {
-        self.all_tasks_visible_limit = self.all_tasks_visible_limit.saturating_add(500);
-    }
-
     pub fn edit_date_input<S: KeyValueStorage>(&mut self, storage: &S, text: String) {
         self.date_input.edit(text);
         self.persist_view_state(storage);
@@ -356,7 +346,6 @@ impl ComponentOrchestrator {
 
     pub fn edit_task_name_filter<S: KeyValueStorage>(&mut self, storage: &S, text: String) {
         self.task_name_filter = text;
-        self.all_tasks_visible_limit = 500;
         self.persist_view_state(storage);
     }
 
@@ -458,9 +447,6 @@ impl ComponentOrchestrator {
             previous_session_count,
             current_session_count,
         );
-        if current_session_count > previous_session_count {
-            self.all_tasks_visible_limit = 500;
-        }
         self.persist_view_state(storage);
         effect
     }
