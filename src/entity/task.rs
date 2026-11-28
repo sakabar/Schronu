@@ -2,6 +2,7 @@ use chrono::{DateTime, Duration, Local, NaiveTime};
 use dendron::{HotNode, InsertAs, Node};
 use serde::Serialize;
 use std::cmp::{max, min};
+use std::collections::BTreeSet;
 use std::fmt;
 use uuid::Uuid;
 
@@ -221,6 +222,8 @@ pub struct TaskAttr {
     repetition_start_time_opt: Option<NaiveTime>,
     repetition_deadline_time_opt: Option<NaiveTime>,
     repetition_anchor: RepetitionAnchor,
+    skipped_occurrence_deadlines: BTreeSet<DateTime<Local>>,
+    skip_next_occurrence: bool,
     days_in_advance: i64, // 繰り返しタスクについて、何日前から着手開始可能とするか
     project_category_opt: Option<ProjectCategory>,
     persistent_mutation_revision: u64,
@@ -308,6 +311,8 @@ impl PartialEq for TaskAttr {
             && self.repetition_start_time_opt == other.repetition_start_time_opt
             && self.repetition_deadline_time_opt == other.repetition_deadline_time_opt
             && self.repetition_anchor == other.repetition_anchor
+            && self.skipped_occurrence_deadlines == other.skipped_occurrence_deadlines
+            && self.skip_next_occurrence == other.skip_next_occurrence
             && self.days_in_advance == other.days_in_advance
             && self.project_category_opt == other.project_category_opt
     }
@@ -375,6 +380,8 @@ impl TaskAttr {
             repetition_start_time_opt: None,
             repetition_deadline_time_opt: None,
             repetition_anchor: RepetitionAnchor::Deadline,
+            skipped_occurrence_deadlines: Default::default(),
+            skip_next_occurrence: false,
             days_in_advance: 0,
             project_category_opt: None,
             persistent_mutation_revision: 0,
@@ -614,6 +621,8 @@ impl TaskAttr {
                 .get_or_insert(DEFAULT_REPETITION_DEADLINE_TIME);
             self.deadline_time_opt = None;
         } else {
+            self.skipped_occurrence_deadlines.clear();
+            self.skip_next_occurrence = false;
             self.duration_statistics = None;
             self.repetition_duration_updates_enabled = true;
             self.repetition_start_time_opt = None;
@@ -672,11 +681,23 @@ impl TaskAttr {
     }
 
     pub fn set_repetition_anchor(&mut self, repetition_anchor: RepetitionAnchor) {
+        if self.repetition_anchor != repetition_anchor {
+            self.skipped_occurrence_deadlines.clear();
+            self.skip_next_occurrence = false;
+        }
         self.repetition_anchor = repetition_anchor;
     }
 
     pub fn get_repetition_anchor(&self) -> RepetitionAnchor {
         self.repetition_anchor
+    }
+
+    pub(crate) fn skipped_occurrence_deadlines(&self) -> &BTreeSet<DateTime<Local>> {
+        &self.skipped_occurrence_deadlines
+    }
+
+    pub(crate) fn skip_next_occurrence(&self) -> bool {
+        self.skip_next_occurrence
     }
 
     pub fn set_days_in_advance(&mut self, days_in_advance: i64) {
@@ -982,6 +1003,7 @@ impl TaskHandle {
         attr.set_orig_status(Status::Done);
         attr.set_end_time_opt(Some(finished_at));
         attr.duration_statistics_excluded |= exclude_from_duration_statistics;
+        parent_attr.skip_next_occurrence = false;
         parent_attr.set_estimated_work_seconds(adjusted_parent_estimated_work_seconds);
         if let Some(statistics) = duration_statistics {
             parent_attr.duration_statistics = Some(Box::new(statistics));
@@ -1764,6 +1786,38 @@ impl TaskHandle {
             } else {
                 attr.set_repetition_anchor(repetition_anchor);
                 true
+            }
+        })
+    }
+
+    pub(crate) fn skipped_occurrence_deadlines(
+        &self,
+    ) -> Result<BTreeSet<DateTime<Local>>, TaskTreeError> {
+        self.node
+            .try_borrow_data()
+            .map(|attr| attr.skipped_occurrence_deadlines.clone())
+            .map_err(|_| TaskTreeError::Borrow)
+    }
+
+    pub(crate) fn skip_next_occurrence(&self) -> Result<bool, TaskTreeError> {
+        self.node
+            .try_borrow_data()
+            .map(|attr| attr.skip_next_occurrence)
+            .map_err(|_| TaskTreeError::Borrow)
+    }
+
+    pub(crate) fn set_occurrence_skip(
+        &self,
+        deadline: Option<DateTime<Local>>,
+        skipped: bool,
+    ) -> Result<(), TaskTreeError> {
+        self.update(|attr| match deadline {
+            Some(deadline) if skipped => attr.skipped_occurrence_deadlines.insert(deadline),
+            Some(deadline) => attr.skipped_occurrence_deadlines.remove(&deadline),
+            None => {
+                let changed = attr.skip_next_occurrence != skipped;
+                attr.skip_next_occurrence = skipped;
+                changed
             }
         })
     }

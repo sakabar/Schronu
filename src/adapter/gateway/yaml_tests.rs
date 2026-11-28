@@ -1658,3 +1658,62 @@ fn repetition_duration_updates_round_trip_and_validate_boolean() {
         assert!(error.to_string().contains(field), "{error}");
     }
 }
+
+#[test]
+fn repetition_skips_roundtrip_and_control_completion_generation() {
+    for (anchor, setting, expected_day) in [
+        ("deadline", "skipped_occurrence_deadlines:\n  - '2026/08/27 18:00:00'\n  - '2026/09/03 18:00:00'", 10),
+        ("completion", "skip_next_occurrence: true", 3),
+    ] {
+        let yaml = YamlLoader::load_from_str(&format!(
+            "name: recurrence source\nrepetition_interval_days: 7\nrepetition_anchor: {anchor}\nrepetition_start_time: '09:00:00'\nrepetition_deadline_time: '18:00:00'\ndays_in_advance: 2\n{setting}\nchildren:\n  - name: current occurrence\n    deadline_time: '2026/08/20 18:00:00'\n"
+        )).unwrap();
+        let source = yaml_to_task(&yaml[0], yaml_test_now()).unwrap();
+        let encoded = task_snapshot_to_yaml(&source.snapshot().unwrap());
+        let field = if anchor == "deadline" { "skipped_occurrence_deadlines" } else { "skip_next_occurrence" };
+        assert_eq!(encoded[field], yaml[0][field]);
+        let source = yaml_to_task(&encoded, yaml_test_now()).unwrap();
+        let current = source.get_children().unwrap().remove(0);
+        let mut repository = TestTaskRepository::new(vec![source.clone()], yaml_test_now());
+        let mut next_id = Uuid::new_v4;
+        complete_task(&mut repository, CompleteTaskInput {
+            task_id: current.get_id().unwrap(), finished_at: yaml_test_now(),
+            additional_actual_work_seconds: 0, expected_actual_work_seconds: None,
+        }, &mut TaskFactory::new(yaml_test_now(), &mut next_id)).unwrap();
+        let next = source.get_children().unwrap().into_iter().find(|task| task.get_status().unwrap() != Status::Done).unwrap();
+        let deadline = Local.with_ymd_and_hms(2026, 9, expected_day, 18, 0, 0).unwrap();
+        assert_eq!(next.get_deadline_time_opt().unwrap(), Some(deadline));
+        assert_eq!(next.get_start_time().unwrap(), deadline - Duration::days(2) - Duration::hours(9));
+        let encoded = task_snapshot_to_yaml(&source.snapshot().unwrap());
+        if anchor == "completion" { assert!(encoded[field].is_badvalue()); }
+        else { assert_eq!(encoded[field], yaml[0][field]); }
+    }
+}
+
+#[test]
+fn repetition_skips_reject_invalid_yaml_contracts() {
+    for fields in [
+        "repetition_anchor: completion\nskipped_occurrence_deadlines: ['2026/08/27 18:00:00']",
+        "repetition_anchor: deadline\nskip_next_occurrence: true",
+        "repetition_anchor: deadline\nskipped_occurrence_deadlines: ['invalid']",
+        "repetition_anchor: completion\nskip_next_occurrence: 1",
+    ] {
+        let yaml = YamlLoader::load_from_str(&format!("name: recurrence source\nrepetition_interval_days: 7\n{fields}\n")).unwrap();
+        assert!(yaml_to_task(&yaml[0], yaml_test_now()).is_err(), "{fields}");
+    }
+}
+
+#[test]
+fn repetition_skips_canonicalize_dates_and_omit_empty_settings() {
+    let yaml = YamlLoader::load_from_str("name: recurrence source\nrepetition_interval_days: 7\nskipped_occurrence_deadlines:\n  - '2026/09/03 18:00:00'\n  - '2026/08/27 18:00:00'\n  - '2026/09/03 18:00:00'\n").unwrap();
+    let source = yaml_to_task(&yaml[0], yaml_test_now()).unwrap();
+    let encoded = task_snapshot_to_yaml(&source.snapshot().unwrap());
+    let dates = encoded["skipped_occurrence_deadlines"].as_vec().unwrap().iter().map(|value| value.as_str().unwrap()).collect::<Vec<_>>();
+    assert_eq!(dates, ["2026/08/27 18:00:00", "2026/09/03 18:00:00"]);
+    source.set_repetition_anchor(RepetitionAnchor::Completion).unwrap();
+    source.set_occurrence_skip(None, true).unwrap();
+    source.set_occurrence_skip(None, false).unwrap();
+    let encoded = task_snapshot_to_yaml(&source.snapshot().unwrap());
+    assert!(encoded["skipped_occurrence_deadlines"].is_badvalue());
+    assert!(encoded["skip_next_occurrence"].is_badvalue());
+}

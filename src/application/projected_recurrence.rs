@@ -5,7 +5,7 @@ use crate::application::scheduling_policy::{
     ProjectedTaskMetadata, ScheduleOccurrenceKey, TaskScheduleCandidate,
 };
 use crate::application::task_use_case::{next_repetition_occurrence_times, ApplicationError};
-use crate::entity::task::TaskHandle;
+use crate::entity::task::{RepetitionAnchor, Status, TaskHandle};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate};
 use std::cmp::max;
 use std::collections::HashSet;
@@ -151,9 +151,20 @@ fn append_projected_occurrences(
         .iter()
         .map(|(deadline, _)| *deadline)
         .collect::<HashSet<_>>();
+    let repetition_anchor = parent
+        .get_repetition_anchor()
+        .map_err(ApplicationError::TaskTree)?;
     let mut anchors = Vec::new();
     let mut fallback_anchor = None;
-    for (deadline, _) in &persisted_occurrences {
+    for (deadline, child) in &persisted_occurrences {
+        if repetition_anchor == RepetitionAnchor::Completion
+            && child
+                .get_orig_status()
+                .map_err(ApplicationError::TaskTree)?
+                == Status::Done
+        {
+            continue;
+        }
         let logical_date = try_logical_date(*deadline)?;
         if logical_date >= horizon_start && logical_date < horizon_end {
             anchors.push(*deadline);
@@ -198,9 +209,6 @@ fn append_projected_occurrences(
     let category = parent
         .get_project_category_opt()
         .map_err(ApplicationError::TaskTree)?;
-    let repetition_anchor = parent
-        .get_repetition_anchor()
-        .map_err(ApplicationError::TaskTree)?;
 
     let next_occurrence = |anchor, interval_days| {
         record_schedule(ScheduleEvent::ProjectionStep);
@@ -219,6 +227,10 @@ fn append_projected_occurrences(
         }
         Ok(occurrence)
     };
+    let skipped_deadlines = parent
+        .skipped_occurrence_deadlines()
+        .map_err(ApplicationError::TaskTree)?;
+    let candidate_start = candidates.len();
     let mut generated_deadlines = HashSet::new();
     for mut anchor in anchors {
         let mut occurrence = next_occurrence(anchor, interval_days)?;
@@ -260,6 +272,7 @@ fn append_projected_occurrences(
             }
 
             if occurrence_date >= horizon_start
+                && !skipped_deadlines.contains(&occurrence.deadline_time)
                 && !persisted_deadlines.contains(&occurrence.deadline_time)
                 && generated_deadlines.insert(occurrence.deadline_time)
             {
@@ -326,6 +339,24 @@ fn append_projected_occurrences(
                 });
             }
             occurrence = next_occurrence(anchor, interval_days)?;
+        }
+    }
+    if parent
+        .skip_next_occurrence()
+        .map_err(ApplicationError::TaskTree)?
+    {
+        let skipped = candidates[candidate_start..]
+            .iter()
+            .filter_map(|candidate| candidate.deadline_time)
+            .min();
+        if let Some(deadline) = skipped {
+            candidates.retain(|candidate| {
+                !matches!(
+                    candidate.occurrence,
+                    ScheduleOccurrenceKey::Projected { source_task_id: id, deadline: value }
+                        if id == source_task_id && value == deadline
+                )
+            });
         }
     }
     Ok(())
