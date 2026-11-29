@@ -1,6 +1,7 @@
+use super::load_view_format::{weekday_class, weekday_jp};
 use super::rho_graph::RhoGraph;
 use crate::ListCompletedTasksRequest;
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use dioxus::prelude::*;
 use schronu_shared::rho::RhoHistory;
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
@@ -85,16 +86,24 @@ pub(super) fn RhoDateControls(
     on_refresh: Option<EventHandler<()>>,
 ) -> Element {
     let can_select = move |date| first_date.is_none_or(|first| date >= first) && date <= last_date;
+    let weekday = day.weekday();
     rsx! {
         div { class: "rho-date-controls",
             button { r#type: "button", disabled: blocked || Some(day) == first_date,
                 onclick: move |_| if let Some(prev) = day.pred_opt().filter(|d| can_select(*d)) {
                     on_select.call(prev);
                 }, "前日" }
-            input { r#type: "date", aria_label: "ρ推移の日付", value: "{day}",
-                min: first_date.map(|date| date.to_string()), max: "{last_date}", disabled: blocked,
-                onchange: move |event| if let Ok(date) = event.value().parse::<NaiveDate>() {
-                    if can_select(date) { on_select.call(date); }
+            div { class: "rho-date-field",
+                input { r#type: "date", aria_label: "ρ推移の日付", value: "{day}",
+                    min: first_date.map(|date| date.to_string()), max: "{last_date}", disabled: blocked,
+                    onchange: move |event| if let Ok(date) = event.value().parse::<NaiveDate>() {
+                        if can_select(date) { on_select.call(date); }
+                    }
+                }
+                span { class: "rho-date-weekday",
+                    "("
+                    span { class: weekday_class(weekday), "{weekday_jp(weekday)}" }
+                    ")"
                 }
             }
             button { r#type: "button", disabled: blocked || day >= last_date,

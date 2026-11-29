@@ -2831,6 +2831,13 @@ body:has(.offline-shell) {
     min-width: 0;
     min-height: 44px;
 }
+.rho-date-field {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-width: 0;
+}
+.rho-date-weekday { white-space: nowrap; }
 
 .rho-line.forecast { stroke-dasharray: 5 4; }
 .rho-forecast-background { fill: var(--band-repetitive); opacity: .07; }

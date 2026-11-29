@@ -1,6 +1,6 @@
 #![cfg_attr(not(all(feature = "web", target_arch = "wasm32")), allow(dead_code))]
 
-use super::load_view_format::{format_unsigned, probability_color};
+use super::load_view_format::{format_unsigned, probability_color, weekday_class, weekday_jp};
 use super::routine_load_view::{exceedance_percentage, RoutineLoadTable};
 use crate::client::work_sessions::{KeyValueStorage, StorageError};
 use crate::{BandDay, BandDurations, RoutineLoadForecast, RoutineLoadReport};
@@ -60,8 +60,8 @@ pub(super) fn failure_percentage(
 #[derive(Clone, Copy, PartialEq)]
 enum LoadMode {
     Rho,
-    Routine,
     Band,
+    Routine,
 }
 
 #[component]
@@ -78,7 +78,7 @@ pub(crate) fn LoadView(
     on_refresh: EventHandler<()>,
     on_select_date: EventHandler<String>,
 ) -> Element {
-    let mut mode = use_signal(|| LoadMode::Band);
+    let mut mode = use_signal(|| LoadMode::Rho);
     let mut buffer_enabled = use_signal(|| {
         #[cfg(all(feature = "web", target_arch = "wasm32"))]
         return load_single_task_buffer(&crate::client::work_sessions::BrowserLocalStorage);
@@ -166,6 +166,12 @@ pub(crate) fn LoadView(
             }
             div { class: "load-mode-tabs", role: "group", aria_label: "負荷表示",
                 button {
+                    class: if mode() == LoadMode::Rho { "load-mode-tab is-selected" } else { "load-mode-tab" },
+                    r#type: "button", aria_pressed: mode() == LoadMode::Rho,
+                    onclick: move |_| mode.set(LoadMode::Rho),
+                    "ρ推移"
+                }
+                button {
                     class: if mode() == LoadMode::Band { "load-mode-tab is-selected" } else { "load-mode-tab" },
                     r#type: "button",
                     aria_pressed: mode() == LoadMode::Band,
@@ -179,13 +185,6 @@ pub(crate) fn LoadView(
                     onclick: move |_| mode.set(LoadMode::Routine),
                     "繰返負荷"
                 }
-                button {
-                    class: if mode() == LoadMode::Rho { "load-mode-tab is-selected" } else { "load-mode-tab" },
-                    r#type: "button", aria_pressed: mode() == LoadMode::Rho,
-                    disabled: !frozen && rho_snapshot.is_none(),
-                    onclick: move |_| mode.set(LoadMode::Rho),
-                    "ρ推移"
-                }
             }
             if let Some(error) = error.filter(|_| mode() != LoadMode::Rho) {
                 p { class: "load-error", role: "alert", "{error}" }
@@ -195,6 +194,8 @@ pub(crate) fn LoadView(
                     {offline_rho}
                 } else if let Some((today,version)) = rho_snapshot {
                     super::rho_view::RhoView { today, version, blocked: server_actions_blocked }
+                } else {
+                    p { class: "load-status", role: "status", "ρ推移の日付は未取得です。" }
                 }
             } else if mode() == LoadMode::Routine {
                 RoutineLoadTable {
@@ -393,11 +394,7 @@ fn BandDayRow(
                 }
                 if let Some(date) = date {
                     span {
-                        class: match date.weekday() {
-                            Weekday::Sat => "load-weekday is-saturday",
-                            Weekday::Sun => "load-weekday is-sunday",
-                            _ => "load-weekday",
-                        },
+                        class: weekday_class(date.weekday()),
                         "({weekday_jp(date.weekday())})"
                     }
                 }
@@ -560,16 +557,4 @@ fn format_day_difference_for_aria(seconds: i64) -> String {
         label.push_str(&format!("{remainder}秒"));
     }
     label
-}
-
-fn weekday_jp(weekday: Weekday) -> &'static str {
-    match weekday {
-        Weekday::Mon => "月",
-        Weekday::Tue => "火",
-        Weekday::Wed => "水",
-        Weekday::Thu => "木",
-        Weekday::Fri => "金",
-        Weekday::Sat => "土",
-        Weekday::Sun => "日",
-    }
 }

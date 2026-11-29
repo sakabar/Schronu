@@ -534,6 +534,8 @@ test("offline schedule, cold timer restoration and replay of a committed split",
             await page.click("オフラインで使う");
             await savedSchedule(page);
             await page.click("負荷");
+            await expectInitialRhoTab(page);
+            await page.click("日別負荷");
             await page.show("から14日の負荷");
             assert.equal(await page.evaluate("getComputedStyle(document.body).backgroundColor"), "rgb(240, 235, 247)");
             assert.equal(await page.evaluate("document.querySelector('.offline-sync')"), null);
@@ -980,6 +982,7 @@ test("offline all tasks shows only the saved week without requests", {
             await until("offline daily table after date submit", () => page.evaluate("!document.querySelector('.all-task-table')"));
             await selectAll();
             await page.click("負荷");
+            await page.click("日別負荷");
             await until("saved load date", () => page.evaluate("Boolean(document.querySelector('.load-day:not(:disabled)'))"));
             await page.evaluate("document.querySelector('.load-day:not(:disabled)').click()");
             await until("offline daily table after load date", () => page.evaluate("Boolean(document.querySelector('.task-table:not(.all-task-table)'))"));
@@ -1019,6 +1022,34 @@ async function expectRhoEquation(page, series, text) {
     const selector = JSON.stringify(".rho-equation." + series);
     await until(series + " equation contains " + text, () => page.evaluate(
         `document.querySelector(${selector})?.textContent.replace(/\\s+/g, " ").includes(${JSON.stringify(text)})`));
+}
+
+async function expectInitialRhoTab(page) {
+    await until("rho is the first and selected load tab", () => page.evaluate(`(() => {
+        const tabs = [...document.querySelectorAll(".load-mode-tab")];
+        return tabs.map(tab => tab.textContent).join("/") === "ρ推移/日別負荷/繰返負荷" &&
+            tabs.map(tab => tab.getAttribute("aria-pressed")).join("/") === "true/false/false";
+    })()`));
+}
+
+async function expectRhoWeekday(page, weekday, colorToken) {
+    await until("date input weekday " + weekday, () => page.evaluate(`(() => {
+        const field = document.querySelector(".rho-date-field");
+        const [input, label] = field.children;
+        const letter = label.firstElementChild;
+        const reference = document.createElement("span");
+        reference.style.color = ${JSON.stringify(colorToken ? "var(" + colorToken + ")" : "inherit")};
+        field.append(reference);
+        const expected = getComputedStyle(reference).color;
+        reference.remove();
+        const dateBounds = input.getBoundingClientRect();
+        const labelBounds = label.getBoundingClientRect();
+        return label.textContent === ${JSON.stringify("(" + weekday + ")")} &&
+            getComputedStyle(letter).color === expected &&
+            getComputedStyle(label).color === getComputedStyle(field).color &&
+            labelBounds.left >= dateBounds.right && labelBounds.top < dateBounds.bottom &&
+            labelBounds.right <= document.documentElement.clientWidth;
+    })()`));
 }
 
 test("mobile rho history supports date selection, chart inspection and cached dates", {
@@ -1078,7 +1109,7 @@ test("mobile rho history supports date selection, chart inspection and cached da
         await withBrowser(join(work, "profile"), server.url, "Asia/Tokyo", async page => {
             await page.setViewport(390);
             await page.click("負荷");
-            await page.click("ρ推移");
+            await expectInitialRhoTab(page);
             const input = ".rho-date-controls input[type=date]";
             const endpoint = "/api/web_rho_history";
             await until("current history fetched", () => page.requestCount(endpoint) >= 1);
@@ -1096,6 +1127,7 @@ test("mobile rho history supports date selection, chart inspection and cached da
 
             for (const width of [1024, 320, 390]) {
                 await page.setViewport(width);
+                await expectRhoWeekday(page, "土", "--blue");
                 await until("chart and equations fit viewport " + width, () => page.evaluate(`(() => {
                     const bounds = document.querySelector('.rho-plot').getBoundingClientRect();
                     const [clock, status] = [...document.querySelector(".rho-readout-time").children]
@@ -1111,6 +1143,10 @@ test("mobile rho history supports date selection, chart inspection and cached da
                         document.documentElement.scrollWidth === ${width};
                 })()`));
             }
+            assert.deepEqual(
+                await page.evaluate("[...document.querySelectorAll('.rho-scale span')].map(tick => tick.textContent)"),
+                ["≧1.1", "1.0", "0.7", "0.0"],
+            );
             const calls = page.requestCount(endpoint);
             const [x,y] = await page.evaluate(`(() => {
                 const plot = document.querySelector(".rho-plot");
@@ -1137,11 +1173,18 @@ test("mobile rho history supports date selection, chart inspection and cached da
             await page.show("24:06:37");
             await expectRhoEquation(page, "rep", "rep ρ = (0.28 + 0.74) / (0.28 + 0.74 - 0 - 38/60) = 2.67, Lq = inf");
             await expectRhoEquation(page, "one", "one ρ = (0.28 + 0.00) / (0.28 + 0.00 - 0 - 38/60) = inf, Lq = inf");
+            assert.deepEqual(await page.evaluate(`(() => {
+                const x = document.querySelector(".rho-selected").x1.baseVal.value;
+                const y = document.querySelector(".rho-grid").y1.baseVal.value;
+                const point = new DOMPoint(x, y);
+                return [...document.querySelectorAll(".rho-line:not(.forecast)")].map(path => path.isPointInStroke(point));
+            })()`), [true, true], "both 2.67 and infinity lie on the ≧1.1 grid line");
             assert.doesNotMatch(await page.evaluate("document.querySelector('.rho-readout').innerText"), /単発残量|反復残量|残り利用可能時間/);
             assert.equal(page.requestCount(endpoint), calls, "inspecting the chart needs no requests");
 
             await page.click("前日");
             await page.show("対象タスクなし");
+            await expectRhoWeekday(page, "金");
             await page.click("翌日");
             await expectGraph();
             assert.equal(page.requestCount(endpoint), calls+1, "return to the same historical day uses cache");
@@ -1194,7 +1237,7 @@ test("mobile rho history supports date selection, chart inspection and cached da
             await until("task mutation succeeded", () => page.evaluate(
                 `!!document.querySelector(".create-task-success")?.textContent`));
             await page.click("負荷");
-            await page.click("ρ推移");
+            await expectInitialRhoTab(page);
             await until("today reloads after task mutation", () => page.requestCount(endpoint) > futureCalls);
             const afterMutation = page.requestCount(endpoint);
             await page.evaluate(`{
@@ -1239,6 +1282,14 @@ test("mobile rho history supports date selection, chart inspection and cached da
                 await expectRhoEquation(page, "rep", `= ${rep}, Lq = ${offset === 0 ? "inf" : "0.0"}`);
                 await expectRhoEquation(page, "one", "= 0.00, Lq = 0.0");
             }
+            await page.evaluate(`{
+                const date = document.querySelector('${input}');
+                date.value = "2025-01-05";
+                date.dispatchEvent(new Event("change", {bubbles:true}));
+            }`);
+            await expectRhoWeekday(page, "日", "--red");
+            await page.click("翌日");
+            await expectRhoWeekday(page, "月");
         });
     } finally {
         try { await server?.stop(); } finally { await rm(work, { recursive:true, force:true,maxRetries:3 }); }
@@ -1281,7 +1332,7 @@ test("offline rho shows the saved week without server reads", {
         };
         const openCompletedTomorrow = async page => {
             await page.click("負荷");
-            await page.click("ρ推移");
+            await expectInitialRhoTab(page);
             await page.click("翌日");
             await expectSingleTaskEquations(page, "= (0.00 + 0.00) / (0.00 + 0.00 + 24 + 0/60) = 0.00, Lq = 0.0");
         };
@@ -1290,7 +1341,7 @@ test("offline rho shows the saved week without server reads", {
             await savedSchedule(page);
             const calls = page.apiRequestCount();
             await page.click("負荷");
-            await page.click("ρ推移");
+            await expectInitialRhoTab(page);
             await until("offline rho date controls", () => page.evaluate("!!document.querySelector('.rho-date-controls')"));
             assert.doesNotMatch(await page.evaluate("document.querySelector('.load-view').innerText"), /保存時点/);
             const date = "document.querySelector('.rho-date-controls input')";
@@ -1300,18 +1351,26 @@ test("offline rho shows the saved week without server reads", {
             const savedMarker = "document.querySelector('line.rho-saved-time')";
             const marker = "document.querySelector('line.rho-now')";
             const slider = "document.querySelector('.rho-time-picker input')";
-            const [saved, min, max] = await page.evaluate(`[${slider}.valueAsNumber, Number(${slider}.min), Number(${slider}.max)]`);
+            const [min, max] = await page.evaluate(`[Number(${slider}.min), Number(${slider}.max)]`);
             const savedX = await page.evaluate(`${savedMarker}.getAttribute("x1")`);
-            assert.ok(Math.abs(Number(savedX) - 1000 * (saved - min) / (max - min)) < 0.000001);
+            const saved = min + Math.round(Number(savedX) * (max - min) / 1000);
             await page.clock(saved * 1000);
             await until("both time markers coincide at the saved second", () => page.evaluate(
                 `!!${marker} && ${marker}.getAttribute("x1") === ${savedMarker}.getAttribute("x1")`));
             const moved = saved + 60 < max ? saved + 60 : saved - 60;
             await page.clock(moved * 1000);
-            await until("only the current marker moves", () => page.evaluate(
+            await until("current marker moves to the clock", () => page.evaluate(
                 `!!${marker} && Math.abs(Number(${marker}.getAttribute("x1")) - ${1000 * (moved - min) / (max - min)}) < 0.000001`));
+            await page.click("一覧");
+            await page.click("負荷");
+            await expectInitialRhoTab(page);
+            await until("slider starts at current time", () => page.evaluate(`${slider}?.valueAsNumber === ${moved}`));
+            const later = moved + 1 < max ? moved + 1 : moved - 1;
+            await page.clock(later * 1000);
+            await until("only the current marker moves", () => page.evaluate(
+                `!!${marker} && Math.abs(Number(${marker}.getAttribute("x1")) - ${1000 * (later - min) / (max - min)}) < 0.000001`));
             assert.equal(await page.evaluate(`${savedMarker}.getAttribute("x1")`), savedX);
-            assert.equal(await page.evaluate(`${slider}.valueAsNumber`), saved);
+            assert.equal(await page.evaluate(`${slider}.valueAsNumber`), moved);
             await page.click("翌日");
             await page.show("06:00:00");
             await expectSingleTaskEquations(page, expectedBeforeCompletion);
@@ -1331,9 +1390,24 @@ test("offline rho shows the saved week without server reads", {
                 assert.equal(await page.evaluate("document.querySelector('.rho-time-picker input').value"), String(start));
                 await expectSingleTaskEquations(page, expectedBeforeCompletion);
             }
+            await page.click("一覧");
+            await page.click("負荷");
+            await expectInitialRhoTab(page);
+            await until("reopening selects the current saved logical day", () => page.evaluate(
+                `${date}?.value === "${tomorrow}" && ${slider}?.valueAsNumber === ${start + 60}`));
+            await page.click("前日");
+            await until("past day selects the end of its graph", () => page.evaluate(
+                `${date}?.value === "${bounds[0]}" && ${slider}?.value === ${slider}?.max`));
+            await page.click("翌日");
+            await until("returning to today uses the clock", () => page.evaluate(
+                `${date}?.value === "${tomorrow}" && ${slider}?.valueAsNumber === ${start + 60}`));
             await page.clock((start + 24 * 3600) * 1000);
             await until("current-time line leaves the selected logical day", () => page.evaluate(`!${marker}`));
             await page.clock(Date.now());
+            await page.click("前日");
+            await until("the offline clock returns to the saved first day", () => page.evaluate(
+                `${date}?.value === "${bounds[0]}" && !!${marker}`));
+            await page.click("翌日");
             for (let day = 2; day < 7; day++) {
                 const expected = new Date(Date.parse(bounds[0]) + day * 24 * hour).toISOString().slice(0, 10);
                 await page.click("翌日");
