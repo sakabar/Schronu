@@ -36,6 +36,7 @@ use crate::entity::task::{
 };
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate};
 use regex::Regex;
+use schronu_shared::rho::calculate_lq_opt;
 use std::cmp::{max, min};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -598,14 +599,6 @@ pub(super) fn calculate_rho_metrics(
         free_hours,
         rho,
         non_repetitive_rho,
-    }
-}
-
-pub(super) fn calculate_lq_opt(rho: f64) -> Option<f64> {
-    if rho < 1.0 {
-        Some(rho / (1.0 - rho))
-    } else {
-        None
     }
 }
 

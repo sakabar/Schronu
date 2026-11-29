@@ -1,3 +1,4 @@
+mod readout;
 mod series;
 
 use dioxus::prelude::*;
@@ -15,23 +16,6 @@ fn clock(start: i64, time: i64, seconds: bool) -> String {
         )
     } else {
         format!("{:02}:{:02}", elapsed / 3600, elapsed % 3600 / 60)
-    }
-}
-
-fn duration(seconds: i128) -> String {
-    format!(
-        "{}:{:02}:{:02}",
-        seconds / 3600,
-        seconds % 3600 / 60,
-        seconds % 60
-    )
-}
-
-fn ratio(value: f64) -> String {
-    if value.is_finite() {
-        format!("{value:.2}")
-    } else {
-        "∞".to_owned()
     }
 }
 
@@ -61,7 +45,6 @@ pub(super) fn RhoGraph(
     let predicted = future || (r.today && (time > cutoff || corrected_at_cutoff));
     let green_y = plot_y(0.7);
     let green_height = 130. - green_y;
-    let [rep, one] = point.ratios().map(ratio);
     let pointer = move |evt: PointerEvent| {
         if width() > 0. {
             let fraction = (evt.element_coordinates().x / width()).clamp(0., 1.);
@@ -121,9 +104,7 @@ pub(super) fn RhoGraph(
                     strong {"{clock(start,time,true)}"}
                     span {if predicted { "予測" } else { "実績" }}
                 }
-                span {"rep ρ {rep}"} span {"one ρ {one}"}
-                span {"単発残量 {duration(point.one)}"} span {"反復残量 {duration(point.repeat)}"}
-                span {"残り利用可能時間 {duration(i128::from(point.available))}"}
+                {readout::equations(point)}
             }
         }
     }
@@ -242,14 +223,18 @@ mod tests {
         dom.rebuild_in_place();
         let html = dioxus::ssr::render(&dom);
         for label in [
-            "rep ρ 2.67",
-            "one ρ ∞",
-            "0:16:46",
-            "0:44:39",
-            "0:23:00",
+            "= (0.28 + 0.74)",
+            "/ (0.28 + 0.74 - 0 - 38/60)",
+            "= 2.67, Lq = inf",
+            "= (0.28 + 0.00)",
+            "/ (0.28 + 0.00 - 0 - 38/60)",
+            "inf, Lq = inf",
             "rho-observed",
         ] {
             assert!(html.contains(label), "{label}: {html}");
+        }
+        for label in ["単発残量", "反復残量", "残り利用可能時間"] {
+            assert!(!html.contains(label));
         }
     }
 
@@ -274,7 +259,7 @@ mod tests {
             ..fixture()
         };
         let forecast = Series::build(&report, &[]);
-        assert_eq!(forecast.at(midnight).ratios().map(ratio), ["0.83", "0.00"]);
+        assert_eq!(forecast.at(midnight).ratios(), [1500. / 1800., 0.]);
         let history = Series::build(
             &RhoHistory {
                 today: false,
@@ -292,7 +277,7 @@ mod tests {
             },
             &[],
         );
-        assert_eq!(history.at(midnight).ratios().map(ratio), ["2.08", "0.00"]);
+        assert_eq!(history.at(midnight).ratios(), [3741. / 1800., 0.]);
         for time in end - 59..=end {
             for series in [&history, &forecast] {
                 let point = series.at(time);

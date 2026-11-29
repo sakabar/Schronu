@@ -1015,6 +1015,12 @@ test("offline all tasks shows only the saved week without requests", {
     }
 });
 
+async function expectRhoEquation(page, series, text) {
+    const selector = JSON.stringify(".rho-equation." + series);
+    await until(series + " equation contains " + text, () => page.evaluate(
+        `document.querySelector(${selector})?.textContent.replace(/\\s+/g, " ").includes(${JSON.stringify(text)})`));
+}
+
 test("mobile rho history supports date selection, chart inspection and cached dates", {
     skip: !(chrome && serverBinary), timeout: 90_000,
 }, async () => {
@@ -1088,13 +1094,19 @@ test("mobile rho history supports date selection, chart inspection and cached da
                 !!document.querySelector('.rho-plot') && !document.querySelector('.rho-observed')`));
             await expectGraph();
 
-            for (const width of [320,390]) {
+            for (const width of [1024, 320, 390]) {
                 await page.setViewport(width);
-                await until("chart fits viewport", () => page.evaluate(`(() => {
+                await until("chart and equations fit viewport " + width, () => page.evaluate(`(() => {
                     const bounds = document.querySelector('.rho-plot').getBoundingClientRect();
                     const [clock, status] = [...document.querySelector(".rho-readout-time").children]
                         .map(node => node.getBoundingClientRect());
-                    return Math.abs(clock.bottom - status.bottom) < 1 && clock.right <= status.left &&
+                    const rows = [...document.querySelectorAll(".rho-equation-terms")];
+                    return rows.length === 2 && rows.every(row => {
+                        const [num, den, result] = [...row.children].map(node => node.getBoundingClientRect());
+                        return ${width} <= 390
+                            ? den.top >= num.bottom - 1 && result.top >= den.bottom - 1
+                            : Math.abs(num.top - den.top) < 1 && Math.abs(den.top - result.top) < 1;
+                    }) && Math.abs(clock.bottom - status.bottom) < 1 && clock.right <= status.left &&
                         bounds.width > 100 && bounds.left >= 0 && bounds.right <= ${width} &&
                         document.documentElement.scrollWidth === ${width};
                 })()`));
@@ -1107,7 +1119,7 @@ test("mobile rho history supports date selection, chart inspection and cached da
                 return [bounds.left+1, bounds.top+12];
             })()`);
             await page.tap(x,y);
-            await page.show("単発残量 0:16:46");
+            await expectRhoEquation(page, "one", "= (0.28 + 0.00)");
             const inputTime = "document.querySelector('.rho-time-picker input')";
             await until("touch selects a time near day start", () => page.evaluate(
                 `Number(${inputTime}.value) - Number(${inputTime}.min) < 3600`));
@@ -1122,9 +1134,10 @@ test("mobile rho history supports date selection, chart inspection and cached da
                 input.value = ${oracleTime};
                 input.dispatchEvent(new Event("input", {bubbles:true}));
             }`);
-            for (const label of ["24:06:37","rep ρ 2.67","one ρ ∞","反復残量 0:44:39","残り利用可能時間 0:23:00"]) {
-                await page.show(label);
-            }
+            await page.show("24:06:37");
+            await expectRhoEquation(page, "rep", "rep ρ = (0.28 + 0.74) / (0.28 + 0.74 - 0 - 38/60) = 2.67, Lq = inf");
+            await expectRhoEquation(page, "one", "one ρ = (0.28 + 0.00) / (0.28 + 0.00 - 0 - 38/60) = inf, Lq = inf");
+            assert.doesNotMatch(await page.evaluate("document.querySelector('.rho-readout').innerText"), /単発残量|反復残量|残り利用可能時間/);
             assert.equal(page.requestCount(endpoint), calls, "inspecting the chart needs no requests");
 
             await page.click("前日");
@@ -1223,8 +1236,8 @@ test("mobile rho history supports date selection, chart inspection and cached da
                     slider.dispatchEvent(new Event("input", {bubbles:true}));
                 }`);
                 await page.show(time);
-                await page.show(`rep ρ ${rep}`);
-                await page.show("one ρ 0.00");
+                await expectRhoEquation(page, "rep", `= ${rep}, Lq = ${offset === 0 ? "inf" : "0.0"}`);
+                await expectRhoEquation(page, "one", "= 0.00, Lq = 0.0");
             }
         });
     } finally {
@@ -1262,11 +1275,15 @@ test("offline rho shows the saved week without server reads", {
             await page.click("オフラインで使う");
             await savedSchedule(page);
         });
-        const openTomorrow = async (page, remaining) => {
+        const expectedBeforeCompletion = "= (1.00 + 0.00) / (1.00 + 0.00 + 23 + 0/60) = 0.04, Lq = 0.0";
+        const expectSingleTaskEquations = async (page, formula) => {
+            for (const series of ["rep", "one"]) await expectRhoEquation(page, series, formula);
+        };
+        const openCompletedTomorrow = async page => {
             await page.click("負荷");
             await page.click("ρ推移");
             await page.click("翌日");
-            await page.show("単発残量 " + remaining);
+            await expectSingleTaskEquations(page, "= (0.00 + 0.00) / (0.00 + 0.00 + 24 + 0/60) = 0.00, Lq = 0.0");
         };
         await server.stop();
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
@@ -1297,7 +1314,7 @@ test("offline rho shows the saved week without server reads", {
             assert.equal(await page.evaluate(`${slider}.valueAsNumber`), saved);
             await page.click("翌日");
             await page.show("06:00:00");
-            await page.show("単発残量 1:00:00");
+            await expectSingleTaskEquations(page, expectedBeforeCompletion);
             assert.equal(await page.evaluate(date + ".value"), tomorrow);
             const [start, end] = await page.evaluate(`(() => {
                 const slider = document.querySelector(".rho-time-picker input");
@@ -1312,7 +1329,7 @@ test("offline rho shows the saved week without server reads", {
                     `!!${marker} && Math.abs(Number(${marker}.getAttribute("x1")) - ${x}) < 0.000001`
                 ));
                 assert.equal(await page.evaluate("document.querySelector('.rho-time-picker input').value"), String(start));
-                await page.show("単発残量 1:00:00");
+                await expectSingleTaskEquations(page, expectedBeforeCompletion);
             }
             await page.clock((start + 24 * 3600) * 1000);
             await until("current-time line leaves the selected logical day", () => page.evaluate(`!${marker}`));
@@ -1330,7 +1347,7 @@ test("offline rho shows the saved week without server reads", {
             await page.click("計測を破棄して完了");
             await page.click(taskName + ": 計測を破棄して完了を確定");
             await savedSchedule(page);
-            await openTomorrow(page, "0:00:00");
+            await openCompletedTomorrow(page);
             assert.equal(page.apiRequestCount(), calls);
             await page.sync();
             await page.show("サーバーに接続できません");
@@ -1339,7 +1356,7 @@ test("offline rho shows the saved week without server reads", {
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
             await savedSchedule(page);
             const calls = page.apiRequestCount();
-            await openTomorrow(page, "0:00:00");
+            await openCompletedTomorrow(page);
             assert.equal(page.apiRequestCount(), calls);
 
             // A changed server actual causes the retained completion to conflict on sync.
@@ -1349,10 +1366,10 @@ test("offline rho shows the saved week without server reads", {
             await page.sync();
             await page.show("要確認・");
             await page.waitForSyncDisabled(false);
-            await openTomorrow(page, "0:00:00");
+            await openCompletedTomorrow(page);
             await page.click("手動で確認した記録を削除");
             await page.click("削除を確定");
-            await page.show("単発残量 0:50:00");
+            await expectSingleTaskEquations(page, "= (0.83 + 0.00) / (0.83 + 0.00 + 23 + 10/60) = 0.03, Lq = 0.0");
         }, { offlineAtStartup: true });
     } finally {
         try { await server?.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }

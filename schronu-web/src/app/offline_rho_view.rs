@@ -57,8 +57,9 @@ mod tests {
         dom.rebuild_in_place();
         let html = dioxus::ssr::render(&dom);
         assert!(!html.contains("保存時点"), "{html}");
-        assert_eq!(html.matches("rep ρ 0.50").count(), 1);
-        assert_eq!(html.matches("one ρ 0.50").count(), 1);
+        assert_eq!(html.matches("rho-equation rep").count(), 1);
+        assert_eq!(html.matches("rho-equation one").count(), 1);
+        assert_eq!(html.matches("= 0.50, Lq = 1.0").count(), 2);
     }
 
     #[test]
