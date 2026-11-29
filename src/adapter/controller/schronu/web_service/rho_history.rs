@@ -18,18 +18,19 @@ impl WebService {
         date: NaiveDate,
     ) -> Result<RhoHistory, WebReadError> {
         self.run_at(now, |repository, free_time, offset| {
-            build_history(repository, free_time, now, date, offset)
+            build_history(repository, free_time, now, date, offset, None)
                 .map_err(super::error::WebReadCoreError::Application)
         })
     }
 }
 
-fn build_history(
+pub(super) fn build_history(
     repository: &dyn TaskRepositoryTrait,
     free_time: &FreeTimeManager,
     now: DateTime<Local>,
     date: NaiveDate,
     offset: i64,
+    saved_schedule: Option<&[ScheduledTaskView]>,
 ) -> Result<RhoHistory, ApplicationError> {
     let today = try_logical_date(now)?;
     let last_date = today.checked_add_signed(Duration::days(27)).ok_or(
@@ -76,14 +77,24 @@ fn build_history(
         free_minutes: free_time.free_minute_flags(start, end),
     };
     if date >= today {
-        let mut schedule = get_schedule(repository)?;
-        schedule.sort_by_key(|segment| segment.scheduled_start);
+        let mut online_schedule;
+        let schedule = if let Some(sorted) = saved_schedule {
+            sorted
+        } else {
+            online_schedule = get_schedule(repository)?;
+            online_schedule.sort_by_key(|segment| segment.scheduled_start);
+            &online_schedule
+        };
         if history.today {
-            add_current_plan(repository, &schedule, now, date, &mut history)?;
+            add_current_plan(repository, schedule, now, date, &mut history)?;
         } else {
             let until = try_next_logical_date_start(start)?;
             let mut counted = HashSet::new();
-            for segment in &schedule {
+            for segment in schedule
+                .iter()
+                .take_while(|s| s.scheduled_start < until)
+                .filter(|s| s.scheduled_end >= start)
+            {
                 let repetitive = segment.is_projected()
                     || super::read_model::has_repetitive_ancestor(
                         repository,

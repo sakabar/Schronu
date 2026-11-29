@@ -1226,3 +1226,52 @@ test("mobile rho history supports date selection, chart inspection and cached da
         try { await server?.stop(); } finally { await rm(work, { recursive:true, force:true,maxRetries:3 }); }
     }
 });
+
+test("offline rho shows the saved week without server reads", {
+    skip: !(chrome && serverBinary), timeout: 90_000,
+}, async () => {
+    const work = await mkdtemp(join(tmpdir(), "schronu-saved-rho-"));
+    const profile = join(work, "profile");
+    let server;
+    try {
+        server = await isolatedServer(work);
+        const tomorrow = new Date(Date.now() + 27 * hour).toISOString().slice(0, 10);
+        const path = join(work, "tasks/fixture/project.yaml");
+        await writeFile(path, (await readFile(path, "utf8")).replace(
+            'start_time: "2025/01/01 07:00:00"',
+            `fixed_start: true\n  start_time: "${tomorrow.replaceAll("-", "/")} 10:00:00"\n  deadline_time: "${tomorrow.replaceAll("-", "/")} 11:00:00"`,
+        ));
+        await server.start();
+        await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await page.click("一覧");
+            await page.click("設定");
+            await page.click("オフラインで使う");
+            await savedSchedule(page);
+        });
+        await server.stop();
+        await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await savedSchedule(page);
+            const calls = page.apiRequestCount();
+            await page.click("負荷");
+            await page.click("ρ推移");
+            await page.show("保存時点");
+            const stamp = await page.evaluate("document.querySelector('.rho-saved').textContent");
+            assert.match(stamp, /JSTrep ρ 0\.00one ρ 0\.00/);
+            const date = "document.querySelector('.rho-date-controls input')";
+            const bounds = await page.evaluate(`[${date}.min, ${date}.value, ${date}.max]`);
+            assert.equal(bounds[0], bounds[1]);
+            assert.equal(Date.parse(bounds[2]) - Date.parse(bounds[0]), 6 * 24 * hour);
+            await page.click("翌日");
+            await page.show("06:00:00");
+            await page.show("単発残量 1:00:00");
+            assert.equal(await page.evaluate(date + ".value"), tomorrow);
+            for (let day = 2; day < 7; day++) await page.click("翌日");
+            await page.show("対象タスクなし");
+            assert.equal(await page.evaluate(date + ".value"), bounds[2]);
+            assert.equal(await page.evaluate("document.querySelector('.rho-saved').textContent"), stamp);
+            assert.equal(page.apiRequestCount(), calls);
+        }, { offlineAtStartup: true });
+    } finally {
+        try { await server?.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }
+    }
+});

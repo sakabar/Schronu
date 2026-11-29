@@ -34,7 +34,7 @@ wasm-bindgen = { version = "0.2", optional = true }
 wasm-bindgen-futures = { version = "0.4", optional = true }
 tokio = { version = "1", features = ["sync"] }
 schronu = { path = "..", optional = true }
-chrono = "0.4.24"
+chrono = { version = "0.4.24", features = ["serde"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 uuid = "1.0"

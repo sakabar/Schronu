@@ -74,6 +74,7 @@ pub(crate) fn LoadView(
     #[props(default)] server_actions_blocked: bool,
     #[props(default)] offline_last_schedule_date: Option<String>,
     #[props(default)] rho_snapshot: Option<(chrono::NaiveDate, i64)>,
+    offline_rho: Option<Element>,
     on_refresh: EventHandler<()>,
     on_select_date: EventHandler<String>,
 ) -> Element {
@@ -178,21 +179,21 @@ pub(crate) fn LoadView(
                     onclick: move |_| mode.set(LoadMode::Routine),
                     "繰返負荷"
                 }
-                if !frozen {
-                    button {
-                        class: if mode() == LoadMode::Rho { "load-mode-tab is-selected" } else { "load-mode-tab" },
-                        r#type: "button", aria_pressed: mode() == LoadMode::Rho,
-                        disabled: rho_snapshot.is_none(),
-                        onclick: move |_| mode.set(LoadMode::Rho),
-                        "ρ推移"
-                    }
+                button {
+                    class: if mode() == LoadMode::Rho { "load-mode-tab is-selected" } else { "load-mode-tab" },
+                    r#type: "button", aria_pressed: mode() == LoadMode::Rho,
+                    disabled: !frozen && rho_snapshot.is_none(),
+                    onclick: move |_| mode.set(LoadMode::Rho),
+                    "ρ推移"
                 }
             }
             if let Some(error) = error.filter(|_| mode() != LoadMode::Rho) {
                 p { class: "load-error", role: "alert", "{error}" }
             }
             if mode() == LoadMode::Rho {
-                if let Some((today,version)) = rho_snapshot {
+                if frozen {
+                    {offline_rho}
+                } else if let Some((today,version)) = rho_snapshot {
                     super::rho_view::RhoView { today, version, blocked: server_actions_blocked }
                 }
             } else if mode() == LoadMode::Routine {

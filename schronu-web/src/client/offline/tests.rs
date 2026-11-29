@@ -240,6 +240,7 @@ fn sample() -> OfflineState {
     };
     OfflineState::new(
         OfflineBundle {
+            rho_days: BTreeMap::new(),
             snapshot,
             days,
             load,

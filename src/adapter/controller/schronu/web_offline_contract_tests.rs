@@ -36,7 +36,12 @@ fn 保存範囲と分割可否は同じ時点のオンライン一覧と負荷�
     assert!(bundle.splittable_task_ids.contains(&occurrence.to_string()));
     assert!(!bundle.splittable_task_ids.contains(&routine.to_string()));
     assert!(!bundle.handoff_children.contains_key(&routine.to_string()));
+    assert_eq!(bundle.rho_days.len(), bundle.days.len());
     for (date, rows) in bundle.days {
+        assert_eq!(
+            bundle.rho_days[&date.parse::<chrono::NaiveDate>().unwrap()],
+            service.rho_history_at(now, date.parse().unwrap()).unwrap()
+        );
         assert_eq!(
             rows,
             service

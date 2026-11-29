@@ -26,6 +26,7 @@ pub struct OfflineBundleDto {
     pub snapshot: ServerSnapshot,
     pub days: BTreeMap<String, Vec<ScheduledTaskRowDto>>,
     pub load: LoadDataDto,
+    pub rho_days: BTreeMap<chrono::NaiveDate, schronu_shared::rho::RhoHistory>,
     pub splittable_task_ids: BTreeSet<String>,
     pub project_names: BTreeMap<String, String>,
     /// Saved parents that can receive a handoff, including their off-screen unfinished children.
@@ -112,7 +113,7 @@ impl WebService {
     ) -> Result<OfflineBundleDto, WebReadError> {
         self.run_at(now, |repository, free_time_manager, offset| {
             // A single schedule under the read lock backs both horizons and every date.
-            let schedule = get_schedule(repository).map_err(WebReadCoreError::Application)?;
+            let mut schedule = get_schedule(repository).map_err(WebReadCoreError::Application)?;
             let load = load_from_schedule(repository, free_time_manager, &schedule, now, offset)?;
             let snapshot = build_server_snapshot_from_schedule(
                 repository,
@@ -121,12 +122,25 @@ impl WebService {
                 &schedule,
                 offset,
             )?;
+            schedule.sort_by_key(|segment| segment.scheduled_start);
             let mut days = BTreeMap::new();
+            let mut rho_days = BTreeMap::new();
             for day in load.band_days.iter().take(7) {
                 let rows = build_scheduled_task_rows(repository, &schedule, day.logical_date, now)?;
                 days.insert(day.logical_date.to_string(), rows);
+                let history = super::rho_history::build_history(
+                    repository,
+                    free_time_manager,
+                    now,
+                    day.logical_date,
+                    offset,
+                    Some(&schedule),
+                )
+                .map_err(WebReadCoreError::Application)?;
+                rho_days.insert(day.logical_date, history);
             }
             let mut bundle = OfflineBundleDto {
+                rho_days,
                 snapshot,
                 days,
                 load,

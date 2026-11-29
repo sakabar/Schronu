@@ -52,23 +52,11 @@ pub(super) fn RhoView(today: NaiveDate, version: i64, blocked: bool) -> Element 
     let cache_for_refresh = cache.clone();
     let plan_version = (day >= today).then_some((today, version));
     rsx! {
-        div { class: "rho-date-controls",
-            button { r#type: "button", disabled: blocked, onclick: move |_| chosen.set(day.pred_opt()), "前日" }
-            input { r#type: "date", aria_label: "ρ推移の日付", value: "{day}", max: "{last_date}", disabled: blocked,
-                onchange: move |event| {
-                    if let Ok(date) = event.value().parse::<NaiveDate>() {
-                        if date <= last_date { chosen.set((date != today).then_some(date)); }
-                    }
-                }
-            }
-            button { r#type: "button", disabled: blocked || day >= last_date, onclick: move |_| {
-                chosen.set(day.succ_opt().filter(|d| *d != today));
-            }, "翌日" }
-            button { r#type: "button", disabled: blocked, aria_label: "ρ推移を更新",
-                onclick: move |_| {
-                    cache_for_refresh.0.borrow_mut().retain(|(key, _)| key.date != day);
-                    refresh += 1;
-                }, "更新"
+        RhoDateControls { day, last_date, blocked,
+            on_select: move |date| chosen.set((date != today).then_some(date)),
+            on_refresh: move |_| {
+                cache_for_refresh.0.borrow_mut().retain(|(key, _)| key.date != day);
+                refresh += 1;
             }
         }
         if !blocked {
@@ -82,6 +70,40 @@ pub(super) fn RhoView(today: NaiveDate, version: i64, blocked: bool) -> Element 
                         observed_limit.set(Some((day, limit)));
                     }
                 }
+            }
+        }
+    }
+}
+
+#[component]
+pub(super) fn RhoDateControls(
+    day: NaiveDate,
+    first_date: Option<NaiveDate>,
+    last_date: NaiveDate,
+    #[props(default)] blocked: bool,
+    on_select: EventHandler<NaiveDate>,
+    on_refresh: Option<EventHandler<()>>,
+) -> Element {
+    let can_select = move |date| first_date.is_none_or(|first| date >= first) && date <= last_date;
+    rsx! {
+        div { class: "rho-date-controls",
+            button { r#type: "button", disabled: blocked || Some(day) == first_date,
+                onclick: move |_| if let Some(prev) = day.pred_opt().filter(|d| can_select(*d)) {
+                    on_select.call(prev);
+                }, "前日" }
+            input { r#type: "date", aria_label: "ρ推移の日付", value: "{day}",
+                min: first_date.map(|date| date.to_string()), max: "{last_date}", disabled: blocked,
+                onchange: move |event| if let Ok(date) = event.value().parse::<NaiveDate>() {
+                    if can_select(date) { on_select.call(date); }
+                }
+            }
+            button { r#type: "button", disabled: blocked || day >= last_date,
+                onclick: move |_| if let Some(next) = day.succ_opt().filter(|d| can_select(*d)) {
+                    on_select.call(next);
+                }, "翌日" }
+            if let Some(refresh) = on_refresh {
+                button { r#type: "button", disabled: blocked, aria_label: "ρ推移を更新",
+                    onclick: move |_| refresh.call(()), "更新" }
             }
         }
     }

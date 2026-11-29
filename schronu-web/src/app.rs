@@ -43,6 +43,8 @@ mod obsidian;
 mod obsidian_tests;
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 mod offline_host;
+#[cfg(any(test, all(feature = "web", target_arch = "wasm32")))]
+mod offline_rho_view;
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 mod offline_storage;
 #[cfg(any(test, all(feature = "web", target_arch = "wasm32")))]

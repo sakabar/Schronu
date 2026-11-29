@@ -267,6 +267,7 @@ mod tests {
     #[test]
     fn 競合は同一タスクだけ止め通信断後は未確認の操作から再送する() {
         let bundle = OfflineBundle {
+            rho_days: BTreeMap::new(),
             snapshot: ServerSnapshot {
                 observed_at_epoch_ms: 0,
                 logical_date: "2026-01-01".into(),

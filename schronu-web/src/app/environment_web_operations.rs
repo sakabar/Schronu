@@ -93,6 +93,7 @@ impl<C: Clock> WebOperations for EnvironmentWebOperations<C> {
         let now = self.clock.now();
         let bundle = self.service()?.prepare_offline_at(now)?;
         Ok(OfflineBundle {
+            rho_days: bundle.rho_days,
             snapshot: bundle.snapshot.into(),
             days: bundle
                 .days

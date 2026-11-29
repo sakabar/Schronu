@@ -81,6 +81,10 @@ impl Forecast {
     }
 }
 
+pub(super) fn remaining_capacity(end: i64, time: i64, free_minutes: i64) -> i64 {
+    60 * ((end - time).max(0) / 60).min(free_minutes)
+}
+
 impl Series {
     pub fn build(report: &RhoHistory) -> Self {
         let start = report.start;
@@ -142,7 +146,7 @@ impl Series {
                 active[i] += change.slope_delta[i];
             }
             let index = ((time - start) / 60) as usize;
-            let available = 60 * ((end - time) / 60).min(free.get(index).copied().unwrap_or(0));
+            let available = remaining_capacity(end, time, free.get(index).copied().unwrap_or(0));
             if change.released != [0, 0] {
                 points.push(Point {
                     time,
@@ -187,7 +191,8 @@ impl Series {
             }
             for time in times {
                 let index = ((time - start) / 60) as usize;
-                let available = 60 * ((end - time) / 60).min(free.get(index).copied().unwrap_or(0));
+                let available =
+                    remaining_capacity(end, time, free.get(index).copied().unwrap_or(0));
                 points.push(model.at(time, available));
             }
         }

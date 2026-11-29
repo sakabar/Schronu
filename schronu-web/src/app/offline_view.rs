@@ -179,6 +179,7 @@ pub(super) fn OfflineView(
                     routine_load_report: Some(state.bundle.load.routine_load.clone()),
                     observed_at_epoch_ms: Some(state.bundle.snapshot.observed_at_epoch_ms),
                     loading: false, error: None, offline_last_schedule_date: last_date.clone(),
+                    offline_rho: rsx! { super::offline_rho_view::SavedRhoView { state: state.clone() } },
                     on_refresh: move |_| {},
                     on_select_date: move |date| { select_date.call(date); tab.set(ActiveTab::List); },
                 }
