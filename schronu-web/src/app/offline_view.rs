@@ -7,7 +7,7 @@ use super::long_press_controller::LongPressSchedulerHandle;
 use super::session_view::{OfflineSessionDetails, SessionAction, SessionActionKind, SessionView};
 use super::task_name::display_task_name;
 use crate::client::carry_lock::{load_carry_lock, CarryLockMode};
-use crate::client::local_time::JAPAN_UTC_OFFSET_MINUTES;
+use crate::client::local_time::{jst_logical_date, JAPAN_UTC_OFFSET_MINUTES};
 use crate::client::offline::{format_jst, OfflineState};
 use crate::client::state::{ActiveTab, ListSelection};
 use crate::client::time_model::session_timing;
@@ -80,7 +80,8 @@ pub(super) fn OfflineView(
     });
     let completed_ascending = use_signal(|| false);
     let mut filter = use_signal(String::new);
-    let mut today = use_signal(|| OfflineState::current_logical_date(browser_now_epoch_ms()));
+    let mut now_ms = use_signal(browser_now_epoch_ms);
+    let today = use_memo(move || jst_logical_date(now_ms()));
     let mut local_error = use_signal(|| None::<&'static str>);
     let mut lock = use_signal(|| load_carry_lock(&BrowserLocalStorage));
     let scheduler = use_hook(|| LongPressSchedulerHandle::new(BrowserLongPressScheduler));
@@ -88,10 +89,7 @@ pub(super) fn OfflineView(
     use_future(move || async move {
         loop {
             gloo_timers::future::TimeoutFuture::new(1_000).await;
-            let day = OfflineState::current_logical_date(browser_now_epoch_ms());
-            if day != *today.peek() {
-                today.set(day);
-            }
+            now_ms.set(browser_now_epoch_ms());
             if matches!(lock.peek().mode(), CarryLockMode::ArmedUntil(_)) {
                 let now = browser_monotonic_now_ms();
                 lock.write().observe_monotonic_time(now);
@@ -179,7 +177,7 @@ pub(super) fn OfflineView(
                     routine_load_report: Some(state.bundle.load.routine_load.clone()),
                     observed_at_epoch_ms: Some(state.bundle.snapshot.observed_at_epoch_ms),
                     loading: false, error: None, offline_last_schedule_date: last_date.clone(),
-                    offline_rho: rsx! { super::offline_rho_view::SavedRhoView { state: state.clone() } },
+                    offline_rho: rsx! { super::offline_rho_view::SavedRhoView { state: state.clone(), now_ms } },
                     on_refresh: move |_| {},
                     on_select_date: move |date| { select_date.call(date); tab.set(ActiveTab::List); },
                 }

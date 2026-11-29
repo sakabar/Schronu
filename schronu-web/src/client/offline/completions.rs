@@ -1,5 +1,6 @@
 use super::{format_jst, OfflineState};
 use crate::client::completed::{CompletionId, CompletionRow};
+use crate::client::local_time::jst_logical_date;
 use crate::{OfflineOperation, OfflineOperationKind};
 use schronu_shared::rho::RhoTaskPlan;
 use std::collections::BTreeMap;
@@ -33,7 +34,7 @@ impl OfflineState {
         };
         self.completion_history
             .values()
-            .filter(|row| Self::current_logical_date(row.completed_at_epoch_ms) == Some(date))
+            .filter(|row| jst_logical_date(row.completed_at_epoch_ms) == Some(date))
             .cloned()
             .collect()
     }

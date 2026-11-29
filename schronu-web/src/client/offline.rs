@@ -1,4 +1,4 @@
-use super::local_time::{local_datetime, logical_date_with_offset, JAPAN_UTC_OFFSET_MINUTES};
+use super::local_time::{jst_logical_date, local_datetime, JAPAN_UTC_OFFSET_MINUTES};
 use super::time_model::{
     buffer_timing_with_sessions, session_credit_start_epoch_ms, session_timing,
 };
@@ -303,12 +303,8 @@ impl OfflineState {
                 .sum::<i128>()
     }
 
-    pub fn current_logical_date(now: i64) -> Option<chrono::NaiveDate> {
-        logical_date_with_offset(now, &|_| Some(JAPAN_UTC_OFFSET_MINUTES))
-    }
-
     pub fn prior_day_estimate(&self, now: i64) -> bool {
-        Self::current_logical_date(now)
+        jst_logical_date(now)
             .is_some_and(|date| date.to_string() != self.bundle.snapshot.logical_date)
     }
 }

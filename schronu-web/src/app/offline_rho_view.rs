@@ -6,7 +6,7 @@ use dioxus::prelude::*;
 use std::rc::Rc;
 
 #[component]
-pub(super) fn SavedRhoView(state: Rc<OfflineState>) -> Element {
+pub(super) fn SavedRhoView(state: Rc<OfflineState>, now_ms: ReadSignal<i64>) -> Element {
     let mut selected = use_signal(|| None::<NaiveDate>);
     let days = &state.bundle.rho_days;
     let Some(((&first, _), (&last, _))) = days.first_key_value().zip(days.last_key_value()) else {
@@ -18,7 +18,7 @@ pub(super) fn SavedRhoView(state: Rc<OfflineState>) -> Element {
     };
     rsx! {
         RhoDateControls { day, first_date: first, last_date: last, on_select: move |date| selected.set(Some(date)) }
-        {rsx! { RhoGraph { key: "{day}", report: report.history.clone(), completions: state.rho_completions(&report.tasks) } }}
+        {rsx! { RhoGraph { key: "{day}", report: report.history.clone(), offline_clock: (day, now_ms), completions: state.rho_completions(&report.tasks) } }}
     }
 }
 
@@ -51,7 +51,7 @@ mod tests {
             },
         );
         let mut dom = VirtualDom::new_with_props(
-            |state: Rc<OfflineState>| rsx! { SavedRhoView { state } },
+            |state: Rc<OfflineState>| rsx! { SavedRhoView { state, now_ms: 0_i64 } },
             Rc::new(state),
         );
         dom.rebuild_in_place();
@@ -67,7 +67,7 @@ mod tests {
         json["bundle"].as_object_mut().unwrap().remove("rho_days");
         let state: OfflineState = serde_json::from_value(json).unwrap();
         let mut dom = VirtualDom::new_with_props(
-            |state: Rc<OfflineState>| rsx! { SavedRhoView { state } },
+            |state: Rc<OfflineState>| rsx! { SavedRhoView { state, now_ms: 0_i64 } },
             Rc::new(state),
         );
         dom.rebuild_in_place();

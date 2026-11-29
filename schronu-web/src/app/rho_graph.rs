@@ -38,6 +38,7 @@ fn ratio(value: f64) -> String {
 #[component]
 pub(super) fn RhoGraph(
     report: ReadSignal<RhoHistory>,
+    offline_clock: Option<(chrono::NaiveDate, ReadSignal<i64>)>,
     #[props(default)] completions: ReadSignal<Vec<(i64, schronu_shared::rho::RhoTaskPlan)>>,
 ) -> Element {
     let series = use_memo(move || Series::build(&report.read(), &completions.read()));
@@ -58,8 +59,6 @@ pub(super) fn RhoGraph(
     let corrected_at_cutoff =
         time == cutoff && completions.read().iter().any(|(end, _)| *end <= cutoff);
     let predicted = future || (r.today && (time > cutoff || corrected_at_cutoff));
-    let x = data.x(time);
-    let observed_x = data.x(cutoff);
     let green_y = plot_y(0.7);
     let green_height = 130. - green_y;
     let [rep, one] = point.ratios().map(ratio);
@@ -81,6 +80,10 @@ pub(super) fn RhoGraph(
             div { class:"rho-style-legend",
                 span { class:"rho-style actual", "実線 実績" }
                 span { class:"rho-style forecast", "破線 予測" }
+                if offline_clock.is_some() {
+                    span { class:"rho-time-key rho-saved-time", "保存時刻" }
+                    span { class:"rho-time-key rho-now", "現在時刻" }
+                }
             }
             div {class:"rho-axes",
                 div {class:"rho-scale",aria_label:"ρ",
@@ -98,8 +101,7 @@ pub(super) fn RhoGraph(
                         }
                         for level in [plot_y(MAX_RATIO),plot_y(1.0),green_y,130.] {line {class:"rho-grid",x1:"0",x2:"1000",y1:"{level}",y2:"{level}"}}
                         RhoPaths { series }
-                        if r.today {line {class:"rho-observed",x1:"{observed_x}",x2:"{observed_x}",y1:"0",y2:"130"}}
-                        if time!=cutoff || !r.today {line {class:"rho-selected",x1:"{x}",x2:"{x}",y1:"0",y2:"130"}}
+                        TimeMarkers { series, selected: time, observed: r.today.then_some(r.observed), offline_clock }
                     }
                     if forecast_from.is_some() {
                         span {class:"rho-forecast-label", style:"right:.3rem", "予測"}
@@ -121,6 +123,48 @@ pub(super) fn RhoGraph(
                 span {"単発残量 {duration(point.one)}"} span {"反復残量 {duration(point.repeat)}"}
                 span {"残り利用可能時間 {duration(i128::from(point.available))}"}
             }
+        }
+    }
+}
+
+#[component]
+fn TimeMarkers(
+    series: Memo<Series>,
+    selected: i64,
+    observed: Option<i64>,
+    offline_clock: Option<(chrono::NaiveDate, ReadSignal<i64>)>,
+) -> Element {
+    use crate::client::local_time::jst_logical_date;
+    let data = series.read();
+    let range = data.start..=data.end;
+    let (reference, class, label) = if offline_clock.is_some() {
+        (
+            observed.filter(|t| range.contains(t)),
+            "rho-saved-time",
+            "保存時刻",
+        )
+    } else {
+        (
+            observed.map(|t| t.clamp(data.start, data.end)),
+            "rho-observed",
+            "観測時刻",
+        )
+    };
+    let current = offline_clock.and_then(|(day, clock)| {
+        let now_ms = clock();
+        let now = now_ms.div_euclid(1000);
+        let today = jst_logical_date(now_ms);
+        (today == Some(day) && range.contains(&now)).then_some(now)
+    });
+    rsx! {
+        if let Some(time) = reference {
+            line { class, aria_label: label, x1: "{data.x(time)}", x2: "{data.x(time)}", y1: "0", y2: "130" }
+        }
+        if let Some(time) = current {
+            line { class: "rho-now", aria_label: "現在時刻", x1: "{data.x(time)}", x2: "{data.x(time)}", y1: "0", y2: "130" }
+        }
+        if reference != Some(selected) && current != Some(selected) {
+            line { class: "rho-selected", x1: "{data.x(selected)}", x2: "{data.x(selected)}", y1: "0", y2: "130" }
         }
     }
 }

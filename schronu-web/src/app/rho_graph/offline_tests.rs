@@ -97,3 +97,58 @@ fn 保存と同じ秒の完了で予測上の実タスク残量を解放する()
     assert_eq!((saved.one, day.at(120).one), (280, 40));
     assert_ne!(saved.ratios(), day.at(120).ratios());
 }
+
+#[test]
+fn 保存時刻と現在時刻を各論理日の該当位置に独立した点線で描く() {
+    use super::RhoGraph;
+    use chrono::NaiveDate;
+    use dioxus::prelude::*;
+
+    // 1970-01-02 06:00 JST
+    const START: i64 = 21 * 3600;
+    let day = NaiveDate::from_ymd_opt(1970, 1, 2).unwrap();
+    for (saved_today, length, elapsed, current_x) in [
+        (true, 3600, 1800, Some(500)),
+        (true, 3600, 2700, Some(750)),
+        (true, 900, 450, Some(500)),
+        (true, 3600, 3601, None),
+        (false, 3600, -1, None),
+        (false, 3600, 0, Some(0)),
+        (false, 3600, 3600, Some(1000)),
+        (true, 25 * 3600, 24 * 3600, None),
+    ] {
+        let mut dom = VirtualDom::new_with_props(
+            |(day, saved_today, length, elapsed): (NaiveDate, bool, i64, i64)| {
+                let now_ms = use_signal(move || (START + elapsed) * 1000);
+                let report = RhoHistory {
+                    start: START,
+                    end: START + length,
+                    today: saved_today,
+                    observed: if saved_today { START + 1800 } else { START - 1 },
+                    free_minutes: vec![true; (length / 60) as usize],
+                    ..fixture()
+                };
+                rsx! { RhoGraph { report, offline_clock: (day, now_ms.into()) } }
+            },
+            (day, saved_today, length, elapsed),
+        );
+        dom.rebuild_in_place();
+        let html = dioxus::ssr::render(&dom);
+        let position = |class: &str| {
+            html.split("<line").skip(1).find_map(|line| {
+                let tag = line.split('>').next()?;
+                if !tag.contains(&format!("class=\"{class}\"")) {
+                    return None;
+                }
+                let x = tag.split("x1=\"").nth(1)?.split('"').next()?;
+                assert!(tag.contains(&format!("x2=\"{x}\"")));
+                Some(x.parse::<f64>().unwrap())
+            })
+        };
+        assert!(html.contains(">保存時刻</span>") && html.contains(">現在時刻</span>"));
+        let saved_x = (saved_today && length >= 1800).then_some(1800. / length as f64 * 1000.);
+        assert_eq!(position("rho-saved-time"), saved_x);
+        assert_eq!(position("rho-now"), current_x.map(f64::from));
+        assert_eq!(position("rho-observed"), None);
+    }
+}

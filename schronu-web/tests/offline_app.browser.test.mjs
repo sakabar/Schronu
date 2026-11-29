@@ -1243,6 +1243,15 @@ test("offline rho shows the saved week without server reads", {
             'start_time: "2025/01/01 07:00:00"',
             `fixed_start: true\n  start_time: "${tomorrow.replaceAll("-", "/")} 10:00:00"\n  deadline_time: "${tomorrow.replaceAll("-", "/")} 11:00:00"`,
         ));
+        await appendFile(path, `  children:
+    - name: 保存日に完了済みの工程
+      id: 5c35dac5-a171-4a83-9760-3b43ee9715e3
+      estimated_work_seconds: 60
+      actual_work_seconds: 60
+      status: done
+      start_time: "2025/01/01 07:00:00"
+      end_time: "${jst(Date.now())}"
+`);
         await server.start();
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
             await page.click("一覧");
@@ -1268,10 +1277,43 @@ test("offline rho shows the saved week without server reads", {
             const bounds = await page.evaluate(`[${date}.min, ${date}.value, ${date}.max]`);
             assert.equal(bounds[0], bounds[1]);
             assert.equal(Date.parse(bounds[2]) - Date.parse(bounds[0]), 6 * 24 * hour);
+            const savedMarker = "document.querySelector('line.rho-saved-time')";
+            const marker = "document.querySelector('line.rho-now')";
+            const slider = "document.querySelector('.rho-time-picker input')";
+            const [saved, min, max] = await page.evaluate(`[${slider}.valueAsNumber, Number(${slider}.min), Number(${slider}.max)]`);
+            const savedX = await page.evaluate(`${savedMarker}.getAttribute("x1")`);
+            assert.ok(Math.abs(Number(savedX) - 1000 * (saved - min) / (max - min)) < 0.000001);
+            await page.clock(saved * 1000);
+            await until("both time markers coincide at the saved second", () => page.evaluate(
+                `!!${marker} && ${marker}.getAttribute("x1") === ${savedMarker}.getAttribute("x1")`));
+            const moved = saved + 60 < max ? saved + 60 : saved - 60;
+            await page.clock(moved * 1000);
+            await until("only the current marker moves", () => page.evaluate(
+                `!!${marker} && Math.abs(Number(${marker}.getAttribute("x1")) - ${1000 * (moved - min) / (max - min)}) < 0.000001`));
+            assert.equal(await page.evaluate(`${savedMarker}.getAttribute("x1")`), savedX);
+            assert.equal(await page.evaluate(`${slider}.valueAsNumber`), saved);
             await page.click("翌日");
             await page.show("06:00:00");
             await page.show("単発残量 1:00:00");
             assert.equal(await page.evaluate(date + ".value"), tomorrow);
+            const [start, end] = await page.evaluate(`(() => {
+                const slider = document.querySelector(".rho-time-picker input");
+                return [Number(slider.min), Number(slider.max)];
+            })()`);
+            assert.equal(await page.evaluate(`!!${savedMarker}`), false);
+            assert.equal(await page.evaluate(`!!${marker}`), false);
+            for (const time of [start, start + 60]) {
+                await page.clock(time * 1000);
+                const x = 1000 * (time - start) / (end - start);
+                await until("current-time line at " + time, () => page.evaluate(
+                    `!!${marker} && Math.abs(Number(${marker}.getAttribute("x1")) - ${x}) < 0.000001`
+                ));
+                assert.equal(await page.evaluate("document.querySelector('.rho-time-picker input').value"), String(start));
+                await page.show("単発残量 1:00:00");
+            }
+            await page.clock((start + 24 * 3600) * 1000);
+            await until("current-time line leaves the selected logical day", () => page.evaluate(`!${marker}`));
+            await page.clock(Date.now());
             for (let day = 2; day < 7; day++) {
                 const expected = new Date(Date.parse(bounds[0]) + day * 24 * hour).toISOString().slice(0, 10);
                 await page.click("翌日");
