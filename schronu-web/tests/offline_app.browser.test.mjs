@@ -1250,7 +1250,6 @@ test("offline rho shows the saved week without server reads", {
             await page.click("オフラインで使う");
             await savedSchedule(page);
         });
-        let stamp;
         const openTomorrow = async (page, remaining) => {
             await page.click("負荷");
             await page.click("ρ推移");
@@ -1263,9 +1262,8 @@ test("offline rho shows the saved week without server reads", {
             const calls = page.apiRequestCount();
             await page.click("負荷");
             await page.click("ρ推移");
-            await page.show("保存時点");
-            stamp = await page.evaluate("document.querySelector('.rho-saved').textContent");
-            assert.match(stamp, /JSTrep ρ 0\.00one ρ 0\.00/);
+            await until("offline rho date controls", () => page.evaluate("!!document.querySelector('.rho-date-controls')"));
+            assert.doesNotMatch(await page.evaluate("document.querySelector('.load-view').innerText"), /保存時点/);
             const date = "document.querySelector('.rho-date-controls input')";
             const bounds = await page.evaluate(`[${date}.min, ${date}.value, ${date}.max]`);
             assert.equal(bounds[0], bounds[1]);
@@ -1281,7 +1279,6 @@ test("offline rho shows the saved week without server reads", {
             }
             await page.show("対象タスクなし");
             assert.equal(await page.evaluate(date + ".value"), bounds[2]);
-            assert.equal(await page.evaluate("document.querySelector('.rho-saved').textContent"), stamp);
             await page.click("一覧");
             await selectSavedDate(page, tomorrow);
             await page.click(taskName + ": セッションに追加");
@@ -1289,7 +1286,6 @@ test("offline rho shows the saved week without server reads", {
             await page.click(taskName + ": 計測を破棄して完了を確定");
             await savedSchedule(page);
             await openTomorrow(page, "0:00:00");
-            assert.equal(await page.evaluate("document.querySelector('.rho-saved').textContent"), stamp);
             assert.equal(page.apiRequestCount(), calls);
             await page.sync();
             await page.show("サーバーに接続できません");
@@ -1299,7 +1295,6 @@ test("offline rho shows the saved week without server reads", {
             await savedSchedule(page);
             const calls = page.apiRequestCount();
             await openTomorrow(page, "0:00:00");
-            assert.equal(await page.evaluate("document.querySelector('.rho-saved').textContent"), stamp);
             assert.equal(page.apiRequestCount(), calls);
 
             // A changed server actual causes the retained completion to conflict on sync.

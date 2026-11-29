@@ -119,28 +119,6 @@ fn completed_work_remaining(task: &RhoCompletion, time: i64) -> i64 {
     task.estimate.saturating_sub(elapsed).max(0)
 }
 
-#[cfg(any(test, all(feature = "web", target_arch = "wasm32")))]
-pub(super) fn saved_point(report: &RhoHistory) -> Point {
-    let time = report.observed;
-    let minute = (time - report.start).max(0) / 60;
-    let free = report
-        .free_minutes
-        .iter()
-        .skip(minute as usize)
-        .filter(|&&available| available)
-        .count();
-    let mut remaining = [i128::from(report.one), i128::from(report.repeat)];
-    for task in &report.completed {
-        remaining[usize::from(task.repetitive)] += i128::from(completed_work_remaining(task, time));
-    }
-    Point {
-        time,
-        one: remaining[0],
-        repeat: remaining[1],
-        available: remaining_capacity(report.end, time, free as i64),
-    }
-}
-
 fn remaining_capacity(end: i64, time: i64, free_minutes: i64) -> i64 {
     60 * ((end - time).max(0) / 60).min(free_minutes)
 }

@@ -1,6 +1,6 @@
-use crate::app::rho_graph::{RhoGraph, SavedRhoValues};
+use crate::app::rho_graph::RhoGraph;
 use crate::app::rho_view::RhoDateControls;
-use crate::client::offline::{format_jst, OfflineState};
+use crate::client::offline::OfflineState;
 use chrono::NaiveDate;
 use dioxus::prelude::*;
 use std::rc::Rc;
@@ -9,20 +9,14 @@ use std::rc::Rc;
 pub(super) fn SavedRhoView(state: Rc<OfflineState>) -> Element {
     let mut selected = use_signal(|| None::<NaiveDate>);
     let days = &state.bundle.rho_days;
-    let Some(((&first, baseline), (&last, _))) = days.first_key_value().zip(days.last_key_value())
-    else {
+    let Some(((&first, _), (&last, _))) = days.first_key_value().zip(days.last_key_value()) else {
         return rsx! { p { role: "status", "この保存データにはρ推移がありません" } };
     };
     let day = selected().unwrap_or(first).clamp(first, last);
     let Some(report) = days.get(&day) else {
         return rsx! { p { role: "status", "この日付のρ推移は保存されていません" } };
     };
-    let saved = format_jst(
-        state.bundle.snapshot.observed_at_epoch_ms,
-        "%Y/%m/%d %H:%M:%S",
-    );
     rsx! {
-        SavedRhoValues { report: baseline.history.clone(), saved }
         RhoDateControls { day, first_date: first, last_date: last, on_select: move |date| selected.set(Some(date)) }
         {rsx! { RhoGraph { key: "{day}", report: report.history.clone(), completions: state.rho_completions(&report.tasks) } }}
     }
@@ -31,6 +25,41 @@ pub(super) fn SavedRhoView(state: Rc<OfflineState>) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 保存日時と両rhoの専用欄を省き選択時刻の値を表示する() {
+        use schronu_shared::rho::{RhoHistory, SavedRhoDay};
+        let mut state = crate::client::offline::tests::family();
+        let date = state.bundle.snapshot.logical_date.parse().unwrap();
+        state.bundle.rho_days.insert(
+            date,
+            SavedRhoDay {
+                history: RhoHistory {
+                    start: 0,
+                    end: 600,
+                    observed: 0,
+                    today: true,
+                    last_selectable_date: date.to_string(),
+                    one: 300,
+                    repeat: 0,
+                    unfinished_count: 1,
+                    forecast: vec![],
+                    completed: vec![],
+                    free_minutes: vec![true; 10],
+                },
+                tasks: Default::default(),
+            },
+        );
+        let mut dom = VirtualDom::new_with_props(
+            |state: Rc<OfflineState>| rsx! { SavedRhoView { state } },
+            Rc::new(state),
+        );
+        dom.rebuild_in_place();
+        let html = dioxus::ssr::render(&dom);
+        assert!(!html.contains("保存時点"), "{html}");
+        assert_eq!(html.matches("rep ρ 0.50").count(), 1);
+        assert_eq!(html.matches("one ρ 0.50").count(), 1);
+    }
 
     #[test]
     fn rho未保存の旧形式から復元した画面に案内を出す() {

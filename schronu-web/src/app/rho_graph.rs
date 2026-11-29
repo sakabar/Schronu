@@ -35,18 +35,6 @@ fn ratio(value: f64) -> String {
     }
 }
 
-#[cfg(any(test, all(feature = "web", target_arch = "wasm32")))]
-#[component]
-pub(super) fn SavedRhoValues(report: ReadSignal<RhoHistory>, saved: String) -> Element {
-    let [rep, one] = series::saved_point(&report.read()).ratios().map(ratio);
-    rsx! {
-        div { class: "rho-readout rho-saved",
-            strong { "保存時点 {saved} JST" }
-            span { "rep ρ {rep}" } span { "one ρ {one}" }
-        }
-    }
-}
-
 #[component]
 pub(super) fn RhoGraph(
     report: ReadSignal<RhoHistory>,
@@ -199,30 +187,6 @@ mod tests {
                 }),
                 "{html}"
             );
-        }
-    }
-
-    #[test]
-    fn 保存時点の両系列は観測時点のグラフに一致する() {
-        for (one, repeat, end) in [(1006, 2679, 5400), (0, 0, 5400), (0, 600, 1800)] {
-            let report = RhoHistory {
-                one,
-                repeat,
-                end,
-                ..fixture()
-            };
-            let ratios = Series::build(&report, &[])
-                .at(report.observed)
-                .ratios()
-                .map(ratio);
-            let mut dom = VirtualDom::new_with_props(
-                |report: RhoHistory| rsx! { SavedRhoValues { report, saved: "2026/11/29 07:06:37" } },
-                report,
-            );
-            dom.rebuild_in_place();
-            let html = dioxus::ssr::render(&dom);
-            assert!(html.contains(&format!("rep ρ {}", ratios[0])));
-            assert!(html.contains(&format!("one ρ {}", ratios[1])));
         }
     }
 

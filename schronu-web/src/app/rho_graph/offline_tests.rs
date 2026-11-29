@@ -68,7 +68,7 @@ fn 端末完了は早期途中消化後の残量だけを完了秒に解放す�
 }
 
 #[test]
-fn 保存時点の基準値は端末完了後の予測値から独立する() {
+fn 保存と同じ秒の完了で予測上の実タスク残量を解放する() {
     use schronu_shared::rho::{RhoCompletion, RhoTaskPlan};
     let report = RhoHistory {
         observed: 120,
@@ -82,8 +82,7 @@ fn 保存時点の基準値は端末完了後の予測値から独立する() {
         }],
         ..fixture()
     };
-    let saved = super::series::saved_point(&report);
-    assert_eq!(saved, Series::build(&report, &[]).at(120));
+    let saved = Series::build(&report, &[]).at(120);
     let day = Series::build(
         &report,
         &[(
