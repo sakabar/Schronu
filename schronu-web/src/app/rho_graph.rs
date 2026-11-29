@@ -158,10 +158,10 @@ fn TimeMarkers(
     });
     rsx! {
         if let Some(time) = reference {
-            line { class, aria_label: label, x1: "{data.x(time)}", x2: "{data.x(time)}", y1: "0", y2: "130" }
+            line { class, "aria-label": label, x1: "{data.x(time)}", x2: "{data.x(time)}", y1: "0", y2: "130" }
         }
         if let Some(time) = current {
-            line { class: "rho-now", aria_label: "現在時刻", x1: "{data.x(time)}", x2: "{data.x(time)}", y1: "0", y2: "130" }
+            line { class: "rho-now", "aria-label": "現在時刻", x1: "{data.x(time)}", x2: "{data.x(time)}", y1: "0", y2: "130" }
         }
         if reference != Some(selected) && current != Some(selected) {
             line { class: "rho-selected", x1: "{data.x(selected)}", x2: "{data.x(selected)}", y1: "0", y2: "130" }
