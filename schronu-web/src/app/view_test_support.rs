@@ -10,7 +10,16 @@ pub fn rebuild_with_click_listeners(dom: &mut VirtualDom) -> Vec<ElementId> {
 
 pub fn rebuild_with_class_click_listeners(dom: &mut VirtualDom, class: &str) -> Vec<ElementId> {
     ensure_event_converter();
-    let edits = dom.rebuild_to_vec().edits;
+    class_click_listeners(dom.rebuild_to_vec().edits, class)
+}
+
+pub fn select_daily_load(dom: &mut VirtualDom) -> Vec<Mutation> {
+    let tabs = rebuild_with_class_click_listeners(dom, "load-mode-tab");
+    dispatch_click(dom, tabs[1]);
+    dom.render_immediate_to_vec().edits
+}
+
+pub fn class_click_listeners(edits: Vec<Mutation>, class: &str) -> Vec<ElementId> {
     let matching: std::collections::HashSet<_> = edits
         .iter()
         .filter_map(|mutation| match mutation {
@@ -58,7 +67,7 @@ pub fn rebuild_with_named_event_listeners(dom: &mut VirtualDom) -> Vec<(String, 
         .collect()
 }
 
-fn event_listener_ids(mutations: Vec<Mutation>, event_name: &str) -> Vec<ElementId> {
+pub fn event_listener_ids(mutations: Vec<Mutation>, event_name: &str) -> Vec<ElementId> {
     mutations
         .into_iter()
         .filter_map(|mutation| match mutation {

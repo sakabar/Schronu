@@ -78,7 +78,7 @@ pub(crate) fn LoadView(
     on_refresh: EventHandler<()>,
     on_select_date: EventHandler<String>,
 ) -> Element {
-    let mut mode = use_signal(|| LoadMode::Band);
+    let mut mode = use_signal(|| LoadMode::Rho);
     let mut buffer_enabled = use_signal(|| {
         #[cfg(all(feature = "web", target_arch = "wasm32"))]
         return load_single_task_buffer(&crate::client::work_sessions::BrowserLocalStorage);
@@ -168,7 +168,6 @@ pub(crate) fn LoadView(
                 button {
                     class: if mode() == LoadMode::Rho { "load-mode-tab is-selected" } else { "load-mode-tab" },
                     r#type: "button", aria_pressed: mode() == LoadMode::Rho,
-                    disabled: !frozen && rho_snapshot.is_none(),
                     onclick: move |_| mode.set(LoadMode::Rho),
                     "ρ推移"
                 }
@@ -195,6 +194,8 @@ pub(crate) fn LoadView(
                     {offline_rho}
                 } else if let Some((today,version)) = rho_snapshot {
                     super::rho_view::RhoView { today, version, blocked: server_actions_blocked }
+                } else {
+                    p { class: "load-status", role: "status", "ρ推移の日付は未取得です。" }
                 }
             } else if mode() == LoadMode::Routine {
                 RoutineLoadTable {

@@ -13,7 +13,10 @@ use super::component_runtime::{
 use super::effect_dispatcher::ClientResponse;
 use super::load_view::{routine_today_remaining_available_seconds, LoadView};
 use super::session_view::{SessionAction, SessionActionKind};
-use super::view_test_support::{dispatch_click, rebuild_with_click_listeners};
+use super::view_test_support::{
+    dispatch_click, rebuild_with_class_click_listeners, rebuild_with_click_listeners,
+    select_daily_load,
+};
 use crate::client::date_input::DateInputState;
 use crate::client::state::{ActiveTab, ClientEffect, ServerFailure};
 use crate::client::view_state::{load_view_state, store_view_state, StoredActiveList, ViewState};
@@ -123,7 +126,7 @@ fn 固定navigationは4tabの選択状態とcallbackを提供する() {
 }
 
 fn render_band_load_view(dom: &mut VirtualDom) -> String {
-    rebuild_with_click_listeners(dom);
+    select_daily_load(dom);
     dioxus::ssr::render(dom)
 }
 
@@ -222,7 +225,7 @@ fn 負荷viewは日次帯と累積差分と超過を表示して日付を通知�
 }
 
 #[test]
-fn 負荷viewは日別負荷を初期表示して繰返集計表へlocal切替する() {
+fn 負荷viewはrhoを初期表示して日別負荷と繰返負荷へ切り替える() {
     #[derive(Clone)]
     struct Props {
         refresh_count: Arc<Mutex<usize>>,
@@ -288,23 +291,25 @@ fn 負荷viewは日別負荷を初期表示して繰返集計表へlocal切替�
             refresh_count: Arc::clone(&refresh_count),
         },
     );
-    let click_ids = rebuild_with_click_listeners(&mut dom);
+    let tabs = rebuild_with_class_click_listeners(&mut dom, "load-mode-tab");
     let initial_html = dioxus::ssr::render(&dom);
-
-    assert!(initial_html.contains("今日から14日の負荷"), "{initial_html}");
-    assert!(initial_html.contains("帯の凡例"), "{initial_html}");
+    assert!(initial_html.contains("aria-pressed=true>ρ推移"), "{initial_html}");
+    assert!(!initial_html.contains("帯の凡例"), "{initial_html}");
     assert!(!initial_html.contains("routine-load-table"), "{initial_html}");
-    assert!(
-        initial_html.contains("aria-pressed=true>日別負荷"),
-        "{initial_html}"
-    );
     let rho_tab = initial_html.find(">ρ推移</button>").unwrap();
     let daily_tab = initial_html.find(">日別負荷</button>").unwrap();
     let routine_tab = initial_html.find(">繰返負荷</button>").unwrap();
     assert!(rho_tab < daily_tab && daily_tab < routine_tab, "{initial_html}");
-    assert_eq!(click_ids.len(), 5, "更新と3表示tabと日別rowが初期表示される");
+    assert_eq!(tabs.len(), 3);
 
-    dispatch_click(&dom, click_ids[3]);
+    dispatch_click(&dom, tabs[1]);
+    dom.render_immediate_to_vec();
+    let daily_html = dioxus::ssr::render(&dom);
+    assert!(daily_html.contains("今日から14日の負荷"), "{daily_html}");
+    assert!(daily_html.contains("帯の凡例"), "{daily_html}");
+    assert!(daily_html.contains("aria-pressed=true>日別負荷"), "{daily_html}");
+
+    dispatch_click(&dom, tabs[2]);
     dom.render_immediate_to_vec();
     let routine_html = dioxus::ssr::render(&dom);
 
@@ -402,7 +407,9 @@ fn 負荷viewは繰返集計の取得中と取得済み空状態を区別する(
         }
     }
     let mut loading_dom = VirtualDom::new(loading);
-    let loading_click_ids = rebuild_with_click_listeners(&mut loading_dom);
+    let loading_tabs = rebuild_with_class_click_listeners(&mut loading_dom, "load-mode-tab");
+    dispatch_click(&loading_dom, loading_tabs[1]);
+    loading_dom.render_immediate_to_vec();
     let daily_loading_html = dioxus::ssr::render(&loading_dom);
     assert!(
         daily_loading_html.contains("負荷を取得しています…"),
@@ -412,7 +419,7 @@ fn 負荷viewは繰返集計の取得中と取得済み空状態を区別する(
         !daily_loading_html.contains("繰返負荷を取得しています…"),
         "{daily_loading_html}"
     );
-    dispatch_click(&loading_dom, loading_click_ids[3]);
+    dispatch_click(&loading_dom, loading_tabs[2]);
     loading_dom.render_immediate_to_vec();
     let loading_html = dioxus::ssr::render(&loading_dom);
     assert!(
@@ -442,7 +449,9 @@ fn 負荷viewは繰返集計の取得中と取得済み空状態を区別する(
         }
     }
     let mut empty_dom = VirtualDom::new(empty);
-    let empty_click_ids = rebuild_with_click_listeners(&mut empty_dom);
+    let empty_tabs = rebuild_with_class_click_listeners(&mut empty_dom, "load-mode-tab");
+    dispatch_click(&empty_dom, empty_tabs[1]);
+    empty_dom.render_immediate_to_vec();
     let daily_empty_html = dioxus::ssr::render(&empty_dom);
     assert!(
         daily_empty_html.contains("負荷は未取得です。"),
@@ -452,7 +461,7 @@ fn 負荷viewは繰返集計の取得中と取得済み空状態を区別する(
         !daily_empty_html.contains("今日から2日後までに発生する繰返負荷はありません。"),
         "{daily_empty_html}"
     );
-    dispatch_click(&empty_dom, empty_click_ids[3]);
+    dispatch_click(&empty_dom, empty_tabs[2]);
     empty_dom.render_immediate_to_vec();
     let empty_html = dioxus::ssr::render(&empty_dom);
     assert!(empty_html.contains("今日から3日の負荷"), "{empty_html}");
@@ -728,7 +737,7 @@ fn 背景更新中の負荷操作はbuttonを無効化する() {
     let mut dom = VirtualDom::new(root);
     let html = render_band_load_view(&mut dom);
 
-    assert_eq!(html.matches(" disabled").count(), 3, "{html}");
+    assert_eq!(html.matches(" disabled").count(), 2, "{html}");
 }
 
 #[test]
