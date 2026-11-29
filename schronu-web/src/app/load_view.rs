@@ -1,6 +1,6 @@
 #![cfg_attr(not(all(feature = "web", target_arch = "wasm32")), allow(dead_code))]
 
-use super::load_view_format::{format_unsigned, probability_color};
+use super::load_view_format::{format_unsigned, probability_color, weekday_class, weekday_jp};
 use super::routine_load_view::{exceedance_percentage, RoutineLoadTable};
 use crate::client::work_sessions::{KeyValueStorage, StorageError};
 use crate::{BandDay, BandDurations, RoutineLoadForecast, RoutineLoadReport};
@@ -393,11 +393,7 @@ fn BandDayRow(
                 }
                 if let Some(date) = date {
                     span {
-                        class: match date.weekday() {
-                            Weekday::Sat => "load-weekday is-saturday",
-                            Weekday::Sun => "load-weekday is-sunday",
-                            _ => "load-weekday",
-                        },
+                        class: weekday_class(date.weekday()),
                         "({weekday_jp(date.weekday())})"
                     }
                 }
@@ -560,16 +556,4 @@ fn format_day_difference_for_aria(seconds: i64) -> String {
         label.push_str(&format!("{remainder}秒"));
     }
     label
-}
-
-fn weekday_jp(weekday: Weekday) -> &'static str {
-    match weekday {
-        Weekday::Mon => "月",
-        Weekday::Tue => "火",
-        Weekday::Wed => "水",
-        Weekday::Thu => "木",
-        Weekday::Fri => "金",
-        Weekday::Sat => "土",
-        Weekday::Sun => "日",
-    }
 }

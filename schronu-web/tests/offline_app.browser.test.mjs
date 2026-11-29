@@ -1021,6 +1021,26 @@ async function expectRhoEquation(page, series, text) {
         `document.querySelector(${selector})?.textContent.replace(/\\s+/g, " ").includes(${JSON.stringify(text)})`));
 }
 
+async function expectRhoWeekday(page, weekday, colorToken) {
+    await until("date input weekday " + weekday, () => page.evaluate(`(() => {
+        const field = document.querySelector(".rho-date-field");
+        const [input, label] = field.children;
+        const letter = label.firstElementChild;
+        const reference = document.createElement("span");
+        reference.style.color = ${JSON.stringify(colorToken ? "var(" + colorToken + ")" : "inherit")};
+        field.append(reference);
+        const expected = getComputedStyle(reference).color;
+        reference.remove();
+        const dateBounds = input.getBoundingClientRect();
+        const labelBounds = label.getBoundingClientRect();
+        return label.textContent === ${JSON.stringify("(" + weekday + ")")} &&
+            getComputedStyle(letter).color === expected &&
+            getComputedStyle(label).color === getComputedStyle(field).color &&
+            labelBounds.left >= dateBounds.right && labelBounds.top < dateBounds.bottom &&
+            labelBounds.right <= document.documentElement.clientWidth;
+    })()`));
+}
+
 test("mobile rho history supports date selection, chart inspection and cached dates", {
     skip: !(chrome && serverBinary), timeout: 90_000,
 }, async () => {
@@ -1096,6 +1116,7 @@ test("mobile rho history supports date selection, chart inspection and cached da
 
             for (const width of [1024, 320, 390]) {
                 await page.setViewport(width);
+                await expectRhoWeekday(page, "土", "--blue");
                 await until("chart and equations fit viewport " + width, () => page.evaluate(`(() => {
                     const bounds = document.querySelector('.rho-plot').getBoundingClientRect();
                     const [clock, status] = [...document.querySelector(".rho-readout-time").children]
@@ -1142,6 +1163,7 @@ test("mobile rho history supports date selection, chart inspection and cached da
 
             await page.click("前日");
             await page.show("対象タスクなし");
+            await expectRhoWeekday(page, "金");
             await page.click("翌日");
             await expectGraph();
             assert.equal(page.requestCount(endpoint), calls+1, "return to the same historical day uses cache");
@@ -1239,6 +1261,14 @@ test("mobile rho history supports date selection, chart inspection and cached da
                 await expectRhoEquation(page, "rep", `= ${rep}, Lq = ${offset === 0 ? "inf" : "0.0"}`);
                 await expectRhoEquation(page, "one", "= 0.00, Lq = 0.0");
             }
+            await page.evaluate(`{
+                const date = document.querySelector('${input}');
+                date.value = "2025-01-05";
+                date.dispatchEvent(new Event("change", {bubbles:true}));
+            }`);
+            await expectRhoWeekday(page, "日", "--red");
+            await page.click("翌日");
+            await expectRhoWeekday(page, "月");
         });
     } finally {
         try { await server?.stop(); } finally { await rm(work, { recursive:true, force:true,maxRetries:3 }); }
