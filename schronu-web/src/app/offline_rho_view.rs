@@ -22,9 +22,9 @@ pub(super) fn SavedRhoView(state: Rc<OfflineState>) -> Element {
         "%Y/%m/%d %H:%M:%S",
     );
     rsx! {
-        SavedRhoValues { report: baseline.clone(), saved }
+        SavedRhoValues { report: baseline.history.clone(), saved }
         RhoDateControls { day, first_date: first, last_date: last, on_select: move |date| selected.set(Some(date)) }
-        {rsx! { RhoGraph { key: "{day}", report: report.clone() } }}
+        {rsx! { RhoGraph { key: "{day}", report: report.history.clone(), completions: state.rho_completions(&report.tasks) } }}
     }
 }
 

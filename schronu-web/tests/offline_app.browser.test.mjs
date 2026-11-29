@@ -1248,6 +1248,13 @@ test("offline rho shows the saved week without server reads", {
             await page.click("オフラインで使う");
             await savedSchedule(page);
         });
+        let stamp;
+        const openTomorrow = async (page, remaining) => {
+            await page.click("負荷");
+            await page.click("ρ推移");
+            await page.click("翌日");
+            await page.show("単発残量 " + remaining);
+        };
         await server.stop();
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
             await savedSchedule(page);
@@ -1255,7 +1262,7 @@ test("offline rho shows the saved week without server reads", {
             await page.click("負荷");
             await page.click("ρ推移");
             await page.show("保存時点");
-            const stamp = await page.evaluate("document.querySelector('.rho-saved').textContent");
+            stamp = await page.evaluate("document.querySelector('.rho-saved').textContent");
             assert.match(stamp, /JSTrep ρ 0\.00one ρ 0\.00/);
             const date = "document.querySelector('.rho-date-controls input')";
             const bounds = await page.evaluate(`[${date}.min, ${date}.value, ${date}.max]`);
@@ -1265,11 +1272,45 @@ test("offline rho shows the saved week without server reads", {
             await page.show("06:00:00");
             await page.show("単発残量 1:00:00");
             assert.equal(await page.evaluate(date + ".value"), tomorrow);
-            for (let day = 2; day < 7; day++) await page.click("翌日");
+            for (let day = 2; day < 7; day++) {
+                const expected = new Date(Date.parse(bounds[0]) + day * 24 * hour).toISOString().slice(0, 10);
+                await page.click("翌日");
+                await until("saved rho date " + expected, async () => (await page.evaluate(date + ".value")) === expected);
+            }
             await page.show("対象タスクなし");
             assert.equal(await page.evaluate(date + ".value"), bounds[2]);
             assert.equal(await page.evaluate("document.querySelector('.rho-saved').textContent"), stamp);
+            await page.click("一覧");
+            await selectSavedDate(page, tomorrow);
+            await page.click(taskName + ": セッションに追加");
+            await page.click("計測を破棄して完了");
+            await page.click(taskName + ": 計測を破棄して完了を確定");
+            await savedSchedule(page);
+            await openTomorrow(page, "0:00:00");
+            assert.equal(await page.evaluate("document.querySelector('.rho-saved').textContent"), stamp);
             assert.equal(page.apiRequestCount(), calls);
+            await page.sync();
+            await page.show("サーバーに接続できません");
+        }, { offlineAtStartup: true });
+
+        await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await savedSchedule(page);
+            const calls = page.apiRequestCount();
+            await openTomorrow(page, "0:00:00");
+            assert.equal(await page.evaluate("document.querySelector('.rho-saved').textContent"), stamp);
+            assert.equal(page.apiRequestCount(), calls);
+
+            // A changed server actual causes the retained completion to conflict on sync.
+            await writeFile(path, (await readFile(path, "utf8")).replace("actual_work_seconds: 0", "actual_work_seconds: 600"));
+            await server.start();
+            await page.setOffline(false);
+            await page.sync();
+            await page.show("要確認・");
+            await page.waitForSyncDisabled(false);
+            await openTomorrow(page, "0:00:00");
+            await page.click("手動で確認した記録を削除");
+            await page.click("削除を確定");
+            await page.show("単発残量 0:50:00");
         }, { offlineAtStartup: true });
     } finally {
         try { await server?.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }

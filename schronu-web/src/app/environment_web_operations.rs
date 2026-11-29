@@ -772,7 +772,7 @@ mod tests {
     #[test]
     fn offline_endpointは保存範囲と再送結果を同じstorageへ反映する() {
         use crate::app::web_endpoint::{prepare_offline, sync_offline_operation};
-        use crate::{OfflineOperation, OfflineOperationKind};
+        use crate::{OfflineBundle, OfflineOperation, OfflineOperationKind};
         use dioxus::fullstack::{axum::http::Request, FullstackContext};
         use futures::executor::block_on;
 
@@ -801,6 +801,10 @@ mod tests {
         assert_eq!(saved.load.band_days.len(), 14);
         assert_eq!(saved.load.routine_load.horizon_day_count, 28);
         assert!(saved.splittable_task_ids.contains(&task_id));
+        let restored: OfflineBundle =
+            serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert_eq!(restored.rho_days.len(), 7);
+        assert_eq!(restored.rho_days, saved.rho_days);
         let request = OfflineOperation {
             operation_id: uuid::Uuid::new_v4().to_string(),
             task_id: task_id.clone(),

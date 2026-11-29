@@ -167,6 +167,69 @@ mod tests {
     }
 
     #[test]
+    fn rho補正は再起動と送信中断で残り再取得と競合破棄で消える() {
+        use crate::client::offline::tests::{family, PARENT, TASK};
+        use schronu_shared::rho::RhoTaskPlan;
+        let mut state = family();
+        let tasks: BTreeMap<_, _> = [(TASK, 200), (PARENT, 500)]
+            .into_iter()
+            .map(|(id, work)| {
+                (
+                    id.to_owned(),
+                    RhoTaskPlan {
+                        work,
+                        repetitive: false,
+                        segments: vec![],
+                    },
+                )
+            })
+            .collect();
+        state.start(TASK, 0).unwrap();
+        state
+            .finish(TASK, OfflineOperationKind::Split, 1000, "split".into())
+            .unwrap();
+        assert!(state.rho_completions(&tasks).is_empty());
+        state.start(TASK, 1000).unwrap();
+        state
+            .finish(TASK, OfflineOperationKind::Complete, 2999, "child".into())
+            .unwrap();
+        state
+            .finish(
+                PARENT,
+                OfflineOperationKind::CompleteWithoutRecording,
+                3999,
+                "parent".into(),
+            )
+            .unwrap();
+        let mut io = Fake {
+            replies: [Ok(()), Ok(()), Err(PushError::Unavailable("切断".into()))].into(),
+            sent: vec![],
+            checkpoints: vec![],
+        };
+        assert!(futures::executor::block_on(send_pending(&mut state, &mut io)).is_err());
+        let mut restored: OfflineState =
+            serde_json::from_value(serde_json::to_value(io.checkpoints.last().unwrap()).unwrap())
+                .unwrap();
+        assert_eq!(
+            restored.rho_completions(&tasks),
+            [(2, tasks[TASK].clone()), (3, tasks[PARENT].clone())]
+        );
+        io.replies
+            .push_back(Err(PushError::TaskConflict("競合".into())));
+        assert_eq!(
+            futures::executor::block_on(send_pending(&mut restored, &mut io)),
+            Ok(0)
+        );
+        restored.rebase(restored.bundle.clone());
+        assert_eq!(
+            restored.rho_completions(&tasks),
+            [(3, tasks[PARENT].clone())]
+        );
+        restored.discard_conflict(PARENT);
+        assert!(restored.rho_completions(&tasks).is_empty());
+    }
+
+    #[test]
     fn 子の競合は引き継いだ親の記録を復元後も保留し独立した操作を送る() {
         use crate::client::offline::tests::{family, PARENT, TASK};
         let mut state = family();

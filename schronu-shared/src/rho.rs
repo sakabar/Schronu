@@ -51,3 +51,21 @@ pub struct RhoHistory {
     /// Whether each successive minute from the logical day start is available.
     pub free_minutes: Vec<bool>,
 }
+
+/// The original budget can include work outside the graph's time range.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RhoTaskPlan {
+    pub work: i64,
+    pub repetitive: bool,
+    /// Positions in this day's history.forecast, including all pieces of a split reservation.
+    pub segments: Vec<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedRhoDay {
+    #[serde(flatten)]
+    pub history: RhoHistory,
+    /// Only actual occurrences have task IDs that an offline completion can retire.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub tasks: std::collections::BTreeMap<String, RhoTaskPlan>,
+}

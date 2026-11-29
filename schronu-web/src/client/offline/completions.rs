@@ -1,8 +1,32 @@
 use super::{format_jst, OfflineState};
 use crate::client::completed::{CompletionId, CompletionRow};
 use crate::{OfflineOperation, OfflineOperationKind};
+use schronu_shared::rho::RhoTaskPlan;
+use std::collections::BTreeMap;
 
 impl OfflineState {
+    /// The completed set is rebased only after a new bundle is durable. The history
+    /// supplies the clock time even if a sync acknowledgement already removed the operation.
+    pub(crate) fn rho_completions(
+        &self,
+        tasks: &BTreeMap<String, RhoTaskPlan>,
+    ) -> Vec<(i64, RhoTaskPlan)> {
+        let mut times = BTreeMap::new();
+        for row in self.completion_history.values() {
+            if let CompletionId::Task(id) = &row.id {
+                if self.completed(id) && tasks.contains_key(id) {
+                    let time = row.completed_at_epoch_ms.div_euclid(1000);
+                    let latest = times.entry(id).or_insert(time);
+                    *latest = time.max(*latest);
+                }
+            }
+        }
+        times
+            .into_iter()
+            .map(|(id, time)| (time, tasks[id].clone()))
+            .collect()
+    }
+
     pub(crate) fn completions_on(&self, date: &str) -> Vec<CompletionRow> {
         let Ok(date) = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d") else {
             return Vec::new();

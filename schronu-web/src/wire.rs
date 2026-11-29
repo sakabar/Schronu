@@ -95,7 +95,7 @@ pub struct OfflineBundle {
     pub snapshot: ServerSnapshot,
     pub days: BTreeMap<String, Vec<ScheduledTaskRow>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub rho_days: BTreeMap<chrono::NaiveDate, schronu_shared::rho::RhoHistory>,
+    pub rho_days: BTreeMap<chrono::NaiveDate, schronu_shared::rho::SavedRhoDay>,
     pub load: LoadData,
     pub splittable_task_ids: std::collections::BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

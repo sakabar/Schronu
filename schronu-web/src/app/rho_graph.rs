@@ -35,20 +35,10 @@ fn ratio(value: f64) -> String {
     }
 }
 
+#[cfg(any(test, all(feature = "web", target_arch = "wasm32")))]
 #[component]
 pub(super) fn SavedRhoValues(report: ReadSignal<RhoHistory>, saved: String) -> Element {
-    let report = report.read();
-    let minute = (report.observed - report.start).max(0) / 60;
-    let free = report
-        .free_minutes
-        .iter()
-        .skip(minute as usize)
-        .filter(|&&available| available)
-        .count();
-    let capacity = series::remaining_capacity(report.end, report.observed, free as i64);
-    let [rep, one] =
-        schronu_shared::rho::load_ratios(report.one.into(), report.repeat.into(), capacity.into())
-            .map(ratio);
+    let [rep, one] = series::saved_point(&report.read()).ratios().map(ratio);
     rsx! {
         div { class: "rho-readout rho-saved",
             strong { "保存時点 {saved} JST" }
@@ -58,8 +48,11 @@ pub(super) fn SavedRhoValues(report: ReadSignal<RhoHistory>, saved: String) -> E
 }
 
 #[component]
-pub(super) fn RhoGraph(report: ReadSignal<RhoHistory>) -> Element {
-    let series = use_memo(move || Series::build(&report.read()));
+pub(super) fn RhoGraph(
+    report: ReadSignal<RhoHistory>,
+    #[props(default)] completions: ReadSignal<Vec<(i64, schronu_shared::rho::RhoTaskPlan)>>,
+) -> Element {
+    let series = use_memo(move || Series::build(&report.read(), &completions.read()));
     let mut selection = use_signal(|| None::<(i64, i64)>);
     let mut width = use_signal(|| 0.);
     let r = report.read();
@@ -74,6 +67,9 @@ pub(super) fn RhoGraph(report: ReadSignal<RhoHistory>) -> Element {
         .map(|(_, t)| t.clamp(start, end))
         .unwrap_or(if future { start } else { cutoff });
     let point = data.at(time);
+    let corrected_at_cutoff =
+        time == cutoff && completions.read().iter().any(|(end, _)| *end <= cutoff);
+    let predicted = future || (r.today && (time > cutoff || corrected_at_cutoff));
     let x = data.x(time);
     let observed_x = data.x(cutoff);
     let green_y = plot_y(0.7);
@@ -132,7 +128,7 @@ pub(super) fn RhoGraph(report: ReadSignal<RhoHistory>) -> Element {
             }
             output {class:"rho-readout",
                 strong {"{clock(start,time,true)}"}
-                span {if future || (r.today && time > cutoff) { "予測" } else { "実績" }}
+                span {if predicted { "予測" } else { "実績" }}
                 span {"rep ρ {rep}"} span {"one ρ {one}"}
                 span {"単発残量 {duration(point.one)}"} span {"反復残量 {duration(point.repeat)}"}
                 span {"残り利用可能時間 {duration(i128::from(point.available))}"}
@@ -157,7 +153,7 @@ mod tests {
     use super::*;
     use schronu_shared::rho::RhoCompletion;
 
-    fn fixture() -> RhoHistory {
+    pub(super) fn fixture() -> RhoHistory {
         RhoHistory {
             start: 0,
             end: 90 * 60,
@@ -215,7 +211,7 @@ mod tests {
                 end,
                 ..fixture()
             };
-            let ratios = Series::build(&report)
+            let ratios = Series::build(&report, &[])
                 .at(report.observed)
                 .ratios()
                 .map(ratio);
@@ -267,22 +263,25 @@ mod tests {
             }],
             ..fixture()
         };
-        let forecast = Series::build(&report);
+        let forecast = Series::build(&report, &[]);
         assert_eq!(forecast.at(midnight).ratios().map(ratio), ["0.83", "0.00"]);
-        let history = Series::build(&RhoHistory {
-            today: false,
-            observed: end + 1,
-            repeat: 0,
-            unfinished_count: 0,
-            forecast: vec![],
-            completed: vec![RhoCompletion {
-                end: completed_at,
-                actual: 1,
-                estimate: 3741,
-                repetitive: true,
-            }],
-            ..report
-        });
+        let history = Series::build(
+            &RhoHistory {
+                today: false,
+                observed: end + 1,
+                repeat: 0,
+                unfinished_count: 0,
+                forecast: vec![],
+                completed: vec![RhoCompletion {
+                    end: completed_at,
+                    actual: 1,
+                    estimate: 3741,
+                    repetitive: true,
+                }],
+                ..report
+            },
+            &[],
+        );
         assert_eq!(history.at(midnight).ratios().map(ratio), ["2.08", "0.00"]);
         for time in end - 59..=end {
             for series in [&history, &forecast] {
@@ -302,7 +301,7 @@ mod tests {
             estimate: 20,
             repetitive: false,
         });
-        let data = Series::build(&report);
+        let data = Series::build(&report, &[]);
         assert_eq!(data.at(109).one, 1026);
         assert_eq!(data.at(115).one, 1021);
         let at_completion: Vec<_> = data
@@ -325,7 +324,7 @@ mod tests {
             estimate: 90,
             repetitive: true,
         });
-        let data = Series::build(&report);
+        let data = Series::build(&report, &[]);
         assert_eq!(data.cutoff, report.end);
         assert_eq!(data.at(5220).repeat, 2769);
         assert_eq!(data.at(5400).repeat, 2679);
@@ -335,7 +334,7 @@ mod tests {
     fn 分途中の残り時間は拘束枠と暦の丸めを適用する() {
         let mut report = fixture();
         report.free_minutes[67] = false;
-        let data = Series::build(&report);
+        let data = Series::build(&report, &[]);
         assert_eq!(data.at(66 * 60).available, 23 * 60);
         assert_eq!(data.at(66 * 60 + 37).available, 23 * 60);
         assert_eq!(data.cutoff, report.observed);
@@ -362,7 +361,7 @@ mod tests {
                 repetitive: true,
             }],
         };
-        let data = Series::build(&report);
+        let data = Series::build(&report, &[]);
         assert!(data.at(30).ratios()[1].is_infinite());
         assert_eq!(data.at(31).ratios()[1], 10.);
         assert_eq!(data.at(40).ratios()[1], 1.);
@@ -397,7 +396,7 @@ mod tests {
                 repetitive: false,
             },
         ];
-        let data = Series::build(&report);
+        let data = Series::build(&report, &[]);
         assert_eq!(data.at(599).one, 1200);
         assert_eq!((data.at(600).one, data.at(600).repeat), (1200, 600));
         assert_eq!(data.at(750).one, 1050);
@@ -450,7 +449,7 @@ mod tests {
                 repetitive: false,
             },
         ];
-        let data = Series::build(&report);
+        let data = Series::build(&report, &[]);
         for time in 60..=180 {
             assert_eq!(data.at(time).one, 100 - i128::from(47 * (time - 60) / 120));
         }
@@ -474,3 +473,6 @@ mod tests {
         assert!(!html.contains("rho-plot"));
     }
 }
+
+#[cfg(test)]
+mod offline_tests;

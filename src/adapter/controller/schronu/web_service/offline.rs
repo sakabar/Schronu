@@ -26,7 +26,7 @@ pub struct OfflineBundleDto {
     pub snapshot: ServerSnapshot,
     pub days: BTreeMap<String, Vec<ScheduledTaskRowDto>>,
     pub load: LoadDataDto,
-    pub rho_days: BTreeMap<chrono::NaiveDate, schronu_shared::rho::RhoHistory>,
+    pub rho_days: BTreeMap<chrono::NaiveDate, schronu_shared::rho::SavedRhoDay>,
     pub splittable_task_ids: BTreeSet<String>,
     pub project_names: BTreeMap<String, String>,
     /// Saved parents that can receive a handoff, including their off-screen unfinished children.
