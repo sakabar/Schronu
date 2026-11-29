@@ -1340,18 +1340,26 @@ test("offline rho shows the saved week without server reads", {
             const savedMarker = "document.querySelector('line.rho-saved-time')";
             const marker = "document.querySelector('line.rho-now')";
             const slider = "document.querySelector('.rho-time-picker input')";
-            const [saved, min, max] = await page.evaluate(`[${slider}.valueAsNumber, Number(${slider}.min), Number(${slider}.max)]`);
+            const [min, max] = await page.evaluate(`[Number(${slider}.min), Number(${slider}.max)]`);
             const savedX = await page.evaluate(`${savedMarker}.getAttribute("x1")`);
-            assert.ok(Math.abs(Number(savedX) - 1000 * (saved - min) / (max - min)) < 0.000001);
+            const saved = min + Math.round(Number(savedX) * (max - min) / 1000);
             await page.clock(saved * 1000);
             await until("both time markers coincide at the saved second", () => page.evaluate(
                 `!!${marker} && ${marker}.getAttribute("x1") === ${savedMarker}.getAttribute("x1")`));
             const moved = saved + 60 < max ? saved + 60 : saved - 60;
             await page.clock(moved * 1000);
-            await until("only the current marker moves", () => page.evaluate(
+            await until("current marker moves to the clock", () => page.evaluate(
                 `!!${marker} && Math.abs(Number(${marker}.getAttribute("x1")) - ${1000 * (moved - min) / (max - min)}) < 0.000001`));
+            await page.click("一覧");
+            await page.click("負荷");
+            await page.click("ρ推移");
+            await until("slider starts at current time", () => page.evaluate(`${slider}?.valueAsNumber === ${moved}`));
+            const later = moved + 1 < max ? moved + 1 : moved - 1;
+            await page.clock(later * 1000);
+            await until("only the current marker moves", () => page.evaluate(
+                `!!${marker} && Math.abs(Number(${marker}.getAttribute("x1")) - ${1000 * (later - min) / (max - min)}) < 0.000001`));
             assert.equal(await page.evaluate(`${savedMarker}.getAttribute("x1")`), savedX);
-            assert.equal(await page.evaluate(`${slider}.valueAsNumber`), saved);
+            assert.equal(await page.evaluate(`${slider}.valueAsNumber`), moved);
             await page.click("翌日");
             await page.show("06:00:00");
             await expectSingleTaskEquations(page, expectedBeforeCompletion);
@@ -1371,9 +1379,24 @@ test("offline rho shows the saved week without server reads", {
                 assert.equal(await page.evaluate("document.querySelector('.rho-time-picker input').value"), String(start));
                 await expectSingleTaskEquations(page, expectedBeforeCompletion);
             }
+            await page.click("一覧");
+            await page.click("負荷");
+            await page.click("ρ推移");
+            await until("reopening selects the current saved logical day", () => page.evaluate(
+                `${date}?.value === "${tomorrow}" && ${slider}?.valueAsNumber === ${start + 60}`));
+            await page.click("前日");
+            await until("past day selects the end of its graph", () => page.evaluate(
+                `${date}?.value === "${bounds[0]}" && ${slider}?.value === ${slider}?.max`));
+            await page.click("翌日");
+            await until("returning to today uses the clock", () => page.evaluate(
+                `${date}?.value === "${tomorrow}" && ${slider}?.valueAsNumber === ${start + 60}`));
             await page.clock((start + 24 * 3600) * 1000);
             await until("current-time line leaves the selected logical day", () => page.evaluate(`!${marker}`));
             await page.clock(Date.now());
+            await page.click("前日");
+            await until("the offline clock returns to the saved first day", () => page.evaluate(
+                `${date}?.value === "${bounds[0]}" && !!${marker}`));
+            await page.click("翌日");
             for (let day = 2; day < 7; day++) {
                 const expected = new Date(Date.parse(bounds[0]) + day * 24 * hour).toISOString().slice(0, 10);
                 await page.click("翌日");

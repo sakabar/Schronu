@@ -107,15 +107,15 @@ fn 保存時刻と現在時刻を各論理日の該当位置に独立した点�
     // 1970-01-02 06:00 JST
     const START: i64 = 21 * 3600;
     let day = NaiveDate::from_ymd_opt(1970, 1, 2).unwrap();
-    for (saved_today, length, elapsed, current_x) in [
-        (true, 3600, 1800, Some(500)),
-        (true, 3600, 2700, Some(750)),
-        (true, 900, 450, Some(500)),
-        (true, 3600, 3601, None),
-        (false, 3600, -1, None),
-        (false, 3600, 0, Some(0)),
-        (false, 3600, 3600, Some(1000)),
-        (true, 25 * 3600, 24 * 3600, None),
+    for (saved_today, length, elapsed, current_x, initial_time) in [
+        (true, 3600, 1800, Some(500), "06:30:00"),
+        (true, 3600, 2700, Some(750), "06:45:00"),
+        (true, 900, 450, Some(500), "06:07:30"),
+        (true, 3600, 3601, None, "07:00:00"),
+        (false, 3600, -1, None, "06:00:00"),
+        (false, 3600, 0, Some(0), "06:00:00"),
+        (false, 3600, 3600, Some(1000), "07:00:00"),
+        (true, 25 * 3600, 24 * 3600, None, "31:00:00"),
     ] {
         let mut dom = VirtualDom::new_with_props(
             |(day, saved_today, length, elapsed): (NaiveDate, bool, i64, i64)| {
@@ -150,5 +150,9 @@ fn 保存時刻と現在時刻を各論理日の該当位置に独立した点�
         assert_eq!(position("rho-saved-time"), saved_x);
         assert_eq!(position("rho-now"), current_x.map(f64::from));
         assert_eq!(position("rho-observed"), None);
+        assert!(
+            html.contains(&format!("aria-valuetext=\"{initial_time}\"")),
+            "{html}"
+        );
     }
 }

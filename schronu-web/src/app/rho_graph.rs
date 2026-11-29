@@ -1,6 +1,7 @@
 mod readout;
 mod series;
 
+use crate::client::local_time::jst_logical_date;
 use dioxus::prelude::*;
 use schronu_shared::rho::RhoHistory;
 use series::{plot_y, Series, MAX_RATIO};
@@ -35,9 +36,20 @@ pub(super) fn RhoGraph(
     let cutoff = data.cutoff;
     let future = r.observed < start && !r.today;
     let forecast_from = data.forecast_from;
+    let offline_initial_time = use_hook(|| {
+        let (day, clock) = offline_clock?;
+        let now_ms = *clock.peek();
+        let today = jst_logical_date(now_ms)?;
+        Some(match day.cmp(&today) {
+            std::cmp::Ordering::Less => end,
+            std::cmp::Ordering::Equal => now_ms.div_euclid(1000).clamp(start, end),
+            std::cmp::Ordering::Greater => start,
+        })
+    });
     let time = selection()
         .filter(|(day, _)| *day == start)
         .map(|(_, t)| t.clamp(start, end))
+        .or(offline_initial_time)
         .unwrap_or(if future { start } else { cutoff });
     let point = data.at(time);
     let corrected_at_cutoff =
@@ -117,7 +129,6 @@ fn TimeMarkers(
     observed: Option<i64>,
     offline_clock: Option<(chrono::NaiveDate, ReadSignal<i64>)>,
 ) -> Element {
-    use crate::client::local_time::jst_logical_date;
     let data = series.read();
     let range = data.start..=data.end;
     let (reference, class, label) = if offline_clock.is_some() {

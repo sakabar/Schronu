@@ -1,5 +1,6 @@
 use crate::app::rho_graph::RhoGraph;
 use crate::app::rho_view::RhoDateControls;
+use crate::client::local_time::jst_logical_date;
 use crate::client::offline::OfflineState;
 use chrono::NaiveDate;
 use dioxus::prelude::*;
@@ -8,11 +9,15 @@ use std::rc::Rc;
 #[component]
 pub(super) fn SavedRhoView(state: Rc<OfflineState>, now_ms: ReadSignal<i64>) -> Element {
     let mut selected = use_signal(|| None::<NaiveDate>);
+    let initial_day = use_hook(|| jst_logical_date(*now_ms.peek()));
     let days = &state.bundle.rho_days;
     let Some(((&first, _), (&last, _))) = days.first_key_value().zip(days.last_key_value()) else {
         return rsx! { p { role: "status", "この保存データにはρ推移がありません" } };
     };
-    let day = selected().unwrap_or(first).clamp(first, last);
+    let day = selected()
+        .or(initial_day)
+        .unwrap_or(first)
+        .clamp(first, last);
     let Some(report) = days.get(&day) else {
         return rsx! { p { role: "status", "この日付のρ推移は保存されていません" } };
     };
