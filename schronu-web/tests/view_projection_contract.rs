@@ -52,6 +52,7 @@ fn zero_remaining_session_bars_stay_full_after_manual_or_auto_start_and_reload()
                             .then(|| i128::from(actual + elapsed) * 100 / i128::from(estimated))
                     );
                     assert_eq!(cards[0].remaining_seconds, -i128::from(elapsed));
+                    assert_eq!(cards[0].elapsed_seconds, elapsed);
                 }
             }
         }
@@ -110,6 +111,7 @@ fn fixed_offsetでsession時刻と進捗を生成しcommit済みtimerは停止�
     assert_eq!(active[0].actual_work_seconds_at_start, 300);
     assert_eq!(active[0].progress_percent, Some(40));
     assert_eq!(active[0].remaining_seconds, 540);
+    assert_eq!(active[0].elapsed_seconds, 60);
     assert!(!active[0].server_committed);
 
     let (request_id, _) = record_effect(state.begin_record_session(&storage, TASK_ID));
@@ -129,6 +131,7 @@ fn fixed_offsetでsession時刻と進捗を生成しcommit済みtimerは停止�
     let committed = project_session_cards(&state, JST_OFFSET_MINUTES);
     assert_eq!(committed[0].progress_percent, Some(40));
     assert_eq!(committed[0].remaining_seconds, 540);
+    assert_eq!(committed[0].elapsed_seconds, 0);
     assert!(committed[0].server_committed);
 }
 
@@ -143,6 +146,7 @@ fn 終了処理中のsession表示はclick時刻で停止し失敗時に再開�
     state.tick(START_EPOCH_MS + 65_000);
     let pending = project_session_cards(&state, JST_OFFSET_MINUTES);
     assert_eq!(pending[0].remaining_seconds, 540);
+    assert_eq!(pending[0].elapsed_seconds, 60);
     assert_eq!(pending[0].progress_percent, Some(40));
 
     state.apply_record_result(
@@ -159,6 +163,7 @@ fn 終了処理中のsession表示はclick時刻で停止し失敗時に再開�
     );
     let resumed = project_session_cards(&state, JST_OFFSET_MINUTES);
     assert_eq!(resumed[0].remaining_seconds, 535);
+    assert_eq!(resumed[0].elapsed_seconds, 65);
 }
 
 #[test]

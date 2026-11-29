@@ -264,6 +264,7 @@ fn card(task_id: &str) -> SessionCardViewModel {
         normal_bar_percent: 100,
         overrun_bar_percent: 33,
         remaining_seconds: -3,
+        elapsed_seconds: 0,
         in_flight: false,
         manual_check_blocked: false,
         server_committed: false,
@@ -1000,4 +1001,49 @@ fn estimate_probability_appears_below_the_countdown_only_when_present() {
         )));
     }
     assert!(!render(vec![card("ordinary")], false).0.contains(caption));
+}
+
+#[test]
+fn 通常セッションでも経過時間を補助情報として表示する() {
+    for (elapsed, expected) in [(0, "00:00:00"), (1, "00:00:01"), (3661, "01:01:01")] {
+        let mut session = card("elapsed-task");
+        session.task_name = "経過表示の検証".to_owned();
+        session.elapsed_seconds = elapsed;
+        let (html, _) = render(vec![session], false);
+        assert!(
+            html.contains(&format!(
+                "class=\"session-timing-meta\"><span>経過 {expected}</span>"
+            )),
+            "{html}"
+        );
+    }
+}
+
+#[test]
+fn オフラインセッションの経過欄には開始日とタイムゾーンを表示しない() {
+    let mut dom = VirtualDom::new(|| {
+        let mut session = card("elapsed-display-task");
+        session.task_name = "経過表示の検証".to_owned();
+        session.elapsed_seconds = 3661;
+        rsx! {
+            SessionView {
+                sessions: vec![session],
+                offline_sessions: std::collections::HashMap::from([(
+                    "elapsed-display-task".to_owned(),
+                    super::session_view::OfflineSessionDetails {
+                        can_split: false,
+                    },
+                )]),
+                global_blocked: false,
+                on_auto_session: move |_| {},
+                on_action: move |_| {},
+            }
+        }
+    });
+    dom.rebuild_in_place();
+    let html = dioxus::ssr::render(&dom);
+    assert!(
+        html.contains("class=\"session-timing-meta\"><span>経過 01:01:01</span>"),
+        "{html}"
+    );
 }
