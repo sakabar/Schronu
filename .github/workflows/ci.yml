@@ -112,3 +112,33 @@ jobs:
 
       - name: Check browser feature boundary
         run: cargo check --locked -p schronu-web --no-default-features --features web --target wasm32-unknown-unknown
+
+      - name: Set up Node.js for browser tests
+        if: github.event_name == 'pull_request'
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Build the offline browser test application
+        if: github.event_name == 'pull_request'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --output dx.tar.gz \
+            https://github.com/DioxusLabs/dioxus/releases/download/v0.7.10/dx-x86_64-unknown-linux-gnu.tar.gz
+          echo '4363e4ed2a3f1eb7f4d38d2d59aed59ce43271c44c16b425e92c89a64761fbe7  dx.tar.gz' | sha256sum --check
+          mkdir dioxus-cli
+          tar -xzf dx.tar.gz -C dioxus-cli
+          install -m 755 "$(find dioxus-cli -type f -name dx)" "$HOME/.cargo/bin/dx"
+          cd "$GITHUB_WORKSPACE"
+          cargo build --locked --bin schronu
+          ~/.cargo/bin/dx build --locked --web --package schronu-web
+
+      - name: Test packaged offline mode in Chrome
+        if: github.event_name == 'pull_request'
+        env:
+          TZ: Asia/Tokyo
+          SCHRONU_TEST_CHROME: /usr/bin/google-chrome
+          SCHRONU_TEST_WEB_SERVER: ${{ github.workspace }}/target/dx/schronu-web/debug/web/server
+          SCHRONU_TEST_CLI: ${{ github.workspace }}/target/debug/schronu
+        run: node --test schronu-web/tests/offline*.browser.test.mjs
