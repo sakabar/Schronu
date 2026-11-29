@@ -86,6 +86,8 @@ async function withBrowser(profile, url, timezoneId, visit, { offlineAtStartup =
     const portFile = join(profile, "DevToolsActivePort");
     await rm(portFile, { force: true });
     const browser = spawn(chrome, [
+        // Keep the emulated layout width independent of the host's scrollbar gutter.
+        "--hide-scrollbars",
         "--headless", "--disable-gpu", "--disable-background-networking", "--disable-sync",
         "--no-first-run", "--no-default-browser-check", "--remote-debugging-address=127.0.0.1",
         "--remote-debugging-port=0", "--user-data-dir=" + profile, "about:blank",
