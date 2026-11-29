@@ -78,7 +78,7 @@ pub(super) fn RhoGraph(report: ReadSignal<RhoHistory>) -> Element {
             }
             div {class:"rho-axes",
                 div {class:"rho-scale",aria_label:"ρ",
-                    for (label,coord) in [("∞",4.),(">1.1",16.),("1.1",plot_y(MAX_RATIO)),("0.7",green_y),("0.0",130.)] {
+                    for (label,coord) in [("∞",4.),(">1.1",16.),("1.1",plot_y(MAX_RATIO)),("1.0",plot_y(1.0)),("0.7",green_y),("0.0",130.)] {
                         span {style:"top:{coord/136.*100.}%", "{label}"}
                     }
                 }
@@ -90,7 +90,7 @@ pub(super) fn RhoGraph(report: ReadSignal<RhoHistory>) -> Element {
                         if let Some(from) = forecast_from {
                             rect {class:"rho-forecast-background",x:"{data.x(from)}",y:"0",width:"{1000. - data.x(from)}",height:"130"}
                         }
-                        for level in [plot_y(MAX_RATIO),green_y,130.] {line {class:"rho-grid",x1:"0",x2:"1000",y1:"{level}",y2:"{level}"}}
+                        for level in [plot_y(MAX_RATIO),plot_y(1.0),green_y,130.] {line {class:"rho-grid",x1:"0",x2:"1000",y1:"{level}",y2:"{level}"}}
                         RhoPaths { series }
                         if r.today {line {class:"rho-observed",x1:"{observed_x}",x2:"{observed_x}",y1:"0",y2:"130"}}
                         if time!=cutoff || !r.today {line {class:"rho-selected",x1:"{x}",x2:"{x}",y1:"0",y2:"130"}}
@@ -148,6 +148,39 @@ mod tests {
             repeat: 2679,
             unfinished_count: 2,
             free_minutes: vec![true; 90],
+        }
+    }
+
+    #[test]
+    fn 過去当日未来のグラフにrhoが1の基準線と目盛を表示する() {
+        for (today, observed) in [(false, 100 * 60), (true, 66 * 60), (false, -60)] {
+            let mut dom = VirtualDom::new_with_props(
+                |report: RhoHistory| rsx! { RhoGraph { report } },
+                RhoHistory {
+                    today,
+                    observed,
+                    ..fixture()
+                },
+            );
+            dom.rebuild_in_place();
+            let html = dioxus::ssr::render(&dom);
+            assert!(html.contains(">1.0</span>"), "{html}");
+            let y = plot_y(1.0);
+            assert!(
+                html.split("<line").skip(1).any(|element| {
+                    let tag = element.split('>').next().unwrap();
+                    [
+                        "class=\"rho-grid\"".to_owned(),
+                        "x1=\"0\"".to_owned(),
+                        "x2=\"1000\"".to_owned(),
+                        format!("y1=\"{y}\""),
+                        format!("y2=\"{y}\""),
+                    ]
+                    .iter()
+                    .all(|attribute| tag.contains(attribute))
+                }),
+                "{html}"
+            );
         }
     }
 
