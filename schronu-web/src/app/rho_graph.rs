@@ -70,7 +70,7 @@ pub(super) fn RhoGraph(
             }
             div {class:"rho-axes",
                 div {class:"rho-scale",aria_label:"ρ",
-                    for (label,coord) in [("∞",4.),(">1.1",16.),("1.1",plot_y(MAX_RATIO)),("1.0",plot_y(1.0)),("0.7",green_y),("0.0",130.)] {
+                    for (label,coord) in [("≧1.1",plot_y(MAX_RATIO)),("1.0",plot_y(1.0)),("0.7",green_y),("0.0",130.)] {
                         span {style:"top:{coord/136.*100.}%", "{label}"}
                     }
                 }
@@ -197,6 +197,9 @@ mod tests {
             );
             dom.rebuild_in_place();
             let html = dioxus::ssr::render(&dom);
+            assert_eq!(html.matches(">≧1.1</span>").count(), 1, "{html}");
+            assert_eq!(html.matches("1.1</span>").count(), 1, "{html}");
+            assert!(!html.contains(">∞</span>"), "{html}");
             assert!(html.contains(">1.0</span>"), "{html}");
             let y = plot_y(1.0);
             assert!(
@@ -218,7 +221,7 @@ mod tests {
     }
 
     #[test]
-    fn 観測時点の有限超過と単発無限を区別して表示する() {
+    fn 観測時点の計算式には有限超過と単発無限の実値を表示する() {
         let mut dom = VirtualDom::new(|| rsx! {RhoGraph {report:fixture()}});
         dom.rebuild_in_place();
         let html = dioxus::ssr::render(&dom);
@@ -360,8 +363,11 @@ mod tests {
         assert!(data.at(30).ratios()[1].is_infinite());
         assert_eq!(data.at(31).ratios()[1], 10.);
         assert_eq!(data.at(40).ratios()[1], 1.);
-        assert!(data.paths[1].contains(&format!("M{:.3},16.000", data.x(31))));
-        assert!(data.paths[1].contains(&format!("M{:.3},{:.3}", data.x(40), plot_y(1.))));
+        assert_eq!(data.paths[1].matches('M').count(), 1);
+        for second in [1, 39] {
+            assert!(data.paths[1].contains(&format!("L{:.3},30.000", data.x(second))));
+        }
+        assert!(data.paths[1].contains(&format!("L{:.3},{:.3}", data.x(40), plot_y(1.))));
     }
 
     #[test]

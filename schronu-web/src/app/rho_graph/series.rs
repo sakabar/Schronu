@@ -5,7 +5,7 @@ use std::fmt::Write;
 pub(super) const MAX_RATIO: f64 = 1.1;
 
 pub(super) fn plot_y(ratio: f64) -> f64 {
-    130. - 100. * ratio / MAX_RATIO
+    130. - 100. * ratio.min(MAX_RATIO) / MAX_RATIO
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -283,53 +283,44 @@ impl Series {
     fn plot_paths(&self, points: &[Point]) -> [String; 2] {
         let mut paths = [String::new(), String::new()];
         for (series, path) in paths.iter_mut().enumerate() {
-            let mut previous_zone = None;
-            let mut previous_time = None;
             let mut emit = |point: Point| {
-                let value = point.ratios()[series];
-                let (zone, y) = plot_position(value);
+                let y = plot_y(point.ratios()[series]);
                 let x = self.x(point.time);
-                if previous_zone == Some(zone) || previous_time == Some(point.time) {
-                    write!(path, "L{x:.3},{y:.3}").unwrap();
-                } else {
+                if path.is_empty() {
                     write!(path, "M{x:.3},{y:.3}l0,0").unwrap();
+                } else {
+                    write!(path, "L{x:.3},{y:.3}").unwrap();
                 }
-                previous_zone = Some(zone);
-                previous_time = Some(point.time);
             };
+            let is_capped = |point: Point| point.ratios()[series] >= MAX_RATIO;
             emit(points[0]);
             for pair in points.windows(2) {
                 let (left, right) = (pair[0], pair[1]);
                 if left.time < right.time {
                     // Work is linear here, capacity is constant. Each ratio is monotone
-                    // until this interval ends, so locate each rail crossing to the second.
+                    // until this interval ends, so it can cross the cap only once.
                     let end = Point {
                         available: left.available,
                         ..right
                     };
-                    let mut lower = left.time;
-                    while lower < end.time {
-                        let zone_at =
-                            |t| plot_position(left.interpolate(&end, t).ratios()[series]).0;
-                        let current = zone_at(lower);
-                        if current == zone_at(end.time) {
-                            break;
-                        }
-                        let mut lo = lower;
+                    let starts_capped = is_capped(left);
+                    if starts_capped != is_capped(end) {
+                        let mut lo = left.time;
                         let mut hi = end.time;
                         while hi - lo > 1 {
                             let mid = lo + (hi - lo) / 2;
-                            if zone_at(mid) == current {
+                            if is_capped(left.interpolate(&end, mid)) == starts_capped {
                                 lo = mid;
                             } else {
                                 hi = mid;
                             }
                         }
-                        if lo > lower {
+                        if lo > left.time {
                             emit(left.interpolate(&end, lo));
                         }
-                        emit(left.interpolate(&end, hi));
-                        lower = hi;
+                        if hi < end.time {
+                            emit(left.interpolate(&end, hi));
+                        }
                     }
                     if end.available != right.available {
                         emit(end);
@@ -342,25 +333,15 @@ impl Series {
     }
 }
 
-fn plot_position(ratio: f64) -> (u8, f64) {
-    if ratio.is_infinite() {
-        (2, 4.)
-    } else if ratio > MAX_RATIO {
-        (1, 16.)
-    } else {
-        (0, plot_y(ratio))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn 上限以下と有限超過と無限を区別する() {
-        assert_eq!(plot_position(1.05).0, 0);
-        assert_eq!(plot_position(1.1), (0, 30.));
-        assert_eq!(plot_position(1.10001), (1, 16.));
-        assert_eq!(plot_position(f64::INFINITY), (2, 4.));
+    fn 上限以上は無限も含めて同じ高さに描く() {
+        assert!(plot_y(1.05) > plot_y(MAX_RATIO));
+        for ratio in [1.1, 1.10001, f64::INFINITY] {
+            assert_eq!(plot_y(ratio), 30.);
+        }
     }
 }
