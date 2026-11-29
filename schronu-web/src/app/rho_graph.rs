@@ -117,8 +117,10 @@ pub(super) fn RhoGraph(
                 }
             }
             output {class:"rho-readout",
-                strong {"{clock(start,time,true)}"}
-                span {if predicted { "予測" } else { "実績" }}
+                span {class:"rho-readout-time",
+                    strong {"{clock(start,time,true)}"}
+                    span {if predicted { "予測" } else { "実績" }}
+                }
                 span {"rep ρ {rep}"} span {"one ρ {one}"}
                 span {"単発残量 {duration(point.one)}"} span {"反復残量 {duration(point.repeat)}"}
                 span {"残り利用可能時間 {duration(i128::from(point.available))}"}

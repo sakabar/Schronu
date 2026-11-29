@@ -2798,6 +2798,8 @@ body:has(.offline-shell) {
 .rho-plot .rho-now { stroke-dashoffset: 4; }
 .rho-time-key::before { content: ""; border-left: 2px dotted currentColor; margin-right: .35rem; }
 .rho-times { display: flex; justify-content: space-between; grid-column: 2; font-size: .85rem; }
+.rho-readout-time { flex-basis: 100%; display: flex; align-items: flex-end; gap: .75rem; }
+.rho-readout-time > * { font-size: 1rem; line-height: 1.5; }
 .rho-time-picker { display: flex; align-items: center; gap: .6rem; }
 .rho-time-picker input { flex: 1; min-width: 0; min-height: 44px; }
 

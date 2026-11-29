@@ -1092,7 +1092,10 @@ test("mobile rho history supports date selection, chart inspection and cached da
                 await page.setViewport(width);
                 await until("chart fits viewport", () => page.evaluate(`(() => {
                     const bounds = document.querySelector('.rho-plot').getBoundingClientRect();
-                    return bounds.width > 100 && bounds.left >= 0 && bounds.right <= ${width} &&
+                    const [clock, status] = [...document.querySelector(".rho-readout-time").children]
+                        .map(node => node.getBoundingClientRect());
+                    return Math.abs(clock.bottom - status.bottom) < 1 && clock.right <= status.left &&
+                        bounds.width > 100 && bounds.left >= 0 && bounds.right <= ${width} &&
                         document.documentElement.scrollWidth === ${width};
                 })()`));
             }
