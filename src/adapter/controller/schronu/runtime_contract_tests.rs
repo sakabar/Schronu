@@ -543,6 +543,7 @@ fn 暦は対象の残量ゼロを容量不足より優先する() {
 
 #[test]
 fn test_calculate_lq_opt_負荷率が1以上ならinf扱いになること() {
+    use schronu_shared::rho::calculate_lq_opt;
     assert_eq!(calculate_lq_opt(1.0), None);
     assert_eq!(calculate_lq_opt(f64::INFINITY), None);
 }

@@ -1,4 +1,4 @@
-use schronu_shared::rho::{RhoHistory, RhoPlanSegment};
+use schronu_shared::rho::{RhoCompletion, RhoHistory, RhoPlanSegment, RhoTaskPlan};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
@@ -56,21 +56,50 @@ pub(super) struct Series {
 #[derive(PartialEq)]
 struct Forecast {
     initial: Point,
-    segments: Vec<RhoPlanSegment>,
+    segments: Vec<(RhoPlanSegment, i64)>,
+    releases: BTreeMap<i64, [i128; 2]>,
+}
+
+fn consumed(segment: &RhoPlanSegment, time: i64) -> i128 {
+    if segment.end <= segment.start {
+        return i128::from(segment.work) * i128::from(time > segment.start);
+    }
+    i128::from(segment.work)
+        * i128::from((time - segment.start).clamp(0, segment.end - segment.start))
+        / i128::from(segment.end - segment.start)
 }
 
 impl Forecast {
+    fn new(initial: Point, plans: &[RhoPlanSegment], completions: &[(i64, RhoTaskPlan)]) -> Self {
+        let mut segments: Vec<_> = plans.iter().cloned().map(|plan| (plan, i64::MAX)).collect();
+        let mut releases = BTreeMap::<_, [i128; 2]>::new();
+        for (completed, task) in completions {
+            let mut residual = i128::from(task.work);
+            for &index in &task.segments {
+                if let Some((plan, until)) = segments.get_mut(index) {
+                    *until = *completed;
+                    residual -= consumed(plan, *completed);
+                }
+            }
+            if residual > 0 {
+                releases.entry(*completed).or_default()[usize::from(task.repetitive)] += residual;
+            }
+        }
+        Self {
+            initial,
+            segments,
+            releases,
+        }
+    }
+
     fn at(&self, time: i64, available: i64) -> Point {
         let mut remaining = [self.initial.one, self.initial.repeat];
-        for segment in &self.segments {
-            let consumed = if segment.end <= segment.start {
-                i128::from(segment.work) * i128::from(time > segment.start)
-            } else {
-                i128::from(segment.work)
-                    * i128::from((time - segment.start).clamp(0, segment.end - segment.start))
-                    / i128::from(segment.end - segment.start)
-            };
-            remaining[usize::from(segment.repetitive)] -= consumed;
+        for (segment, until) in &self.segments {
+            remaining[usize::from(segment.repetitive)] -= consumed(segment, time.min(*until));
+        }
+        for released in self.releases.range(..=time).map(|(_, work)| work) {
+            remaining[0] -= released[0];
+            remaining[1] -= released[1];
         }
         Point {
             time,
@@ -81,8 +110,21 @@ impl Forecast {
     }
 }
 
+fn completed_work_remaining(task: &RhoCompletion, time: i64) -> i64 {
+    if time >= task.end {
+        return 0;
+    }
+    let began = task.end.saturating_sub(task.actual);
+    let elapsed = time.saturating_sub(began).max(0);
+    task.estimate.saturating_sub(elapsed).max(0)
+}
+
+fn remaining_capacity(end: i64, time: i64, free_minutes: i64) -> i64 {
+    60 * ((end - time).max(0) / 60).min(free_minutes)
+}
+
 impl Series {
-    pub fn build(report: &RhoHistory) -> Self {
+    pub fn build(report: &RhoHistory, completions: &[(i64, RhoTaskPlan)]) -> Self {
         let start = report.start;
         let end = report.end;
         let future = report.observed < start && !report.today;
@@ -111,8 +153,7 @@ impl Series {
             let class = usize::from(task.repetitive);
             let began = task.end.saturating_sub(task.actual);
             let stop = task.end.min(began.saturating_add(task.estimate));
-            let elapsed = start.saturating_sub(began).max(0);
-            remaining[class] += i128::from(task.estimate.saturating_sub(elapsed).max(0));
+            remaining[class] += i128::from(completed_work_remaining(task, start));
             if began <= start && start < stop {
                 active[class] += 1;
             }
@@ -142,7 +183,7 @@ impl Series {
                 active[i] += change.slope_delta[i];
             }
             let index = ((time - start) / 60) as usize;
-            let available = 60 * ((end - time) / 60).min(free.get(index).copied().unwrap_or(0));
+            let available = remaining_capacity(end, time, free.get(index).copied().unwrap_or(0));
             if change.released != [0, 0] {
                 points.push(Point {
                     time,
@@ -165,10 +206,8 @@ impl Series {
         let forecast_from = (report.today || future)
             .then_some(cutoff)
             .filter(|time| *time < end);
-        let forecast = forecast_from.map(|_| Forecast {
-            initial: *points.last().unwrap(),
-            segments: report.forecast.clone(),
-        });
+        let forecast = (report.today || future)
+            .then(|| Forecast::new(*points.last().unwrap(), &report.forecast, completions));
         if let Some(model) = &forecast {
             let mut times = std::collections::BTreeSet::from([cutoff, end]);
             for minute in (start..=end).step_by(60) {
@@ -178,17 +217,27 @@ impl Series {
                     }
                 }
             }
-            for segment in &model.segments {
+            for (segment, _) in &model.segments {
                 for time in [segment.start, segment.start.saturating_add(1), segment.end] {
                     if cutoff < time && time <= end {
                         times.insert(time);
                     }
                 }
             }
+            times.extend(model.releases.range(cutoff..=end).map(|(&time, _)| time));
             for time in times {
                 let index = ((time - start) / 60) as usize;
-                let available = 60 * ((end - time) / 60).min(free.get(index).copied().unwrap_or(0));
-                points.push(model.at(time, available));
+                let available =
+                    remaining_capacity(end, time, free.get(index).copied().unwrap_or(0));
+                let point = model.at(time, available);
+                if let Some(released) = model.releases.get(&time) {
+                    points.push(Point {
+                        one: point.one + released[0],
+                        repeat: point.repeat + released[1],
+                        ..point
+                    });
+                }
+                points.push(point);
             }
         }
         let mut result = Self {
@@ -204,8 +253,8 @@ impl Series {
         if !future {
             result.paths = result.plot_paths(&result.points[..history_length]);
         }
-        if result.forecast.is_some() {
-            result.forecast_paths = result.plot_paths(&result.points[history_length - 1..]);
+        if result.forecast_from.is_some() {
+            result.forecast_paths = result.plot_paths(&result.points[history_length..]);
         }
         result
     }

@@ -1,3 +1,4 @@
+mod readout;
 mod series;
 
 use dioxus::prelude::*;
@@ -18,26 +19,13 @@ fn clock(start: i64, time: i64, seconds: bool) -> String {
     }
 }
 
-fn duration(seconds: i128) -> String {
-    format!(
-        "{}:{:02}:{:02}",
-        seconds / 3600,
-        seconds % 3600 / 60,
-        seconds % 60
-    )
-}
-
-fn ratio(value: f64) -> String {
-    if value.is_finite() {
-        format!("{value:.2}")
-    } else {
-        "∞".to_owned()
-    }
-}
-
 #[component]
-pub(super) fn RhoGraph(report: ReadSignal<RhoHistory>) -> Element {
-    let series = use_memo(move || Series::build(&report.read()));
+pub(super) fn RhoGraph(
+    report: ReadSignal<RhoHistory>,
+    offline_clock: Option<(chrono::NaiveDate, ReadSignal<i64>)>,
+    #[props(default)] completions: ReadSignal<Vec<(i64, schronu_shared::rho::RhoTaskPlan)>>,
+) -> Element {
+    let series = use_memo(move || Series::build(&report.read(), &completions.read()));
     let mut selection = use_signal(|| None::<(i64, i64)>);
     let mut width = use_signal(|| 0.);
     let r = report.read();
@@ -52,11 +40,11 @@ pub(super) fn RhoGraph(report: ReadSignal<RhoHistory>) -> Element {
         .map(|(_, t)| t.clamp(start, end))
         .unwrap_or(if future { start } else { cutoff });
     let point = data.at(time);
-    let x = data.x(time);
-    let observed_x = data.x(cutoff);
+    let corrected_at_cutoff =
+        time == cutoff && completions.read().iter().any(|(end, _)| *end <= cutoff);
+    let predicted = future || (r.today && (time > cutoff || corrected_at_cutoff));
     let green_y = plot_y(0.7);
     let green_height = 130. - green_y;
-    let [rep, one] = point.ratios().map(ratio);
     let pointer = move |evt: PointerEvent| {
         if width() > 0. {
             let fraction = (evt.element_coordinates().x / width()).clamp(0., 1.);
@@ -75,6 +63,10 @@ pub(super) fn RhoGraph(report: ReadSignal<RhoHistory>) -> Element {
             div { class:"rho-style-legend",
                 span { class:"rho-style actual", "実線 実績" }
                 span { class:"rho-style forecast", "破線 予測" }
+                if offline_clock.is_some() {
+                    span { class:"rho-time-key rho-saved-time", "保存時刻" }
+                    span { class:"rho-time-key rho-now", "現在時刻" }
+                }
             }
             div {class:"rho-axes",
                 div {class:"rho-scale",aria_label:"ρ",
@@ -92,8 +84,7 @@ pub(super) fn RhoGraph(report: ReadSignal<RhoHistory>) -> Element {
                         }
                         for level in [plot_y(MAX_RATIO),plot_y(1.0),green_y,130.] {line {class:"rho-grid",x1:"0",x2:"1000",y1:"{level}",y2:"{level}"}}
                         RhoPaths { series }
-                        if r.today {line {class:"rho-observed",x1:"{observed_x}",x2:"{observed_x}",y1:"0",y2:"130"}}
-                        if time!=cutoff || !r.today {line {class:"rho-selected",x1:"{x}",x2:"{x}",y1:"0",y2:"130"}}
+                        TimeMarkers { series, selected: time, observed: r.today.then_some(r.observed), offline_clock }
                     }
                     if forecast_from.is_some() {
                         span {class:"rho-forecast-label", style:"right:.3rem", "予測"}
@@ -109,12 +100,54 @@ pub(super) fn RhoGraph(report: ReadSignal<RhoHistory>) -> Element {
                 }
             }
             output {class:"rho-readout",
-                strong {"{clock(start,time,true)}"}
-                span {if future || (r.today && time > cutoff) { "予測" } else { "実績" }}
-                span {"rep ρ {rep}"} span {"one ρ {one}"}
-                span {"単発残量 {duration(point.one)}"} span {"反復残量 {duration(point.repeat)}"}
-                span {"残り利用可能時間 {duration(i128::from(point.available))}"}
+                span {class:"rho-readout-time",
+                    strong {"{clock(start,time,true)}"}
+                    span {if predicted { "予測" } else { "実績" }}
+                }
+                {readout::equations(point)}
             }
+        }
+    }
+}
+
+#[component]
+fn TimeMarkers(
+    series: Memo<Series>,
+    selected: i64,
+    observed: Option<i64>,
+    offline_clock: Option<(chrono::NaiveDate, ReadSignal<i64>)>,
+) -> Element {
+    use crate::client::local_time::jst_logical_date;
+    let data = series.read();
+    let range = data.start..=data.end;
+    let (reference, class, label) = if offline_clock.is_some() {
+        (
+            observed.filter(|t| range.contains(t)),
+            "rho-saved-time",
+            "保存時刻",
+        )
+    } else {
+        (
+            observed.map(|t| t.clamp(data.start, data.end)),
+            "rho-observed",
+            "観測時刻",
+        )
+    };
+    let current = offline_clock.and_then(|(day, clock)| {
+        let now_ms = clock();
+        let now = now_ms.div_euclid(1000);
+        let today = jst_logical_date(now_ms);
+        (today == Some(day) && range.contains(&now)).then_some(now)
+    });
+    rsx! {
+        if let Some(time) = reference {
+            line { class, "aria-label": label, x1: "{data.x(time)}", x2: "{data.x(time)}", y1: "0", y2: "130" }
+        }
+        if let Some(time) = current {
+            line { class: "rho-now", "aria-label": "現在時刻", x1: "{data.x(time)}", x2: "{data.x(time)}", y1: "0", y2: "130" }
+        }
+        if reference != Some(selected) && current != Some(selected) {
+            line { class: "rho-selected", x1: "{data.x(selected)}", x2: "{data.x(selected)}", y1: "0", y2: "130" }
         }
     }
 }
@@ -135,7 +168,7 @@ mod tests {
     use super::*;
     use schronu_shared::rho::RhoCompletion;
 
-    fn fixture() -> RhoHistory {
+    pub(super) fn fixture() -> RhoHistory {
         RhoHistory {
             start: 0,
             end: 90 * 60,
@@ -190,14 +223,18 @@ mod tests {
         dom.rebuild_in_place();
         let html = dioxus::ssr::render(&dom);
         for label in [
-            "rep ρ 2.67",
-            "one ρ ∞",
-            "0:16:46",
-            "0:44:39",
-            "0:23:00",
+            "= (0.28 + 0.74)",
+            "/ (0.28 + 0.74 - 0 - 38/60)",
+            "= 2.67, Lq = inf",
+            "= (0.28 + 0.00)",
+            "/ (0.28 + 0.00 - 0 - 38/60)",
+            "inf, Lq = inf",
             "rho-observed",
         ] {
             assert!(html.contains(label), "{label}: {html}");
+        }
+        for label in ["単発残量", "反復残量", "残り利用可能時間"] {
+            assert!(!html.contains(label));
         }
     }
 
@@ -221,23 +258,26 @@ mod tests {
             }],
             ..fixture()
         };
-        let forecast = Series::build(&report);
-        assert_eq!(forecast.at(midnight).ratios().map(ratio), ["0.83", "0.00"]);
-        let history = Series::build(&RhoHistory {
-            today: false,
-            observed: end + 1,
-            repeat: 0,
-            unfinished_count: 0,
-            forecast: vec![],
-            completed: vec![RhoCompletion {
-                end: completed_at,
-                actual: 1,
-                estimate: 3741,
-                repetitive: true,
-            }],
-            ..report
-        });
-        assert_eq!(history.at(midnight).ratios().map(ratio), ["2.08", "0.00"]);
+        let forecast = Series::build(&report, &[]);
+        assert_eq!(forecast.at(midnight).ratios(), [1500. / 1800., 0.]);
+        let history = Series::build(
+            &RhoHistory {
+                today: false,
+                observed: end + 1,
+                repeat: 0,
+                unfinished_count: 0,
+                forecast: vec![],
+                completed: vec![RhoCompletion {
+                    end: completed_at,
+                    actual: 1,
+                    estimate: 3741,
+                    repetitive: true,
+                }],
+                ..report
+            },
+            &[],
+        );
+        assert_eq!(history.at(midnight).ratios(), [3741. / 1800., 0.]);
         for time in end - 59..=end {
             for series in [&history, &forecast] {
                 let point = series.at(time);
@@ -256,7 +296,7 @@ mod tests {
             estimate: 20,
             repetitive: false,
         });
-        let data = Series::build(&report);
+        let data = Series::build(&report, &[]);
         assert_eq!(data.at(109).one, 1026);
         assert_eq!(data.at(115).one, 1021);
         let at_completion: Vec<_> = data
@@ -279,7 +319,7 @@ mod tests {
             estimate: 90,
             repetitive: true,
         });
-        let data = Series::build(&report);
+        let data = Series::build(&report, &[]);
         assert_eq!(data.cutoff, report.end);
         assert_eq!(data.at(5220).repeat, 2769);
         assert_eq!(data.at(5400).repeat, 2679);
@@ -289,7 +329,7 @@ mod tests {
     fn 分途中の残り時間は拘束枠と暦の丸めを適用する() {
         let mut report = fixture();
         report.free_minutes[67] = false;
-        let data = Series::build(&report);
+        let data = Series::build(&report, &[]);
         assert_eq!(data.at(66 * 60).available, 23 * 60);
         assert_eq!(data.at(66 * 60 + 37).available, 23 * 60);
         assert_eq!(data.cutoff, report.observed);
@@ -316,7 +356,7 @@ mod tests {
                 repetitive: true,
             }],
         };
-        let data = Series::build(&report);
+        let data = Series::build(&report, &[]);
         assert!(data.at(30).ratios()[1].is_infinite());
         assert_eq!(data.at(31).ratios()[1], 10.);
         assert_eq!(data.at(40).ratios()[1], 1.);
@@ -351,7 +391,7 @@ mod tests {
                 repetitive: false,
             },
         ];
-        let data = Series::build(&report);
+        let data = Series::build(&report, &[]);
         assert_eq!(data.at(599).one, 1200);
         assert_eq!((data.at(600).one, data.at(600).repeat), (1200, 600));
         assert_eq!(data.at(750).one, 1050);
@@ -404,7 +444,7 @@ mod tests {
                 repetitive: false,
             },
         ];
-        let data = Series::build(&report);
+        let data = Series::build(&report, &[]);
         for time in 60..=180 {
             assert_eq!(data.at(time).one, 100 - i128::from(47 * (time - 60) / 120));
         }
@@ -428,3 +468,6 @@ mod tests {
         assert!(!html.contains("rho-plot"));
     }
 }
+
+#[cfg(test)]
+mod offline_tests;

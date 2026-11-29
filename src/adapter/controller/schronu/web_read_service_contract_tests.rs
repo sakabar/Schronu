@@ -2357,6 +2357,7 @@ fn rho_historyは固定予約の作業量を論理日境界で配賦する() {
     let now = Local.with_ymd_and_hms(2026, 9, 5, 8, 0, 0).unwrap();
     let fixture = WebReadServiceFixture::new();
     let task = TaskHandle::with_identity("cross boundary allocation", Uuid::new_v4(), now).unwrap();
+    let id = task.get_id().unwrap().to_string();
     task.set_estimated_work_seconds(3600).unwrap();
     task.set_actual_work_seconds(2400).unwrap();
     let start = Local.with_ymd_and_hms(2026, 9, 6, 5, 30, 0).unwrap();
@@ -2385,4 +2386,14 @@ fn rho_historyは固定予約の作業量を論理日境界で配賦する() {
     assert_eq!(future.forecast[0].start, future.start);
     assert_eq!(future.forecast[0].end - future.forecast[0].start, 1800);
     assert_eq!(future.forecast[0].work, 600);
+    let saved = service.prepare_offline_at(now).unwrap();
+    for (date, expected) in [
+        (now.date_naive(), current),
+        (now.date_naive().succ_opt().unwrap(), future),
+    ] {
+        let day = &saved.rho_days[&date];
+        assert_eq!(day.history, expected);
+        assert_eq!(day.tasks[&id].work, expected.one);
+        assert_eq!(day.tasks[&id].segments, [0]);
+    }
 }

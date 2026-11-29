@@ -704,45 +704,31 @@ fn render_task_list_metrics_display(
         display.estimated_finish_at.format("%Y/%m/%d %H:%M:%S")
     ))?;
 
-    let free_hours_sign = if display.free_hours >= 0.0 { '+' } else { '-' };
-    let free_hours_hour = display.free_hours.abs().floor() as i64;
-    let free_hours_minute = ((display.free_hours.abs() - free_hours_hour as f64) * 60.0) as i64;
-    let lq = format_lq(display.lq);
-    writer.writeln_newline(&format!(
-        "rep ρ = ({:.2} + {:.2}) / ({:.2} + {:.2} {} {} {} {}/60) = {:4.2}, {}",
-        display.non_repetitive_work_hours,
-        display.repetitive_work_hours,
-        display.non_repetitive_work_hours,
-        display.repetitive_work_hours,
-        free_hours_sign,
-        free_hours_hour,
-        free_hours_sign,
-        free_hours_minute,
-        display.rho,
-        lq,
-    ))?;
-
-    let non_repetitive_lq = format_lq(display.non_repetitive_lq);
-    writer.writeln_newline(&format!(
-        "one ρ = ({:.2} + 0.00) / ({:.2} + 0.00 {} {} {} {}/60) = {:4.2}, {}",
-        display.non_repetitive_work_hours,
-        display.non_repetitive_work_hours,
-        free_hours_sign,
-        free_hours_hour,
-        free_hours_sign,
-        free_hours_minute,
-        display.non_repetitive_rho,
-        non_repetitive_lq,
-    ))?;
+    for (label, repeat, rho, lq) in [
+        (
+            "rep ρ",
+            display.repetitive_work_hours,
+            display.rho,
+            display.lq,
+        ),
+        (
+            "one ρ",
+            0.0,
+            display.non_repetitive_rho,
+            display.non_repetitive_lq,
+        ),
+    ] {
+        let parts = schronu_shared::rho::format_load_equation(
+            display.non_repetitive_work_hours,
+            repeat,
+            display.free_hours,
+            rho,
+            lq,
+        );
+        writer.writeln_newline(&format!("{label} {}", parts.join(" ")))?;
+    }
     writer.writeln_newline("")?;
     Ok(())
-}
-
-fn format_lq(lq: Option<f64>) -> String {
-    lq.map_or_else(
-        || "Lq = inf".to_string(),
-        |value| format!("Lq = {value:.1}"),
-    )
 }
 
 fn render_calendar_display(

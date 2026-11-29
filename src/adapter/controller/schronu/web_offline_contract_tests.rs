@@ -36,7 +36,12 @@ fn 保存範囲と分割可否は同じ時点のオンライン一覧と負荷�
     assert!(bundle.splittable_task_ids.contains(&occurrence.to_string()));
     assert!(!bundle.splittable_task_ids.contains(&routine.to_string()));
     assert!(!bundle.handoff_children.contains_key(&routine.to_string()));
+    assert_eq!(bundle.rho_days.len(), bundle.days.len());
     for (date, rows) in bundle.days {
+        assert_eq!(
+            bundle.rho_days[&date.parse::<chrono::NaiveDate>().unwrap()].history,
+            service.rho_history_at(now, date.parse().unwrap()).unwrap()
+        );
         assert_eq!(
             rows,
             service
@@ -45,6 +50,37 @@ fn 保存範囲と分割可否は同じ時点のオンライン一覧と負荷�
                 .data
         );
     }
+}
+
+#[test]
+fn rho予測は実体の反復残量と翌日の見込み回を区別する() {
+    let fixture = WebReadServiceFixture::new();
+    let now = Local.with_ymd_and_hms(2026, 9, 5, 8, 0, 0).unwrap();
+    let (routine, occurrence) = fixture.seed_repetition_task(now);
+    let mut repository = TaskRepository::new(fixture.storage.to_str().unwrap());
+    repository.reload_if_changed(now).unwrap();
+    repository
+        .get_by_id(routine)
+        .unwrap()
+        .unwrap()
+        .set_repetition_interval_days_opt(Some(1))
+        .unwrap();
+    repository.save().unwrap();
+    let mut service = WebService::new(fixture.storage.clone(), fixture.config());
+    let bundle = service.prepare_offline_at(now).unwrap();
+    let today = &bundle.rho_days[&now.date_naive()];
+    let task = &today.tasks[&occurrence.to_string()];
+    assert!(task.repetitive);
+    assert!(task.work > 0);
+    assert!(!task.segments.is_empty());
+    assert!(task
+        .segments
+        .iter()
+        .all(|&i| today.history.forecast[i].repetitive));
+    assert!(bundle
+        .rho_days
+        .values()
+        .any(|day| day.tasks.is_empty() && day.history.repeat > 0));
 }
 
 #[test]
