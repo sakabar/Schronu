@@ -176,8 +176,8 @@ async function withBrowser(profile, url, timezoneId, visit, { offlineAtStartup =
                 await this.openOfflineSettings();
                 await this.click("同期");
             },
-            setViewport: width => command("Emulation.setDeviceMetricsOverride", {
-                width, height: 760, deviceScaleFactor: 1, mobile: width < 768,
+            setViewport: (width, height = 760) => command("Emulation.setDeviceMetricsOverride", {
+                width, height, deviceScaleFactor: 1, mobile: width < 768,
             }),
             show: label => until(label, async () => (await evaluate("document.body?.innerText || ''")).includes(label)),
             clock: epoch => evaluate(`Date.now = () => ${epoch}; true`),
@@ -1052,6 +1052,47 @@ async function expectRhoWeekday(page, weekday, colorToken) {
     })()`));
 }
 
+test("load tabs share the refresh button position, size and touch target", {
+    skip: !(chrome && serverBinary), timeout: 90_000,
+}, async () => {
+    const work = await mkdtemp(join(tmpdir(), "schronu-load-toolbar-"));
+    const server = await isolatedServer(work);
+    try {
+        await server.start();
+        await withBrowser(join(work, "profile"), server.url, "Asia/Tokyo", async page => {
+            await page.click("負荷");
+            for (const [width, height] of [[1024, 1100], [390, 760]]) {
+                await page.setViewport(width, height);
+                let dailyBounds;
+                for (const tab of ["日別負荷", "繰返負荷", "ρ推移"]) {
+                    await page.click(tab);
+                    const visible = await until(tab + " refresh button", () => page.evaluate(`(() => {
+                        if (document.querySelector('.load-mode-tab[aria-pressed=true]')?.textContent !== ${JSON.stringify(tab)}) return;
+                        const buttons = [...document.querySelectorAll('.load-view button')].filter(button =>
+                            button.textContent.trim() === "更新" && !button.disabled && button.getClientRects().length);
+                        return buttons.length && buttons.map(button => {
+                            const bounds = element => {
+                                const {x, y, width, height} = element.getBoundingClientRect();
+                                return [x, y, width, height];
+                            };
+                            return {inToolbar: !!button.closest('.load-toolbar'), target: bounds(button),
+                                face: bounds(button.querySelector('span') ?? button)};
+                        });
+                    })()`));
+                    assert.equal(visible.length, 1, tab);
+                    const [button] = visible;
+                    assert.ok(button.inToolbar, tab + " refresh belongs in the heading row");
+                    if (tab === "日別負荷") dailyBounds = button;
+                    else assert.deepEqual(button, dailyBounds, tab + " at " + width + "×" + height);
+                }
+            }
+        });
+    } finally {
+        await server.stop();
+        await rm(work, { recursive: true, force: true });
+    }
+});
+
 test("mobile rho history supports date selection, chart inspection and cached dates", {
     skip: !(chrome && serverBinary), timeout: 90_000,
 }, async () => {
@@ -1122,6 +1163,7 @@ test("mobile rho history supports date selection, chart inspection and cached da
             }`);
             const expectGraph = () => until("historical chart rendered", () => page.evaluate(
                 `document.querySelector('${input}')?.value === '2025-01-04' &&
+                Number(document.querySelector('.rho-time-picker input')?.min) === Date.parse('2025-01-04T06:00:00+09:00') / 1000 &&
                 !!document.querySelector('.rho-plot') && !document.querySelector('.rho-observed')`));
             await expectGraph();
 
@@ -1188,8 +1230,11 @@ test("mobile rho history supports date selection, chart inspection and cached da
             await page.click("翌日");
             await expectGraph();
             assert.equal(page.requestCount(endpoint), calls+1, "return to the same historical day uses cache");
+            const apiCalls = page.apiRequestCount();
             await page.click("ρ推移を更新");
             await until("manual refresh fetched", () => page.requestCount(endpoint) === calls+2);
+            await expectGraph();
+            assert.equal(page.apiRequestCount(), apiCalls+1, "only the selected day's history is refreshed");
             await page.evaluate(`{
                 const input = document.querySelector('${input}');
                 input.value = "${tomorrow}";
@@ -1343,6 +1388,8 @@ test("offline rho shows the saved week without server reads", {
             await page.click("負荷");
             await expectInitialRhoTab(page);
             await until("offline rho date controls", () => page.evaluate("!!document.querySelector('.rho-date-controls')"));
+            assert.equal(await page.evaluate(`[...document.querySelectorAll('.load-view button')]
+                .some(button => button.textContent === '更新' && button.getClientRects().length)`), false);
             assert.doesNotMatch(await page.evaluate("document.querySelector('.load-view').innerText"), /保存時点/);
             const date = "document.querySelector('.rho-date-controls input')";
             const bounds = await page.evaluate(`[${date}.min, ${date}.value, ${date}.max]`);

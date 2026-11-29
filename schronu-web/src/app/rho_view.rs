@@ -34,7 +34,7 @@ impl HistoryCache {
 }
 
 #[component]
-pub(super) fn RhoView(today: NaiveDate, version: i64, blocked: bool) -> Element {
+pub(super) fn RhoView(today: NaiveDate, version: i64, refresh: u64, blocked: bool) -> Element {
     let mut chosen = use_signal(|| None::<NaiveDate>);
     let mut observed_day = use_signal(|| today);
     let today = today.max(observed_day());
@@ -48,17 +48,16 @@ pub(super) fn RhoView(today: NaiveDate, version: i64, blocked: bool) -> Element 
                 .unwrap_or(NaiveDate::MAX)
         });
     let day = chosen().unwrap_or(today).min(last_date);
-    let mut refresh = use_signal(|| 0u64);
     let cache = use_hook(|| try_consume_context::<HistoryCache>().unwrap_or_default());
-    let cache_for_refresh = cache.clone();
+    let mut last_refresh = use_signal(|| refresh);
+    if *last_refresh.peek() != refresh {
+        cache.0.borrow_mut().retain(|(key, _)| key.date != day);
+        last_refresh.set(refresh);
+    }
     let plan_version = (day >= today).then_some((today, version));
     rsx! {
         RhoDateControls { day, last_date, blocked,
             on_select: move |date| chosen.set((date != today).then_some(date)),
-            on_refresh: move |_| {
-                cache_for_refresh.0.borrow_mut().retain(|(key, _)| key.date != day);
-                refresh += 1;
-            }
         }
         if !blocked {
             HistoryRequest {
@@ -83,7 +82,6 @@ pub(super) fn RhoDateControls(
     last_date: NaiveDate,
     #[props(default)] blocked: bool,
     on_select: EventHandler<NaiveDate>,
-    on_refresh: Option<EventHandler<()>>,
 ) -> Element {
     let can_select = move |date| first_date.is_none_or(|first| date >= first) && date <= last_date;
     let weekday = day.weekday();
@@ -110,10 +108,6 @@ pub(super) fn RhoDateControls(
                 onclick: move |_| if let Some(next) = day.succ_opt().filter(|d| can_select(*d)) {
                     on_select.call(next);
                 }, "翌日" }
-            if let Some(refresh) = on_refresh {
-                button { r#type: "button", disabled: blocked, aria_label: "ρ推移を更新",
-                    onclick: move |_| refresh.call(()), "更新" }
-            }
         }
     }
 }
