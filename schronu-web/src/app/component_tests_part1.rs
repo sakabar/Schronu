@@ -298,12 +298,13 @@ fn 負荷viewは日別負荷を初期表示して繰返集計表へlocal切替�
         initial_html.contains("aria-pressed=true>日別負荷"),
         "{initial_html}"
     );
+    let rho_tab = initial_html.find(">ρ推移</button>").unwrap();
     let daily_tab = initial_html.find(">日別負荷</button>").unwrap();
     let routine_tab = initial_html.find(">繰返負荷</button>").unwrap();
-    assert!(daily_tab < routine_tab, "{initial_html}");
+    assert!(rho_tab < daily_tab && daily_tab < routine_tab, "{initial_html}");
     assert_eq!(click_ids.len(), 5, "更新と3表示tabと日別rowが初期表示される");
 
-    dispatch_click(&dom, click_ids[2]);
+    dispatch_click(&dom, click_ids[3]);
     dom.render_immediate_to_vec();
     let routine_html = dioxus::ssr::render(&dom);
 
@@ -411,7 +412,7 @@ fn 負荷viewは繰返集計の取得中と取得済み空状態を区別する(
         !daily_loading_html.contains("繰返負荷を取得しています…"),
         "{daily_loading_html}"
     );
-    dispatch_click(&loading_dom, loading_click_ids[2]);
+    dispatch_click(&loading_dom, loading_click_ids[3]);
     loading_dom.render_immediate_to_vec();
     let loading_html = dioxus::ssr::render(&loading_dom);
     assert!(
@@ -451,7 +452,7 @@ fn 負荷viewは繰返集計の取得中と取得済み空状態を区別する(
         !daily_empty_html.contains("今日から2日後までに発生する繰返負荷はありません。"),
         "{daily_empty_html}"
     );
-    dispatch_click(&empty_dom, empty_click_ids[2]);
+    dispatch_click(&empty_dom, empty_click_ids[3]);
     empty_dom.render_immediate_to_vec();
     let empty_html = dioxus::ssr::render(&empty_dom);
     assert!(empty_html.contains("今日から3日の負荷"), "{empty_html}");

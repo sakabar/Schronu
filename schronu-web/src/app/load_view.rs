@@ -60,8 +60,8 @@ pub(super) fn failure_percentage(
 #[derive(Clone, Copy, PartialEq)]
 enum LoadMode {
     Rho,
-    Routine,
     Band,
+    Routine,
 }
 
 #[component]
@@ -166,6 +166,13 @@ pub(crate) fn LoadView(
             }
             div { class: "load-mode-tabs", role: "group", aria_label: "負荷表示",
                 button {
+                    class: if mode() == LoadMode::Rho { "load-mode-tab is-selected" } else { "load-mode-tab" },
+                    r#type: "button", aria_pressed: mode() == LoadMode::Rho,
+                    disabled: !frozen && rho_snapshot.is_none(),
+                    onclick: move |_| mode.set(LoadMode::Rho),
+                    "ρ推移"
+                }
+                button {
                     class: if mode() == LoadMode::Band { "load-mode-tab is-selected" } else { "load-mode-tab" },
                     r#type: "button",
                     aria_pressed: mode() == LoadMode::Band,
@@ -178,13 +185,6 @@ pub(crate) fn LoadView(
                     aria_pressed: mode() == LoadMode::Routine,
                     onclick: move |_| mode.set(LoadMode::Routine),
                     "繰返負荷"
-                }
-                button {
-                    class: if mode() == LoadMode::Rho { "load-mode-tab is-selected" } else { "load-mode-tab" },
-                    r#type: "button", aria_pressed: mode() == LoadMode::Rho,
-                    disabled: !frozen && rho_snapshot.is_none(),
-                    onclick: move |_| mode.set(LoadMode::Rho),
-                    "ρ推移"
                 }
             }
             if let Some(error) = error.filter(|_| mode() != LoadMode::Rho) {
