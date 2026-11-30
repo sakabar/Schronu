@@ -26,7 +26,7 @@ struct LoadingAllTasks {
 enum AllTasksLoadState {
     NotLoaded,
     Loading(LoadingAllTasks),
-    Loaded(Vec<AllTaskRow>),
+    Loaded,
     Failed(ServerFailure),
     Invalidated,
 }
@@ -34,6 +34,7 @@ enum AllTasksLoadState {
 pub(super) struct AllTasksState {
     pub(super) selection: ListSelection,
     load: AllTasksLoadState,
+    rows: Option<Vec<AllTaskRow>>,
 }
 
 impl AllTasksState {
@@ -41,6 +42,7 @@ impl AllTasksState {
         Self {
             selection: ListSelection::Date,
             load: AllTasksLoadState::NotLoaded,
+            rows: None,
         }
     }
 }
@@ -54,17 +56,14 @@ impl ClientState {
         match self.all_tasks.load {
             AllTasksLoadState::NotLoaded => AllTasksStatus::NotLoaded,
             AllTasksLoadState::Loading(_) => AllTasksStatus::Loading,
-            AllTasksLoadState::Loaded(_) => AllTasksStatus::Loaded,
+            AllTasksLoadState::Loaded => AllTasksStatus::Loaded,
             AllTasksLoadState::Failed(_) => AllTasksStatus::Failed,
             AllTasksLoadState::Invalidated => AllTasksStatus::Invalidated,
         }
     }
 
     pub fn all_task_rows(&self) -> Option<&[AllTaskRow]> {
-        match &self.all_tasks.load {
-            AllTasksLoadState::Loaded(rows) => Some(rows),
-            _ => None,
-        }
+        self.all_tasks.rows.as_deref()
     }
 
     pub fn all_tasks_failure(&self) -> Option<&ServerFailure> {
@@ -110,10 +109,39 @@ impl ClientState {
         }
     }
 
+    #[cfg(any(
+        all(test, any(feature = "web", feature = "server")),
+        all(feature = "web", target_arch = "wasm32")
+    ))]
+    pub(crate) fn refresh_list_and_load(&mut self) -> ClientEffect {
+        if self.all_tasks.selection == ListSelection::All {
+            self.start_all_tasks_request()
+        } else {
+            let effect = self.request_selected_or_current_list();
+            if effect == ClientEffect::None {
+                self.require_list_after_bootstrap();
+                self.request_bootstrap()
+            } else {
+                effect
+            }
+        }
+    }
+
+    pub(super) fn cancel_all_tasks_request(&mut self) {
+        if matches!(self.all_tasks.load, AllTasksLoadState::Loading(_)) {
+            self.all_tasks.load = if self.all_tasks.rows.is_some() {
+                AllTasksLoadState::Loaded
+            } else {
+                AllTasksLoadState::NotLoaded
+            };
+        }
+    }
+
     fn start_all_tasks_request(&mut self) -> ClientEffect {
         let Some(request_id) = self.allocate_read_request_id() else {
             return ClientEffect::None;
         };
+        self.supersede_list_refresh();
         self.all_tasks.load = AllTasksLoadState::Loading(LoadingAllTasks {
             rows: Vec::new(),
             expected_request_id: request_id,
@@ -158,7 +186,8 @@ impl ClientState {
                 loading.rows.extend(success.data.rows);
                 self.record_server_success(invocation);
                 let Some(next_cursor) = success.data.next_cursor else {
-                    self.all_tasks.load = AllTasksLoadState::Loaded(loading.rows);
+                    self.all_tasks.rows = Some(loading.rows);
+                    self.all_tasks.load = AllTasksLoadState::Loaded;
                     return self.request_load_band();
                 };
                 let Some(next_request_id) = self.allocate_read_request_id() else {
@@ -188,10 +217,11 @@ impl ClientState {
     }
 
     pub(super) fn invalidate_all_tasks(&mut self) {
+        self.all_tasks.rows = None;
         if matches!(
             self.all_tasks.load,
             AllTasksLoadState::Loading(_)
-                | AllTasksLoadState::Loaded(_)
+                | AllTasksLoadState::Loaded
                 | AllTasksLoadState::Failed(_)
         ) {
             self.all_tasks.load = AllTasksLoadState::Invalidated;

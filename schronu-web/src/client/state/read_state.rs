@@ -12,7 +12,7 @@ pub(super) struct ReadState {
     pub(super) selected_logical_date: Option<String>,
     pub(super) list_mode: ListMode,
     pub(super) scheduled_rows: Vec<ScheduledTaskRow>,
-    pub(super) completed_report: Option<CompletedTaskReport>,
+    pub(super) completed_report: Option<(String, CompletedTaskReport)>,
     pub(super) has_list: bool,
     pub(super) auto_session_empty: bool,
     pub(super) auto_session_in_flight: bool,
@@ -25,6 +25,7 @@ pub(super) struct ReadState {
     pub(super) pending_defer_task: Option<(u64, DeferTaskRequest)>,
     pub(super) pending_create_task: Option<(u64, CreateTaskRequest)>,
     pub(super) list_stale_after_create: bool,
+    requested_active_date: Option<String>,
 }
 
 impl ReadState {
@@ -48,6 +49,7 @@ impl ReadState {
             pending_defer_task: None,
             pending_create_task: None,
             list_stale_after_create: false,
+            requested_active_date: None,
         }
     }
 }
@@ -140,6 +142,7 @@ impl ClientState {
         let Some(request_id) = self.allocate_read_request_id() else {
             return ClientEffect::None;
         };
+        self.supersede_list_refresh();
         self.read.latest_bootstrap_request_id = Some(request_id);
         ClientEffect::Bootstrap { request_id }
     }
@@ -148,6 +151,7 @@ impl ClientState {
         let Some(request_id) = self.allocate_read_request_id() else {
             return ClientEffect::None;
         };
+        self.supersede_list_refresh();
         self.read.latest_list_request_id = Some(request_id);
         ClientEffect::ListTasks {
             request_id,
@@ -161,6 +165,7 @@ impl ClientState {
         let Some(request_id) = self.allocate_read_request_id() else {
             return ClientEffect::None;
         };
+        self.supersede_list_refresh();
         self.read.latest_completed_list_request_id = Some(request_id);
         ClientEffect::ListCompletedTasks {
             request_id,
@@ -171,10 +176,28 @@ impl ClientState {
     }
 
     pub fn request_active_list(&mut self, logical_date: &str) -> ClientEffect {
-        match self.read.list_mode {
+        let effect = match self.read.list_mode {
             ListMode::Scheduled => self.request_list(logical_date),
             ListMode::Completed => self.request_completed_list(logical_date),
+        };
+        if effect != ClientEffect::None {
+            if self.selected_logical_date() != Some(logical_date) {
+                self.read.scheduled_rows.clear();
+                self.read.has_list = false;
+            }
+            self.read.selected_logical_date = Some(logical_date.to_owned());
+            self.read.requested_active_date = Some(logical_date.to_owned());
         }
+        effect
+    }
+
+    pub(super) fn supersede_list_refresh(&mut self) {
+        self.read.latest_bootstrap_request_id = None;
+        self.read.latest_list_request_id = None;
+        self.read.latest_completed_list_request_id = None;
+        self.read.requested_active_date = None;
+        self.cancel_all_tasks_request();
+        self.invalidate_load_requests();
     }
 
     pub fn switch_list_mode(&mut self, mode: ListMode) -> ClientEffect {
@@ -374,12 +397,14 @@ impl ClientState {
         let invocation = ServerActionInvocation::ListTasks(ListTasksRequest {
             logical_date: requested_date.to_owned(),
         });
-        if !consume_latest(&mut self.read.latest_list_request_id, request_id) {
+        if self.read.list_mode != ListMode::Scheduled
+            || !self.matches_requested_date(requested_date)
+            || !consume_latest(&mut self.read.latest_list_request_id, request_id)
+        {
             return ClientEffect::None;
         }
-        if self.read.list_mode != ListMode::Scheduled {
-            return ClientEffect::None;
-        }
+        let preserve_across_logical_date_change =
+            self.read.requested_active_date.take().is_some() || preserve_across_logical_date_change;
         match result {
             Ok(success) => {
                 let same_logical_date =
@@ -437,11 +462,14 @@ impl ClientState {
         let invocation = ServerActionInvocation::ListCompletedTasks(ListCompletedTasksRequest {
             logical_date: requested_date.to_owned(),
         });
-        if !consume_latest(&mut self.read.latest_completed_list_request_id, request_id)
-            || self.read.list_mode != ListMode::Completed
+        if self.read.list_mode != ListMode::Completed
+            || !self.matches_requested_date(requested_date)
+            || !consume_latest(&mut self.read.latest_completed_list_request_id, request_id)
         {
             return ClientEffect::None;
         }
+        let preserve_across_logical_date_change =
+            self.read.requested_active_date.take().is_some() || preserve_across_logical_date_change;
         match result {
             Ok(success) => {
                 let same_logical_date =
@@ -458,7 +486,7 @@ impl ClientState {
                     || (snapshot_result.is_none() && same_logical_date)
                 {
                     self.read.selected_logical_date = Some(requested_date.to_owned());
-                    self.read.completed_report = Some(success.data);
+                    self.read.completed_report = Some((requested_date.to_owned(), success.data));
                     self.read.has_list = true;
                 }
                 if snapshot_result.is_some() {
@@ -468,6 +496,13 @@ impl ClientState {
             Err(error) => self.record_server_failure(invocation, error),
         }
         self.request_load_band()
+    }
+
+    fn matches_requested_date(&self, date: &str) -> bool {
+        self.read
+            .requested_active_date
+            .as_deref()
+            .is_none_or(|expected| expected == date)
     }
 
     pub fn apply_auto_session_result<S: KeyValueStorage>(
@@ -549,10 +584,11 @@ impl ClientState {
     }
 
     fn normalize_stale_in_progress_summary(&mut self, current_logical_date: &str) {
-        if self.read.selected_logical_date.as_deref() == Some(current_logical_date) {
+        let active = self.has_completed_list();
+        let Some((date, report)) = self.read.completed_report.as_mut() else {
             return;
-        }
-        let Some(report) = self.read.completed_report.as_mut() else {
+        };
+        if date == current_logical_date {
             return;
         };
         let Some(in_progress) = report.in_progress_actual_work_seconds else {
@@ -561,7 +597,7 @@ impl ClientState {
         let Some(completed_total) = report.total_actual_work_seconds.checked_sub(in_progress)
         else {
             self.read.completed_report = None;
-            self.read.has_list = false;
+            self.read.has_list &= !active;
             return;
         };
         let recorded_percentage = if report.available_seconds == 0 {
@@ -575,7 +611,7 @@ impl ClientState {
         };
         let Some(recorded_percentage) = recorded_percentage else {
             self.read.completed_report = None;
-            self.read.has_list = false;
+            self.read.has_list &= !active;
             return;
         };
         report.in_progress_actual_work_seconds = None;

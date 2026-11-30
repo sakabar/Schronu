@@ -73,7 +73,8 @@ pub(crate) fn LoadView(
     error: Option<String>,
     #[props(default)] server_actions_blocked: bool,
     #[props(default)] offline_last_schedule_date: Option<String>,
-    #[props(default)] rho_snapshot: Option<(chrono::NaiveDate, i64)>,
+    #[props(default)] rho_state: Option<crate::client::state::RhoViewState>,
+    #[props(default)] on_select_rho_date: EventHandler<chrono::NaiveDate>,
     offline_rho: Option<Element>,
     on_refresh: EventHandler<()>,
     on_select_date: EventHandler<String>,
@@ -86,7 +87,6 @@ pub(crate) fn LoadView(
             LoadMode::Band
         }
     });
-    let mut rho_refresh = use_signal(|| 0u64);
     let mut buffer_enabled = use_signal(|| {
         #[cfg(all(feature = "web", target_arch = "wasm32"))]
         return load_single_task_buffer(&crate::client::work_sessions::BrowserLocalStorage);
@@ -125,9 +125,8 @@ pub(crate) fn LoadView(
             )
         })
         .unwrap_or_else(|| "未取得".to_owned());
-    let rho_selected = mode() == LoadMode::Rho;
-    let hide_refresh = frozen || (rho_selected && rho_snapshot.is_none());
-    let load_refreshing = !rho_selected && loading;
+    let hide_refresh = frozen;
+    let load_refreshing = loading || rho_state.as_ref().is_some_and(|state| state.loading);
     let refresh_disabled = hide_refresh || server_actions_blocked || load_refreshing;
     let horizon_label = if frozen {
         rows.first()
@@ -163,17 +162,13 @@ pub(crate) fn LoadView(
                 }
                 button {
                     class: "load-refresh",
-                    aria_label: if rho_selected { "ρ推移を更新".to_owned() } else { format!("負荷を更新。{updated}") },
+                    aria_label: format!("一覧と負荷を更新。{updated}"),
                     r#type: "button",
                     hidden: hide_refresh,
                     disabled: refresh_disabled,
                     onclick: move |_| {
                         if !refresh_disabled {
-                            if rho_selected {
-                                rho_refresh += 1;
-                            } else {
-                                on_refresh.call(());
-                            }
+                            on_refresh.call(());
                         }
                     },
                     span { if load_refreshing { "更新中" } else { "更新" } }
@@ -207,8 +202,12 @@ pub(crate) fn LoadView(
             if mode() == LoadMode::Rho {
                 if frozen {
                     {offline_rho}
-                } else if let Some((today,version)) = rho_snapshot {
-                    super::rho_view::RhoView { today, version, refresh: rho_refresh(), blocked: server_actions_blocked }
+                } else if let Some(state) = rho_state {
+                    super::rho_view::RhoView {
+                        state,
+                        blocked: server_actions_blocked,
+                        on_select: on_select_rho_date,
+                    }
                 } else {
                     p { class: "load-status", role: "status", "ρ推移の日付は未取得です。" }
                 }

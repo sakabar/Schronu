@@ -87,7 +87,7 @@ fn reloadは日付別viewと共有検索を復元しall選択とdataは復元し
 }
 
 #[test]
-fn all取得はoverlay対象外で日付へ移動後もresponse_chainを継続する() {
+fn all取得はoverlay対象外で日付へ移動後に古いpageを無効化する() {
     let storage = MemoryStorage::default();
     let mut orchestrator = ComponentOrchestrator::new();
     let bootstrap = orchestrator.mount(&storage, 0);
@@ -139,11 +139,10 @@ fn all取得はoverlay対象外で日付へ移動後もresponse_chainを継続�
             }),
         },
     );
-    assert!(matches!(follow_up, ClientEffect::ListAllTasks { .. }));
-    assert!(orchestrator.effect_is_background(&follow_up));
+    assert_eq!(follow_up, ClientEffect::None);
     assert_eq!(
         orchestrator.state().unwrap().all_tasks_status(),
-        AllTasksStatus::Loading
+        AllTasksStatus::NotLoaded
     );
 }
 

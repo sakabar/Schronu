@@ -23,6 +23,8 @@ use crate::{CompletedTaskReport, CompletedTaskRow, ScheduledTaskRow, ServerSnaps
 pub use all_tasks::{AllTasksStatus, ListSelection};
 use diagnostics::DiagnosticsState;
 pub use diagnostics::DisplayError;
+#[cfg(any(feature = "web", feature = "server"))]
+pub(crate) use load::RhoViewState;
 use read_state::ReadState;
 use serde::{Deserialize, Deserializer, Serialize};
 use session_state::SessionState;
@@ -68,7 +70,6 @@ pub struct ClientState {
     read: ReadState,
     load: load::LoadState,
     all_tasks: all_tasks::AllTasksState,
-    task_revision: i64,
     sessions: SessionState,
     diagnostics: DiagnosticsState,
     carry_lock: CarryLockState,
@@ -89,7 +90,6 @@ impl ClientState {
             read: ReadState::new(),
             load: load::LoadState::new(),
             all_tasks: all_tasks::AllTasksState::new(),
-            task_revision: 0,
             sessions: SessionState::new(work_sessions, mutation_safety),
             diagnostics: DiagnosticsState::new(),
             carry_lock,
@@ -99,20 +99,8 @@ impl ClientState {
         }
     }
 
-    /// In-memory version of task data used by the current day's history cache.
-    #[cfg(any(
-        all(feature = "web", target_arch = "wasm32"),
-        all(test, feature = "server")
-    ))]
-    pub(crate) fn rho_cache_key(&self) -> Option<(chrono::NaiveDate, i64)> {
-        Some((
-            self.snapshot()?.logical_date.parse().ok()?,
-            self.task_revision,
-        ))
-    }
-
     fn invalidate_task_caches(&mut self) {
-        self.task_revision = self.task_revision.wrapping_add(1);
+        self.invalidate_load_requests();
         self.invalidate_all_tasks();
     }
 
@@ -196,14 +184,15 @@ impl ClientState {
     }
 
     pub fn completed_rows(&self) -> &[CompletedTaskRow] {
-        self.read
-            .completed_report
-            .as_ref()
+        self.completed_report()
             .map_or(&[], |report| report.rows.as_slice())
     }
 
     pub fn completed_report(&self) -> Option<&CompletedTaskReport> {
-        self.read.completed_report.as_ref()
+        self.read
+            .completed_report
+            .as_ref()
+            .map(|(_, report)| report)
     }
 
     pub fn list_mode(&self) -> ListMode {
@@ -215,11 +204,17 @@ impl ClientState {
     }
 
     pub fn has_completed_list(&self) -> bool {
-        self.read.has_list && self.read.list_mode == ListMode::Completed
+        self.read.has_list
+            && self.read.list_mode == ListMode::Completed
+            && self
+                .read
+                .completed_report
+                .as_ref()
+                .is_some_and(|(date, _)| self.selected_logical_date() == Some(date.as_str()))
     }
 
     pub fn has_active_list(&self) -> bool {
-        self.read.has_list
+        self.has_scheduled_list() || self.has_completed_list()
     }
 
     #[cfg_attr(not(all(feature = "web", target_arch = "wasm32")), allow(dead_code))]
@@ -249,13 +244,16 @@ impl ClientState {
                 } => {
                     self.read.list_mode = ListMode::Completed;
                     self.read.selected_logical_date = Some(logical_date.clone());
-                    self.read.completed_report = Some(CompletedTaskReport {
-                        rows: rows.clone(),
-                        in_progress_actual_work_seconds: *in_progress_actual_work_seconds,
-                        total_actual_work_seconds: *total_actual_work_seconds,
-                        available_seconds: *available_seconds,
-                        recorded_percentage: *recorded_percentage,
-                    });
+                    self.read.completed_report = Some((
+                        logical_date.clone(),
+                        CompletedTaskReport {
+                            rows: rows.clone(),
+                            in_progress_actual_work_seconds: *in_progress_actual_work_seconds,
+                            total_actual_work_seconds: *total_actual_work_seconds,
+                            available_seconds: *available_seconds,
+                            recorded_percentage: *recorded_percentage,
+                        },
+                    ));
                 }
             }
             self.read.has_list = true;

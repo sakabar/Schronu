@@ -24,6 +24,10 @@ pub enum ClientEffect {
     LoadBand {
         request_id: u64,
     },
+    RhoHistory {
+        request_id: u64,
+        request: ListCompletedTasksRequest,
+    },
     AutoSession {
         request_id: u64,
         max_minutes: Option<i64>,

@@ -76,7 +76,6 @@ fn is_editing_target(event: &DomKeyboardEvent) -> bool {
 
 #[component]
 pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> Element {
-    use_context_provider(super::super::rho_view::HistoryCache::default);
     let mut completed_time_ascending = use_signal(|| false);
     let mut deviation_order = use_signal(|| false);
     let mut client = use_signal(ComponentOrchestrator::new);
@@ -550,7 +549,8 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
                 }
             } else if active_tab == ActiveTab::Load {
                 LoadView {
-                    rho_snapshot: client.read().state().and_then(ClientState::rho_cache_key),
+                    rho_state: client.read().state().and_then(ClientState::rho_view),
+                    on_select_rho_date: move |date| dispatch_action(client, ComponentAction::SelectRhoDate(date)),
                     rows: band_rows,
                     routine_load_report,
                     observed_at_epoch_ms: band_observed_at_epoch_ms,

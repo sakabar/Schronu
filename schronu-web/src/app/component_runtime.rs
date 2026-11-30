@@ -21,6 +21,8 @@ pub(crate) enum ComponentAction {
     SwitchListMode(ListMode),
     #[cfg_attr(not(all(feature = "web", target_arch = "wasm32")), allow(dead_code))]
     SelectLoadDate(String),
+    #[cfg_attr(not(all(feature = "web", target_arch = "wasm32")), allow(dead_code))]
+    SelectRhoDate(chrono::NaiveDate),
     RefreshLoad,
     #[allow(dead_code)]
     SelectAllTasks,
@@ -417,11 +419,26 @@ impl ComponentOrchestrator {
         if self.server_actions_blocked() && action_requires_server(self.state(), &action) {
             return ClientEffect::None;
         }
+        if let ComponentAction::SelectRhoDate(day) = &action {
+            self.date_input.edit(day.format("%Y/%-m/%-d").to_string());
+        }
         let should_persist = !matches!(action, ComponentAction::Tick { .. });
         let Some(state) = self.state.as_mut() else {
             return ClientEffect::None;
         };
         let effect = reduce_component_action_at(state, storage, monotonic_now_ms, action);
+        if matches!(
+            &effect,
+            ClientEffect::Bootstrap { .. }
+                | ClientEffect::ListTasks { .. }
+                | ClientEffect::ListCompletedTasks { .. }
+                | ClientEffect::ListAllTasks { .. }
+        ) && matches!(
+            self.refresh_state,
+            RefreshState::Bootstrap(_) | RefreshState::List(_)
+        ) {
+            self.refresh_state = RefreshState::Fresh;
+        }
         if should_persist {
             self.persist_view_state(storage);
         }
@@ -470,6 +487,7 @@ impl ComponentOrchestrator {
         storage: &S,
         response: ClientResponse,
     ) -> ClientEffect {
+        let persist_view = !matches!(&response, ClientResponse::RhoHistory { .. });
         let created_name = match &response {
             ClientResponse::CreateTask {
                 request_id,
@@ -500,11 +518,16 @@ impl ComponentOrchestrator {
             ) if expected == request_id => Some(result.is_ok()),
             _ => None,
         };
-        let background_load =
-            refresh_result.is_some() || matches!(&response, ClientResponse::ListAllTasks { .. });
-        if matches!(&response, ClientResponse::LoadBand { request_id, .. }
-            if self.background_load_request_id == Some(*request_id))
-        {
+        let background_load_response = matches!(
+            &response,
+            ClientResponse::LoadBand { request_id, .. }
+                | ClientResponse::RhoHistory { request_id, .. }
+                if self.background_load_request_id == Some(*request_id)
+        );
+        let background_load = refresh_result.is_some()
+            || matches!(&response, ClientResponse::ListAllTasks { .. })
+            || background_load_response;
+        if background_load_response {
             self.background_load_request_id = None;
         }
         let background_list = matches!(
@@ -528,7 +551,9 @@ impl ComponentOrchestrator {
             effect
         });
         if background_load {
-            if let ClientEffect::LoadBand { request_id } = &effect {
+            if let ClientEffect::LoadBand { request_id }
+            | ClientEffect::RhoHistory { request_id, .. } = &effect
+            {
                 self.background_load_request_id = Some(*request_id);
             }
         }
@@ -553,12 +578,14 @@ impl ComponentOrchestrator {
                 RefreshState::Failed
             };
         }
-        self.persist_view_state(storage);
+        if persist_view {
+            self.persist_view_state(storage);
+        }
         effect
     }
 
     pub fn effect_is_background(&self, effect: &ClientEffect) -> bool {
-        matches!(effect, ClientEffect::LoadBand { request_id }
+        matches!(effect, ClientEffect::LoadBand { request_id } | ClientEffect::RhoHistory { request_id, .. }
             if self.background_load_request_id == Some(*request_id))
             || matches!(effect, ClientEffect::ListAllTasks { .. })
             || matches!(
@@ -667,6 +694,7 @@ fn action_requires_server(state: Option<&ClientState>, action: &ComponentAction)
         ComponentAction::SelectDate(_)
             | ComponentAction::SwitchListMode(_)
             | ComponentAction::SelectLoadDate(_)
+            | ComponentAction::SelectRhoDate(_)
             | ComponentAction::RefreshLoad
             | ComponentAction::AutoSession
             | ComponentAction::TimedAutoSession(_)
@@ -713,7 +741,8 @@ pub(crate) fn reduce_component_action_at<S: KeyValueStorage>(
             state.switch_tab(ActiveTab::List);
             state.select_logical_date(&logical_date)
         }
-        ComponentAction::RefreshLoad => state.request_load_band(),
+        ComponentAction::SelectRhoDate(day) => state.select_logical_date(&day.to_string()),
+        ComponentAction::RefreshLoad => state.refresh_list_and_load(),
         ComponentAction::SelectAllTasks => state.select_all_tasks(),
         ComponentAction::RetryAllTasks => state.retry_all_tasks(),
         ComponentAction::CreateTask(request) => state.request_create_task(storage, request),

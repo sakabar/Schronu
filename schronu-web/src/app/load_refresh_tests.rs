@@ -113,25 +113,20 @@ fn 完了成功後は表示tabと一覧modeにかかわらず一覧に続けて�
                     let ClientEffect::LoadBand { request_id } = load else {
                         panic!("expected workload request: {load:?}")
                     };
-                    assert_eq!(
-                        apply_response(&mut state, &storage, response(), false),
-                        ClientEffect::None
+                    let rho = apply_response(
+                        &mut state,
+                        &storage,
+                        ClientResponse::LoadBand {
+                            request_id,
+                            result: Ok(WebSuccess {
+                                snapshot: load_snapshot(1_300),
+                                data: load_data(vec![band_day("2026-09-27", 2)]),
+                            }),
+                        },
+                        false,
                     );
-                    assert_eq!(
-                        apply_response(
-                            &mut state,
-                            &storage,
-                            ClientResponse::LoadBand {
-                                request_id,
-                                result: Ok(WebSuccess {
-                                    snapshot: load_snapshot(1_300),
-                                    data: load_data(vec![band_day("2026-09-27", 2)]),
-                                }),
-                            },
-                            false
-                        ),
-                        ClientEffect::None
-                    );
+                    assert!(matches!(rho, ClientEffect::RhoHistory { request, .. }
+                        if request.logical_date == "2026-09-27"));
                     assert_eq!(state.band_rows()[0].durations.unavailable_seconds, 2);
                 }
             }
@@ -308,19 +303,20 @@ fn 全tabの復元でbootstrapと保存一覧の更新後に一度だけ負荷�
                     let ClientEffect::LoadBand { request_id } = effect else {
                         unreachable!()
                     };
-                    assert_eq!(
-                        client.apply_response(
-                            &storage,
-                            ClientResponse::LoadBand {
-                                request_id,
-                                result: Ok(WebSuccess {
-                                    snapshot: load_snapshot(1_300),
-                                    data: load_data(Vec::new())
-                                })
-                            }
-                        ),
-                        ClientEffect::None
+                    let rho = client.apply_response(
+                        &storage,
+                        ClientResponse::LoadBand {
+                            request_id,
+                            result: Ok(WebSuccess {
+                                snapshot: load_snapshot(1_300),
+                                data: load_data(Vec::new()),
+                            }),
+                        },
                     );
+                    assert!(client.effect_is_background(&rho));
+                    let shared_day = if has_list { "2026-09-28" } else { "2026-09-27" };
+                    assert!(matches!(rho, ClientEffect::RhoHistory { request, .. }
+                        if request.logical_date == shared_day));
                     assert_eq!(client.refresh_failed(), has_list && fail_list);
                 }
             }
@@ -377,8 +373,11 @@ fn 完了後の負荷取得失敗は表示を維持し手動更新で再試行�
     assert_eq!(state.band_observed_at_epoch_ms(), Some(1_050));
     assert!(state.band_error().is_some());
     assert!(!state.band_loading());
+    let list =
+        reduce_component_action_at(&mut state, &storage, 1_500, ComponentAction::RefreshLoad);
+    assert!(matches!(list, ClientEffect::ListTasks { .. }));
     assert!(matches!(
-        reduce_component_action_at(&mut state, &storage, 1_500, ComponentAction::RefreshLoad),
+        apply_response(&mut state, &storage, list_response(list, false), false),
         ClientEffect::LoadBand { .. }
     ));
 }
