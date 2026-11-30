@@ -15,7 +15,6 @@ use super::load_view::{routine_today_remaining_available_seconds, LoadView};
 use super::session_view::{SessionAction, SessionActionKind};
 use super::view_test_support::{
     dispatch_click, rebuild_with_class_click_listeners, rebuild_with_click_listeners,
-    select_daily_load,
 };
 use crate::client::date_input::DateInputState;
 use crate::client::state::{ActiveTab, ClientEffect, ServerFailure};
@@ -126,7 +125,7 @@ fn 固定navigationは4tabの選択状態とcallbackを提供する() {
 }
 
 fn render_band_load_view(dom: &mut VirtualDom) -> String {
-    select_daily_load(dom);
+    dom.rebuild_to_vec();
     dioxus::ssr::render(dom)
 }
 
@@ -225,7 +224,7 @@ fn 負荷viewは日次帯と累積差分と超過を表示して日付を通知�
 }
 
 #[test]
-fn 負荷viewはrhoを初期表示して日別負荷と繰返負荷へ切り替える() {
+fn 負荷viewは日別負荷を初期表示して繰返負荷へ切り替える() {
     #[derive(Clone)]
     struct Props {
         refresh_count: Arc<Mutex<usize>>,
@@ -293,21 +292,18 @@ fn 負荷viewはrhoを初期表示して日別負荷と繰返負荷へ切り替�
     );
     let tabs = rebuild_with_class_click_listeners(&mut dom, "load-mode-tab");
     let initial_html = dioxus::ssr::render(&dom);
-    assert!(initial_html.contains("aria-pressed=true>ρ推移"), "{initial_html}");
-    assert!(!initial_html.contains("帯の凡例"), "{initial_html}");
+    assert!(
+        initial_html.contains("aria-pressed=true>日別負荷"),
+        "{initial_html}"
+    );
+    assert!(initial_html.contains("今日から14日の負荷"), "{initial_html}");
+    assert!(initial_html.contains("帯の凡例"), "{initial_html}");
     assert!(!initial_html.contains("routine-load-table"), "{initial_html}");
     let rho_tab = initial_html.find(">ρ推移</button>").unwrap();
     let daily_tab = initial_html.find(">日別負荷</button>").unwrap();
     let routine_tab = initial_html.find(">繰返負荷</button>").unwrap();
     assert!(rho_tab < daily_tab && daily_tab < routine_tab, "{initial_html}");
     assert_eq!(tabs.len(), 3);
-
-    dispatch_click(&dom, tabs[1]);
-    dom.render_immediate_to_vec();
-    let daily_html = dioxus::ssr::render(&dom);
-    assert!(daily_html.contains("今日から14日の負荷"), "{daily_html}");
-    assert!(daily_html.contains("帯の凡例"), "{daily_html}");
-    assert!(daily_html.contains("aria-pressed=true>日別負荷"), "{daily_html}");
 
     dispatch_click(&dom, tabs[2]);
     dom.render_immediate_to_vec();
