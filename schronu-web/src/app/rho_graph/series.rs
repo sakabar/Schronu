@@ -6,7 +6,7 @@ pub(super) const MAX_RATIO: f64 = 1.1;
 pub(super) const CROSSING_LEVELS: [f64; 2] = [0.0, 1.0];
 
 pub(super) fn plot_y(ratio: f64) -> f64 {
-    130. - 100. * ratio.min(MAX_RATIO) / MAX_RATIO
+    130. - 116. * (ratio.min(MAX_RATIO) / MAX_RATIO)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -366,9 +366,10 @@ mod tests {
 
     #[test]
     fn 上限以上は無限も含めて同じ高さに描く() {
+        assert_eq!(plot_y(0.), 130.);
         assert!(plot_y(1.05) > plot_y(MAX_RATIO));
         for ratio in [1.1, 1.10001, f64::INFINITY] {
-            assert_eq!(plot_y(ratio), 30.);
+            assert_eq!(plot_y(ratio), 14.);
         }
     }
 }
