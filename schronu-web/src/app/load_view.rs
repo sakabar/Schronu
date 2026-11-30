@@ -79,7 +79,14 @@ pub(crate) fn LoadView(
     on_refresh: EventHandler<()>,
     on_select_date: EventHandler<String>,
 ) -> Element {
-    let mut mode = use_signal(|| LoadMode::Rho);
+    let frozen = offline_last_schedule_date.is_some();
+    let mut mode = use_signal(|| {
+        if frozen {
+            LoadMode::Rho
+        } else {
+            LoadMode::Band
+        }
+    });
     let mut buffer_enabled = use_signal(|| {
         #[cfg(all(feature = "web", target_arch = "wasm32"))]
         return load_single_task_buffer(&crate::client::work_sessions::BrowserLocalStorage);
@@ -118,7 +125,6 @@ pub(crate) fn LoadView(
             )
         })
         .unwrap_or_else(|| "未取得".to_owned());
-    let frozen = offline_last_schedule_date.is_some();
     let hide_refresh = frozen;
     let load_refreshing = loading || rho_state.as_ref().is_some_and(|state| state.loading);
     let refresh_disabled = hide_refresh || server_actions_blocked || load_refreshing;

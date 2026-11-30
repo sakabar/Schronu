@@ -2797,7 +2797,36 @@ body:has(.offline-shell) {
 /* Interleave the dots when both times fall at the same position. */
 .rho-plot .rho-now { stroke-dashoffset: 4; }
 .rho-time-key::before { content: ""; border-left: 2px dotted currentColor; margin-right: .35rem; }
-.rho-times { display: flex; justify-content: space-between; grid-column: 2; font-size: .85rem; }
+.rho-times {
+    grid-column: 2;
+    display: grid;
+    grid-template-columns: minmax(0,1fr);
+    grid-auto-rows: 1.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: .85rem;
+}
+.rho-times li { grid-column: 1; position: relative; }
+.rho-times li::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: var(--rho-crossing-x);
+    height: .25rem;
+    border-left: 1px solid currentColor;
+    transform: translateX(-50%);
+}
+.rho-times li span {
+    position: absolute;
+    top: .3rem;
+    left: clamp(0px, calc(var(--rho-crossing-x) - var(--rho-crossing-width) / 2), max(0px, 100% - var(--rho-crossing-width)));
+    width: min(100%, var(--rho-crossing-width));
+    text-align: center;
+    white-space: nowrap;
+}
+.rho-crossing-0 span { color: var(--green-dark); }
+.rho-crossing-1 span { color: var(--red-dark); }
 .rho-readout { display: block; container-type: inline-size; }
 .rho-readout-time { display: flex; align-items: flex-end; gap: .75rem; }
 .rho-readout-time > * { font-size: 1rem; line-height: 1.5; }

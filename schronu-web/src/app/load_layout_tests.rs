@@ -1,5 +1,7 @@
 use super::super::load_view::LoadView;
-use super::super::view_test_support::{class_click_listeners, dispatch_click, select_daily_load};
+use super::super::view_test_support::{
+    class_click_listeners, dispatch_click, rebuild_with_class_click_listeners,
+};
 use crate::{BandDay, BandDurations};
 use dioxus::prelude::*;
 use std::sync::{Arc, Mutex};
@@ -47,7 +49,7 @@ fn render() -> String {
             start_date: None,
         },
     );
-    select_daily_load(&mut dom);
+    dom.rebuild_to_vec();
     dioxus::ssr::render(&dom)
 }
 
@@ -125,7 +127,7 @@ fn 日別負荷の各行は対象日の一覧選択を通知する() {
             start_date: None,
         },
     );
-    let listeners = class_click_listeners(select_daily_load(&mut dom), "load-day");
+    let listeners = rebuild_with_class_click_listeners(&mut dom, "load-day");
     assert_eq!(listeners.len(), 3);
     for id in &listeners {
         dispatch_click(&dom, *id);
@@ -181,7 +183,14 @@ fn オフライン負荷は保存日から十四日を表示し七日分の予�
             start_date: None,
         },
     );
-    let listeners = class_click_listeners(select_daily_load(&mut dom), "load-day");
+    let tabs = rebuild_with_class_click_listeners(&mut dom, "load-mode-tab");
+    let initial_html = dioxus::ssr::render(&dom);
+    assert!(
+        initial_html.contains("aria-pressed=true>ρ推移"),
+        "{initial_html}"
+    );
+    dispatch_click(&dom, tabs[1]);
+    let listeners = class_click_listeners(dom.render_immediate_to_vec().edits, "load-day");
     let html = dioxus::ssr::render(&dom);
     assert!(html.contains("2026-11-25から14日の負荷"));
     assert!(html.contains("8日目以降は予定の保存範囲外"));
@@ -212,7 +221,7 @@ fn 日別負荷の超過は余差を除き帯の余差と空きを維持する()
             start_date: None,
         },
     );
-    select_daily_load(&mut dom);
+    dom.rebuild_to_vec();
     let html = dioxus::ssr::render(&dom);
     let today = html
         .split_once("<button class=\"load-day is-today\"")
@@ -253,7 +262,7 @@ fn 日別負荷は開始曜日にかかわらず八日目の直前に区切り�
                 start_date: chrono::NaiveDate::from_ymd_opt(2026, 11, day),
             },
         );
-        select_daily_load(&mut dom);
+        dom.rebuild_to_vec();
         let html = dioxus::ssr::render(&dom);
         let (before, after) = html
             .split_once("<div class=\"load-horizon-divider\">8日目以降</div>")
@@ -278,7 +287,7 @@ fn 日別負荷は月境界を跨ぐ14日を表示し最終日を選択できる
             start_date: None,
         },
     );
-    let listeners = class_click_listeners(select_daily_load(&mut dom), "load-day");
+    let listeners = rebuild_with_class_click_listeners(&mut dom, "load-day");
     let html = dioxus::ssr::render(&dom);
     assert!(html.contains("今日から14日の負荷"), "{html}");
     assert_eq!(html.matches("<button class=\"load-day").count(), 14);
@@ -301,7 +310,7 @@ fn 日別負荷は日曜と月曜の間で週を分け月境界でも日付選�
             start_date: None,
         },
     );
-    let listeners = class_click_listeners(select_daily_load(&mut dom), "load-day");
+    let listeners = rebuild_with_class_click_listeners(&mut dom, "load-day");
     let html = dioxus::ssr::render(&dom);
     let weeks = html
         .split("<div class=\"load-week\">")
@@ -341,7 +350,7 @@ fn 日別負荷は月曜開始時に先頭の空週を追加しない() {
                 start_date: chrono::NaiveDate::from_ymd_opt(start.0, start.1, start.2),
             },
         );
-        select_daily_load(&mut dom);
+        dom.rebuild_to_vec();
         let html = dioxus::ssr::render(&dom);
         let weeks = html
             .split("<div class=\"load-week\">")
@@ -398,7 +407,7 @@ fn bounded_values_root() -> Element {
 #[test]
 fn 日別負荷の2桁表示は上限を超える実値をariaへ保持する() {
     let mut dom = VirtualDom::new(bounded_values_root);
-    select_daily_load(&mut dom);
+    dom.rebuild_to_vec();
     let html = dioxus::ssr::render(&dom);
     assert!(html.contains(">-99:59</strong>"));
     assert!(html.contains(">99:59</strong>"));
@@ -595,7 +604,7 @@ fn daily_load_radio_changes_all_fourteen_forecasts_without_refreshing() {
         }
     }
     let mut dom = VirtualDom::new(root);
-    let ids = event_listener_ids(select_daily_load(&mut dom), "change");
+    let ids = event_listener_ids(dom.rebuild_to_vec().edits, "change");
     let initial = dioxus::ssr::render(&dom);
     assert_eq!(initial.matches("繰返作業の失敗確率50%").count(), 12);
     assert_eq!(initial.matches("繰返作業の失敗確率49%").count(), 1);
