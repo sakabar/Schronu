@@ -1229,12 +1229,15 @@ test("mobile rho history supports date selection, chart inspection and cached da
             await expectRhoWeekday(page, "金");
             await page.click("翌日");
             await expectGraph();
-            assert.equal(page.requestCount(endpoint), calls+1, "return to the same historical day uses cache");
-            const apiCalls = page.apiRequestCount();
-            await page.click("ρ推移を更新");
-            await until("manual refresh fetched", () => page.requestCount(endpoint) === calls+2);
+            assert.equal(page.requestCount(endpoint), calls+2, "both historical date changes refresh the chart");
+            const scheduledCalls = page.requestCount("/api/web_list_tasks");
+            const loadCalls = page.requestCount("/api/web_load_band");
+            await page.click("更新");
+            await until("manual refresh fetched", () => page.requestCount(endpoint) === calls+3);
+            await until("manual refresh applied", () => page.evaluate("!document.querySelector('main[inert]')"));
             await expectGraph();
-            assert.equal(page.apiRequestCount(), apiCalls+1, "only the selected day's history is refreshed");
+            assert.equal(page.requestCount("/api/web_list_tasks"), scheduledCalls+1);
+            assert.equal(page.requestCount("/api/web_load_band"), loadCalls+1);
             await page.evaluate(`{
                 const input = document.querySelector('${input}');
                 input.value = "${tomorrow}";
@@ -1268,9 +1271,9 @@ test("mobile rho history supports date selection, chart inspection and cached da
             await until("today retains observation boundary", () => page.evaluate(
                 `!!document.querySelector(".rho-observed") || document.body.innerText.includes("対象タスクなし")`));
             await page.click("翌日");
-            await until("future cache reused", () => page.evaluate(
+            await until("future chart refreshed", () => page.evaluate(
                 `document.querySelector('${input}')?.value === "${tomorrow}" && !!document.querySelector(".rho-forecast-background")`));
-            assert.equal(page.requestCount(endpoint), futureCalls, "today and future use cached responses");
+            assert.equal(page.requestCount(endpoint), futureCalls+2, "both current and future date changes refresh the chart");
             await page.click("作成");
             await page.show("新しいタスク");
             await page.evaluate(`{
@@ -1283,16 +1286,18 @@ test("mobile rho history supports date selection, chart inspection and cached da
                 `!!document.querySelector(".create-task-success")?.textContent`));
             await page.click("負荷");
             await expectInitialRhoTab(page);
-            await until("today reloads after task mutation", () => page.requestCount(endpoint) > futureCalls);
+            const beforeRefresh = page.requestCount(endpoint);
+            await page.click("更新");
+            await until("shared date reloads after task mutation", () => page.requestCount(endpoint) === beforeRefresh+1);
+            await until("post-mutation refresh applied", () => page.evaluate("!document.querySelector('main[inert]')"));
             const afterMutation = page.requestCount(endpoint);
             await page.evaluate(`{
                 const date = document.querySelector('${input}');
-                date.value = "${tomorrow}";
+                date.value = "2025-01-04";
                 date.dispatchEvent(new Event("change", {bubbles:true}));
             }`);
-            await until("future cache invalidated after task mutation", () =>
-                page.requestCount(endpoint) === afterMutation+1 &&
-                page.evaluate(`document.querySelector('${input}')?.value === "${tomorrow}" && !!document.querySelector(".rho-forecast-background")`));
+            await until("historical chart fetched after task mutation", () => page.requestCount(endpoint) === afterMutation+1);
+            await expectGraph();
 
             const lastDate = await page.evaluate(`document.querySelector('${input}').max`);
             await page.evaluate(`{
@@ -1302,7 +1307,8 @@ test("mobile rho history supports date selection, chart inspection and cached da
             }`);
             await until("last future date disables next button", () => page.evaluate(`(() => {
                 const next = [...document.querySelectorAll(".rho-date-controls button")].find(button => button.textContent === "翌日");
-                return document.querySelector('${input}')?.value === "${lastDate}" && next?.disabled;
+                return document.querySelector('${input}')?.value === "${lastDate}" && next?.disabled
+                    && !document.querySelector("main[inert]");
             })()`));
 
             await page.evaluate(`{
@@ -1333,6 +1339,7 @@ test("mobile rho history supports date selection, chart inspection and cached da
                 date.dispatchEvent(new Event("change", {bubbles:true}));
             }`);
             await expectRhoWeekday(page, "日", "--red");
+            await until("Sunday refresh applied", () => page.evaluate("!document.querySelector('main[inert]')"));
             await page.click("翌日");
             await expectRhoWeekday(page, "月");
         });

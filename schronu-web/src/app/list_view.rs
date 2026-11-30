@@ -87,9 +87,10 @@ pub fn ListView(
     on_filter_change: EventHandler<String>,
 ) -> Element {
     let offline = offline_row_status.is_some();
-    let search_available = all_tasks_status
-        .as_ref()
-        .is_none_or(|status| matches!(status, AllTasksViewStatus::Loaded));
+    let search_available = matching_task_count.is_some()
+        || all_tasks_status
+            .as_ref()
+            .is_none_or(|status| matches!(status, AllTasksViewStatus::Loaded));
     let all_selected = all_tasks_status.is_some();
     let mut matching_rows = rows;
     if !all_selected || matching_task_count.is_none() {

@@ -4,25 +4,171 @@ use crate::app::effect_dispatcher::apply_response;
 use crate::client::state::ListMode;
 
 #[test]
-fn 負荷の読取は当日の推移キャッシュを維持し翌論理日には日付だけ変わる() {
-    let mut state = session_state(&MemoryStorage::default());
-    let (today, revision) = state.rho_cache_key().unwrap();
-    let tomorrow = today.succ_opt().unwrap();
-    for (observed_at, date) in [(1_100, today), (1_200, tomorrow)] {
-        let ClientEffect::LoadBand { request_id } = state.request_load_band() else {
-            panic!("expected load band request")
-        };
-        state.apply_load_band_result(
+fn 一覧とrhoの日付選択は表示tabを維持して共有し範囲外でrhoを取得しない() {
+    let storage = MemoryStorage::default();
+    let mut client = ComponentOrchestrator::new();
+    let ClientEffect::Bootstrap { request_id } = client.mount(&storage, 1_000) else {
+        panic!("expected bootstrap");
+    };
+    client.apply_response(
+        &storage,
+        ClientResponse::Bootstrap {
             request_id,
-            Ok(WebSuccess {
-                snapshot: ServerSnapshot {
-                    logical_date: date.to_string(),
-                    ..load_snapshot(observed_at)
-                },
+            result: Ok(load_snapshot(1_000)),
+        },
+    );
+
+    for (tab, date, in_range) in [
+        (ActiveTab::List, "2026-10-24", true),
+        (ActiveTab::List, "2026-10-25", false),
+        (ActiveTab::Load, "2026-09-26", true),
+    ] {
+        assert_eq!(
+            client.action(&storage, 1_000, ComponentAction::SwitchTab(tab)),
+            ClientEffect::None
+        );
+        let list = client.action(
+            &storage,
+            1_000,
+            if tab == ActiveTab::Load {
+                ComponentAction::SelectRhoDate(date.parse().unwrap())
+            } else {
+                ComponentAction::SelectDate(date.to_owned())
+            },
+        );
+        let state = client.state().unwrap();
+        assert_eq!(state.active_tab(), tab);
+        assert_eq!(state.selected_logical_date(), Some(date));
+        assert_eq!(state.rho_view().unwrap().day.to_string(), date);
+        if tab == ActiveTab::Load {
+            assert_eq!(client.date_input().text(), "2026/9/26");
+        }
+        let load = client.apply_response(&storage, list_response(list, false));
+        let ClientEffect::LoadBand { request_id } = load else {
+            panic!("expected load")
+        };
+        let response = || ClientResponse::LoadBand {
+            request_id,
+            result: Ok(WebSuccess {
+                snapshot: load_snapshot(1_300),
                 data: load_data(Vec::new()),
             }),
+        };
+        let rho = client.apply_response(&storage, response());
+        if in_range {
+            let ClientEffect::RhoHistory { request, .. } = rho else {
+                panic!("expected rho history");
+            };
+            assert_eq!(request.logical_date, date);
+        } else {
+            assert_eq!(rho, ClientEffect::None);
+        }
+        assert_eq!(
+            client.apply_response(&storage, response()),
+            ClientEffect::None
         );
-        assert_eq!(state.rho_cache_key(), Some((date, revision)));
+    }
+}
+
+#[test]
+fn 手動更新はactive一覧から始まり途中失敗後もrhoを取得して先行失敗を保つ() {
+    for mode in [ListMode::Scheduled, ListMode::Completed] {
+        let storage = MemoryStorage::default();
+        let mut state = session_state(&storage);
+        state.switch_list_mode(mode);
+        let list =
+            reduce_component_action_at(&mut state, &storage, 1_000, ComponentAction::RefreshLoad);
+        assert!(match mode {
+            ListMode::Scheduled => matches!(list, ClientEffect::ListTasks { .. }),
+            ListMode::Completed => matches!(list, ClientEffect::ListCompletedTasks { .. }),
+        });
+        let ClientEffect::LoadBand { request_id } =
+            apply_response(&mut state, &storage, list_response(list, true), false)
+        else {
+            panic!("expected load")
+        };
+        let error = state.display_error().cloned().unwrap();
+        let ClientEffect::RhoHistory {
+            request_id,
+            request,
+        } = apply_response(
+            &mut state,
+            &storage,
+            ClientResponse::LoadBand {
+                request_id,
+                result: Err(ServerFailure::Transport("load failure".to_owned())),
+            },
+            false,
+        )
+        else {
+            panic!("expected rho history")
+        };
+        assert_eq!(request.logical_date, "2026-09-27");
+        assert_eq!(state.display_error(), Some(&error));
+        let report = schronu_shared::rho::RhoHistory {
+            start: 0,
+            end: 60,
+            observed: 0,
+            today: true,
+            last_selectable_date: "2026-10-24".to_owned(),
+            forecast: Vec::new(),
+            completed: Vec::new(),
+            one: 1,
+            repeat: 0,
+            unfinished_count: 1,
+            free_minutes: vec![true],
+        };
+        apply_response(
+            &mut state,
+            &storage,
+            ClientResponse::RhoHistory {
+                request_id,
+                result: Ok(report.clone()),
+            },
+            false,
+        );
+        assert_eq!(state.rho_view().unwrap().report, Some(report.clone()));
+
+        let ClientEffect::LoadBand { request_id } = state.request_load_band() else {
+            panic!("expected load");
+        };
+        let ClientEffect::RhoHistory {
+            request_id: superseded,
+            ..
+        } = state.apply_load_band_result(
+            request_id,
+            Err(ServerFailure::Transport("failure".to_owned())),
+        )
+        else {
+            panic!("expected rho")
+        };
+        let ClientEffect::LoadBand { request_id } = state.request_load_band() else {
+            panic!("expected load");
+        };
+        let ClientEffect::RhoHistory {
+            request_id: latest, ..
+        } = state.apply_load_band_result(
+            request_id,
+            Err(ServerFailure::Transport("failure".to_owned())),
+        )
+        else {
+            panic!("expected rho")
+        };
+        state.apply_rho_history_result(
+            superseded,
+            Ok(schronu_shared::rho::RhoHistory {
+                one: 999,
+                ..report.clone()
+            }),
+        );
+        state.apply_rho_history_result(
+            latest,
+            Err(ServerFailure::Transport("rho failure".to_owned())),
+        );
+        let view = state.rho_view().unwrap();
+        assert_eq!(view.report, Some(report));
+        assert!(view.error.is_some());
+        assert_eq!(state.display_error(), Some(&error));
     }
 }
 
@@ -53,7 +199,7 @@ fn 初回bootstrapの成功失敗とも負荷を背景取得し重複応答を�
         let ClientEffect::LoadBand { request_id } = load else {
             unreachable!()
         };
-        client.apply_response(
+        let rho = client.apply_response(
             &storage,
             ClientResponse::LoadBand {
                 request_id,
@@ -63,6 +209,8 @@ fn 初回bootstrapの成功失敗とも負荷を背景取得し重複応答を�
                 }),
             },
         );
+        assert!(matches!(rho, ClientEffect::RhoHistory { .. }));
+        assert!(client.effect_is_background(&rho));
         assert_eq!(client.refresh_failed(), fail);
         assert_eq!(client.state().unwrap().display_error().is_some(), fail);
     }
@@ -389,4 +537,94 @@ fn 作成成功後は一覧への遷移と取得に続けて負荷を一度取�
         client.apply_response(&storage, response()),
         ClientEffect::None
     );
+}
+
+#[test]
+fn 全件の手動更新は先頭から取得し失敗時に前回結果と背景更新を維持する() {
+    let storage = MemoryStorage::default();
+    let mut client = ComponentOrchestrator::new();
+    let ClientEffect::Bootstrap { request_id } = client.mount(&storage, 1_000) else {
+        panic!("expected bootstrap");
+    };
+    client.apply_response(
+        &storage,
+        ClientResponse::Bootstrap {
+            request_id,
+            result: Ok(load_snapshot(1_000)),
+        },
+    );
+    let ClientEffect::ListAllTasks {
+        request_id,
+        request,
+    } = client.action(&storage, 1_000, ComponentAction::SelectAllTasks)
+    else {
+        panic!("expected all tasks")
+    };
+    let initial_load = client.apply_response(
+        &storage,
+        ClientResponse::ListAllTasks {
+            request_id,
+            request,
+            result: Ok(WebSuccess {
+                snapshot: load_snapshot(1_100),
+                data: crate::AllTaskPage {
+                    rows: Vec::new(),
+                    next_cursor: None,
+                },
+            }),
+        },
+    );
+
+    let refresh = client.action(&storage, 1_100, ComponentAction::RefreshLoad);
+    assert!(client.effect_is_background(&refresh));
+    let ClientEffect::ListAllTasks {
+        request_id,
+        request,
+    } = refresh
+    else {
+        panic!("expected all tasks refresh")
+    };
+    assert_eq!(request.cursor, None);
+    let ClientEffect::LoadBand {
+        request_id: superseded,
+    } = initial_load
+    else {
+        panic!("expected initial load")
+    };
+    assert_eq!(
+        client.apply_response(
+            &storage,
+            ClientResponse::LoadBand {
+                request_id: superseded,
+                result: Err(ServerFailure::Transport("obsolete".to_owned())),
+            }
+        ),
+        ClientEffect::None
+    );
+    let load = client.apply_response(
+        &storage,
+        ClientResponse::ListAllTasks {
+            request_id,
+            request,
+            result: Err(ServerFailure::Transport("list failure".to_owned())),
+        },
+    );
+    assert_eq!(client.state().unwrap().all_task_rows(), Some([].as_slice()));
+    assert!(client.state().unwrap().all_tasks_failure().is_some());
+    assert!(client.effect_is_background(&load));
+    let ClientEffect::LoadBand { request_id } = load else {
+        panic!("expected load")
+    };
+    let rho = client.apply_response(
+        &storage,
+        ClientResponse::LoadBand {
+            request_id,
+            result: Ok(WebSuccess {
+                snapshot: load_snapshot(1_200),
+                data: load_data(Vec::new()),
+            }),
+        },
+    );
+    assert!(matches!(rho, ClientEffect::RhoHistory { .. }));
+    assert!(client.effect_is_background(&rho));
 }

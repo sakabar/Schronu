@@ -1,5 +1,16 @@
 use super::*;
-use crate::{BandDay, LoadData, RoutineLoadReport, WebSuccess};
+use crate::{BandDay, ListCompletedTasksRequest, LoadData, RoutineLoadReport, WebSuccess};
+use chrono::{Duration, NaiveDate};
+use schronu_shared::rho::RhoHistory;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct RhoViewState {
+    pub(crate) day: NaiveDate,
+    pub(crate) last_date: NaiveDate,
+    pub(crate) report: Option<RhoHistory>,
+    pub(crate) loading: bool,
+    pub(crate) error: Option<String>,
+}
 
 pub(super) struct LoadState {
     pub(super) rows: Vec<BandDay>,
@@ -9,6 +20,9 @@ pub(super) struct LoadState {
     pub(super) loading: bool,
     pub(super) error: Option<String>,
     pub(super) latest_request_id: Option<u64>,
+    rho_request: Option<(u64, NaiveDate)>,
+    rho_report: Option<(NaiveDate, RhoHistory)>,
+    rho_error: Option<(NaiveDate, String)>,
 }
 
 impl LoadState {
@@ -21,6 +35,9 @@ impl LoadState {
             loading: false,
             error: None,
             latest_request_id: None,
+            rho_request: None,
+            rho_report: None,
+            rho_error: None,
         }
     }
 }
@@ -50,7 +67,110 @@ impl ClientState {
         self.load.error.as_deref()
     }
 
+    pub(super) fn invalidate_load_requests(&mut self) {
+        self.load.latest_request_id = None;
+        self.load.loading = false;
+        self.load.rho_request = None;
+    }
+
+    fn rho_dates(&self) -> Option<(NaiveDate, NaiveDate)> {
+        let today: NaiveDate = self.snapshot()?.logical_date.parse().ok()?;
+        let day = self
+            .selected_logical_date()
+            .and_then(|date| date.parse().ok())
+            .unwrap_or(today);
+        let last_date = today
+            .checked_add_signed(Duration::days(27))
+            .unwrap_or(NaiveDate::MAX);
+        Some((day, last_date))
+    }
+
+    #[cfg_attr(
+        not(any(
+            all(test, feature = "server"),
+            all(feature = "web", target_arch = "wasm32")
+        )),
+        allow(dead_code)
+    )]
+    pub(crate) fn rho_view(&self) -> Option<RhoViewState> {
+        let (day, last_date) = self.rho_dates()?;
+        Some(RhoViewState {
+            day,
+            last_date,
+            report: self
+                .load
+                .rho_report
+                .as_ref()
+                .filter(|(date, _)| *date == day && day <= last_date)
+                .map(|(_, report)| report.clone()),
+            loading: self.load.rho_request.is_some_and(|(_, date)| date == day),
+            error: self
+                .load
+                .rho_error
+                .as_ref()
+                .filter(|(date, _)| *date == day && day <= last_date)
+                .map(|(_, error)| error.clone()),
+        })
+    }
+
+    fn request_rho_history(&mut self) -> ClientEffect {
+        let Some((day, last_date)) = self.rho_dates() else {
+            return ClientEffect::None;
+        };
+        if day > last_date {
+            return ClientEffect::None;
+        }
+        let Some(request_id) = self.allocate_read_request_id() else {
+            return ClientEffect::None;
+        };
+        self.load.rho_request = Some((request_id, day));
+        self.load.rho_error = None;
+        ClientEffect::RhoHistory {
+            request_id,
+            request: ListCompletedTasksRequest {
+                logical_date: day.to_string(),
+            },
+        }
+    }
+
+    #[cfg(any(
+        all(test, any(feature = "web", feature = "server")),
+        all(feature = "web", target_arch = "wasm32")
+    ))]
+    pub(crate) fn apply_rho_history_result(
+        &mut self,
+        request_id: u64,
+        result: Result<RhoHistory, ServerFailure>,
+    ) {
+        let Some((expected_id, day)) = self.load.rho_request else {
+            return;
+        };
+        if request_id != expected_id {
+            return;
+        }
+        self.load.rho_request = None;
+        if !self
+            .rho_dates()
+            .is_some_and(|(selected, _)| day == selected)
+        {
+            return;
+        }
+        match result {
+            Ok(report) => self.load.rho_report = Some((day, report)),
+            Err(error) => {
+                let message = match error {
+                    ServerFailure::Operation(error) => error.message,
+                    ServerFailure::Transport(_) => {
+                        "ρ推移を取得できませんでした。再試行してください。".to_owned()
+                    }
+                };
+                self.load.rho_error = Some((day, message));
+            }
+        }
+    }
+
     pub fn request_load_band(&mut self) -> ClientEffect {
+        self.invalidate_load_requests();
         let Some(request_id) = self.allocate_read_request_id() else {
             return ClientEffect::None;
         };
@@ -75,7 +195,7 @@ impl ClientState {
             Ok(success) => {
                 let observed_at = success.snapshot.observed_at_epoch_ms;
                 if self.apply_snapshot_metadata(success.snapshot).is_none() {
-                    return ClientEffect::None;
+                    return self.request_rho_history();
                 }
                 self.load.repetition_skip_sources = success.data.repetition_skip_sources;
                 self.load.rows = success.data.band_days;
@@ -107,6 +227,6 @@ impl ClientState {
                 }
             }
         }
-        ClientEffect::None
+        self.request_rho_history()
     }
 }

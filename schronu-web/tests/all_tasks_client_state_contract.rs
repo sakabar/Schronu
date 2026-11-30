@@ -136,7 +136,7 @@ fn all一覧は失敗時に途中行を破棄しretryを先頭から開始する
 }
 
 #[test]
-fn 日付選択中もall取得を継続し古いresponseは無視する() {
+fn 日付選択時に古いall応答を無効化し再選択時は取り直す() {
     let storage = FakeStorage::default();
     let mut state = load_client_state(&storage, 0).unwrap();
     let (request_id, request) = all_effect(state.select_all_tasks());
@@ -144,14 +144,20 @@ fn 日付選択中もall取得を継続し古いresponseは無視する() {
     let date_effect = state.select_logical_date("2026-09-06");
     assert!(matches!(date_effect, ClientEffect::ListTasks { .. }));
     assert_eq!(state.list_selection(), ListSelection::Date);
-    state.apply_all_tasks_result(
-        request_id,
-        request.clone(),
-        Ok(page(vec![all_row(0)], None)),
+    assert_eq!(
+        state.apply_all_tasks_result(
+            request_id,
+            request.clone(),
+            Ok(page(vec![all_row(0)], None)),
+        ),
+        ClientEffect::None
     );
-    assert_eq!(state.all_tasks_status(), AllTasksStatus::Loaded);
+    assert_eq!(state.all_tasks_status(), AllTasksStatus::NotLoaded);
     assert_eq!(state.list_selection(), ListSelection::Date);
-    assert_eq!(state.select_all_tasks(), ClientEffect::None);
+    let (next_id, next_request) = all_effect(state.select_all_tasks());
+    assert_ne!(next_id, request_id);
+    assert_eq!(next_request.cursor, None);
+    state.apply_all_tasks_result(next_id, next_request, Ok(page(vec![all_row(0)], None)));
 
     state.select_logical_date("2026-09-06");
     let defer = state.request_defer_task(

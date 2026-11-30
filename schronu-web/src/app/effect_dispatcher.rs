@@ -8,6 +8,7 @@ use crate::{
     RecordSessionResult, ScheduledTaskRow, ServerSnapshot, SessionTask, WebError, WebSuccess,
 };
 use dioxus::prelude::ServerFnError;
+use schronu_shared::rho::RhoHistory;
 
 pub(crate) trait WebGateway {
     async fn set_repetition_skip(
@@ -41,6 +42,13 @@ pub(crate) trait WebGateway {
 
     async fn load_band(&self) -> Result<Result<WebSuccess<LoadData>, WebError>, ServerFnError> {
         unreachable!("load_band is not implemented by this test gateway")
+    }
+
+    async fn rho_history(
+        &self,
+        _request: ListCompletedTasksRequest,
+    ) -> Result<Result<RhoHistory, WebError>, ServerFnError> {
+        unreachable!("rho_history is not implemented by this test gateway")
     }
 
     async fn auto_session(
@@ -117,6 +125,13 @@ impl WebGateway for ServerFunctionGateway {
         super::load_band().await
     }
 
+    async fn rho_history(
+        &self,
+        request: ListCompletedTasksRequest,
+    ) -> Result<Result<RhoHistory, WebError>, ServerFnError> {
+        super::web_endpoint::rho_history(request).await
+    }
+
     async fn auto_session(
         &self,
         max_minutes: Option<i64>,
@@ -185,6 +200,10 @@ pub(crate) enum ClientResponse {
     LoadBand {
         request_id: u64,
         result: Result<WebSuccess<LoadData>, ServerFailure>,
+    },
+    RhoHistory {
+        request_id: u64,
+        result: Result<RhoHistory, ServerFailure>,
     },
     AutoSession {
         request_id: u64,
@@ -258,6 +277,13 @@ pub(crate) async fn execute_effect<G: WebGateway>(
         ClientEffect::LoadBand { request_id } => Some(ClientResponse::LoadBand {
             request_id,
             result: normalize_endpoint_result(gateway.load_band().await),
+        }),
+        ClientEffect::RhoHistory {
+            request_id,
+            request,
+        } => Some(ClientResponse::RhoHistory {
+            request_id,
+            result: normalize_endpoint_result(gateway.rho_history(request).await),
         }),
         ClientEffect::AutoSession {
             request_id,
@@ -365,6 +391,10 @@ pub(crate) fn apply_response<S: KeyValueStorage>(
         } => state.apply_all_tasks_result(request_id, request, result),
         ClientResponse::LoadBand { request_id, result } => {
             state.apply_load_band_result(request_id, result)
+        }
+        ClientResponse::RhoHistory { request_id, result } => {
+            state.apply_rho_history_result(request_id, result);
+            ClientEffect::None
         }
         ClientResponse::AutoSession { request_id, result } => {
             state.apply_auto_session_result(storage, request_id, result)

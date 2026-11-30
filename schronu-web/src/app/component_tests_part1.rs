@@ -291,7 +291,8 @@ fn 負荷viewはrhoを初期表示して日別負荷と繰返負荷へ切り替�
             refresh_count: Arc::clone(&refresh_count),
         },
     );
-    let tabs = rebuild_with_class_click_listeners(&mut dom, "load-mode-tab");
+    let buttons = rebuild_with_click_listeners(&mut dom);
+    let [refresh, _, daily, routine] = buttons.as_slice() else { panic!("expected refresh and mode buttons") };
     let initial_html = dioxus::ssr::render(&dom);
     assert!(initial_html.contains("aria-pressed=true>ρ推移"), "{initial_html}");
     assert!(!initial_html.contains("帯の凡例"), "{initial_html}");
@@ -300,16 +301,20 @@ fn 負荷viewはrhoを初期表示して日別負荷と繰返負荷へ切り替�
     let daily_tab = initial_html.find(">日別負荷</button>").unwrap();
     let routine_tab = initial_html.find(">繰返負荷</button>").unwrap();
     assert!(rho_tab < daily_tab && daily_tab < routine_tab, "{initial_html}");
-    assert_eq!(tabs.len(), 3);
+    dispatch_click(&dom, *refresh);
+    assert_eq!(*refresh_count.lock().unwrap(), 1);
 
-    dispatch_click(&dom, tabs[1]);
+    dispatch_click(&dom, *daily);
     dom.render_immediate_to_vec();
     let daily_html = dioxus::ssr::render(&dom);
     assert!(daily_html.contains("今日から14日の負荷"), "{daily_html}");
     assert!(daily_html.contains("帯の凡例"), "{daily_html}");
     assert!(daily_html.contains("aria-pressed=true>日別負荷"), "{daily_html}");
 
-    dispatch_click(&dom, tabs[2]);
+    assert_eq!(*refresh_count.lock().unwrap(), 1, "表示切替で通信を要求しない");
+    dispatch_click(&dom, *refresh);
+    assert_eq!(*refresh_count.lock().unwrap(), 2);
+    dispatch_click(&dom, *routine);
     dom.render_immediate_to_vec();
     let routine_html = dioxus::ssr::render(&dom);
 
@@ -388,7 +393,9 @@ fn 負荷viewはrhoを初期表示して日別負荷と繰返負荷へ切り替�
     );
     assert!(!routine_html.contains("role=\"tablist\""), "{routine_html}");
     assert!(!routine_html.contains("帯の凡例"), "{routine_html}");
-    assert_eq!(*refresh_count.lock().unwrap(), 0, "表示切替で通信を要求しない");
+    assert_eq!(*refresh_count.lock().unwrap(), 2, "表示切替で通信を要求しない");
+    dispatch_click(&dom, *refresh);
+    assert_eq!(*refresh_count.lock().unwrap(), 3);
 }
 
 #[test]
@@ -1007,7 +1014,7 @@ fn component_actionは仕様の六操作だけをserver_effectへ変換する() 
 }
 
 #[test]
-fn 負荷tab切替は通信せず更新だけがload_bandを要求する() {
+fn 負荷tab切替は通信せず手動更新は一覧取得から始まる() {
     let storage = MemoryStorage::default();
     let (mut state, _) = initialize_client(&storage, 1_000);
 
@@ -1055,15 +1062,25 @@ fn 負荷tab切替は通信せず更新だけがload_bandを要求する() {
         );
     }
 
-    let refreshed = reduce_component_action_at(
+    let bootstrap = state.request_bootstrap();
+    let ClientEffect::Bootstrap { request_id } = bootstrap else {
+        panic!("expected bootstrap");
+    };
+    state.apply_bootstrap_result(request_id, Ok(load_snapshot(1_000)));
+    let ClientEffect::ListTasks { request_id, request } = reduce_component_action_at(
         &mut state,
         &storage,
         1_000,
         ComponentAction::RefreshLoad,
-    );
-    assert!(matches!(refreshed, ClientEffect::LoadBand { .. }));
-    let ClientEffect::LoadBand { request_id } = refreshed else {
-        unreachable!()
+    ) else {
+        panic!("expected list refresh");
+    };
+    let ClientEffect::LoadBand { request_id } = state.apply_list_result(
+        request_id,
+        &request.logical_date,
+        Ok(WebSuccess { snapshot: load_snapshot(1_050), data: Vec::new() }),
+    ) else {
+        panic!("expected load band");
     };
     state.apply_load_band_result(
         request_id,
@@ -1327,8 +1344,6 @@ fn 作成formは成功時だけ入力を消して作成tabに留まる() {
         request_id: bootstrap_id,
         result: Ok(initial),
     });
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 9, 5).unwrap();
-    assert_eq!(orchestrator.state().unwrap().rho_cache_key(), Some((today, 0)));
     orchestrator.action(&storage, 1_000, ComponentAction::SwitchTab(ActiveTab::Create));
     orchestrator.edit_create_name("contract task https://example.com/created".to_owned());
     orchestrator.edit_create_minutes("25".to_owned());
@@ -1357,7 +1372,6 @@ fn 作成formは成功時だけ入力を消して作成tabに留まる() {
             },
         }),
     });
-    assert_eq!(orchestrator.state().unwrap().rho_cache_key(), Some((today, 1)));
     assert_eq!(orchestrator.create_name(), "");
     assert_eq!(orchestrator.create_minutes(), "");
     assert_eq!(orchestrator.creation_day(), TaskCreationDay::SevenDaysLater);
@@ -1383,7 +1397,6 @@ fn 作成formは成功時だけ入力を消して作成tabに留まる() {
     assert_eq!(orchestrator.create_minutes(), "");
     assert_eq!(orchestrator.creation_day(), TaskCreationDay::Today);
     assert!(orchestrator.create_success().is_none());
-    assert_eq!(orchestrator.state().unwrap().rho_cache_key(), Some((today, 1)));
 }
 
 #[test]
