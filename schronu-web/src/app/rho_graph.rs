@@ -423,7 +423,7 @@ mod tests {
         for time in end - 59..=end {
             for series in [&history, &forecast] {
                 let point = series.at(time);
-                assert_eq!(point.available, 0);
+                assert_eq!(point.available, end - time);
                 assert_eq!(point.ratios(), [0.0, 0.0]);
             }
         }
@@ -468,22 +468,79 @@ mod tests {
     }
 
     #[test]
-    fn 分途中の残り時間は拘束枠と暦の丸めを適用する() {
+    fn 分途中の残り時間は利用可能枠で秒ごとに減り拘束枠で横ばいになる() {
         let mut report = fixture();
         report.free_minutes[67] = false;
         let data = Series::build(&report, &[]);
         assert_eq!(data.at(66 * 60).available, 23 * 60);
-        assert_eq!(data.at(66 * 60 + 37).available, 23 * 60);
+        assert_eq!(data.at(66 * 60 + 37).available, 23 * 60 - 37);
+        for time in [67 * 60, 67 * 60 + 37, 68 * 60] {
+            assert_eq!(data.at(time).available, 22 * 60);
+        }
+        assert_eq!(data.at(68 * 60 + 1).available, 22 * 60 - 1);
+        assert_eq!(
+            data.at(report.observed).available,
+            report.end - report.observed - 60
+        );
+        assert_eq!(
+            data.at(report.observed + 1).available,
+            report.end - report.observed - 60 - 1
+        );
         assert_eq!(data.cutoff, report.observed);
         assert_eq!(data.at(report.end).time, report.end);
     }
 
     #[test]
-    fn 分の途中に単発の無限区間から有限超過を経て通常域に戻る() {
+    fn 可処分時間と作業残量が同じ速さで減る区間に分境界の跳ねがない() {
         let report = RhoHistory {
             start: 0,
             end: 180,
-            observed: 60,
+            observed: 90,
+            today: true,
+            free_minutes: vec![true; 3],
+            completed: vec![RhoCompletion {
+                end: 90,
+                actual: 90,
+                estimate: 90,
+                repetitive: false,
+            }],
+            forecast: vec![schronu_shared::rho::RhoPlanSegment {
+                start: 90,
+                end: 180,
+                work: 90,
+                repetitive: false,
+            }],
+            one: 90,
+            repeat: 0,
+            unfinished_count: 1,
+            ..fixture()
+        };
+        let data = Series::build(&report, &[]);
+        for time in 0..report.end {
+            assert_eq!(data.at(time).ratios(), [1.0, 1.0], "time: {time}");
+        }
+        let y = format!(",{:.3}", plot_y(1.0));
+        assert!(data
+            .paths
+            .iter()
+            .all(|path| path.split('L').all(|point| point.contains(&y))));
+        for path in &data.forecast_paths {
+            let (final_point, before_end) = path
+                .rsplit_once('L')
+                .map(|(head, tail)| (tail, head))
+                .unwrap();
+            assert!(before_end.split('L').all(|point| point.contains(&y)));
+            assert_eq!(final_point, "1000.000,130.000");
+        }
+        assert_eq!(data.at(report.end).ratios(), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn 拘束のない時間でも残量が容量を使い切れば単発は無限になる() {
+        let report = RhoHistory {
+            start: 0,
+            end: 180,
+            observed: 180,
             today: true,
             last_selectable_date: "2026-12-26".into(),
             forecast: vec![],
@@ -493,21 +550,18 @@ mod tests {
             free_minutes: vec![true; 3],
             completed: vec![RhoCompletion {
                 end: 150,
-                actual: 150,
+                actual: 120,
                 estimate: 150,
                 repetitive: true,
             }],
         };
         let data = Series::build(&report, &[]);
         assert!(data.at(30).ratios()[1].is_infinite());
-        assert_eq!(data.at(31).ratios()[1], 10.);
-        assert_eq!(data.at(40).ratios()[1], 1.);
+        assert!(data.at(40).ratios()[1].is_infinite());
+        assert_eq!(data.at(150).ratios()[1], 10. / 30.);
         assert_eq!(data.paths[1].matches('M').count(), 1);
-        let capped_y = plot_y(MAX_RATIO);
-        for second in [1, 39] {
-            assert!(data.paths[1].contains(&format!("L{:.3},{capped_y:.3}", data.x(second))));
-        }
-        assert!(data.paths[1].contains(&format!("L{:.3},{:.3}", data.x(40), plot_y(1.))));
+        assert!(data.paths[1].contains(&format!("L{:.3},{:.3}", data.x(150), plot_y(MAX_RATIO))));
+        assert!(data.paths[1].contains(&format!("L{:.3},{:.3}", data.x(150), plot_y(10. / 30.))));
     }
 
     #[test]

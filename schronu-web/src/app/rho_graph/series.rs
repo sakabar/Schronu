@@ -19,13 +19,14 @@ pub(super) struct Point {
 
 impl Point {
     fn interpolate(self, right: &Self, time: i64) -> Self {
-        let interpolate =
-            |a, b| a + (b - a) * i128::from(time - self.time) / i128::from(right.time - self.time);
+        let elapsed = i128::from(time - self.time);
+        let duration = i128::from(right.time - self.time);
+        let interpolate = |a, b| a + (b - a) * elapsed / duration;
         Point {
             time,
             one: interpolate(self.one, right.one),
             repeat: interpolate(self.repeat, right.repeat),
-            available: self.available,
+            available: interpolate(self.available.into(), right.available.into()) as i64,
         }
     }
 
@@ -121,8 +122,46 @@ fn completed_work_remaining(task: &RhoCompletion, time: i64) -> i64 {
     task.estimate.saturating_sub(elapsed).max(0)
 }
 
-fn remaining_capacity(end: i64, time: i64, free_minutes: i64) -> i64 {
-    60 * ((end - time).max(0) / 60).min(free_minutes)
+fn remaining_capacity(elapsed: i64, free: &[i64]) -> i64 {
+    let minute = (elapsed / 60) as usize;
+    let Some((&current, &later)) = free.get(minute).zip(free.get(minute + 1)) else {
+        return 0;
+    };
+    // The suffix drops by one only when the current minute is available.
+    60 * later + (60 - elapsed % 60) * (current - later)
+}
+
+fn refine_plot_interval(
+    left: Point,
+    right: Point,
+    sample: &impl Fn(Point) -> Point,
+    emit: &mut impl FnMut(Point),
+) {
+    let duration = right.time - left.time;
+    if duration <= 1 {
+        return;
+    }
+    let middle = sample(left.interpolate(&right, left.time + duration / 2));
+    let [from, mid, to] = [left, middle, right].map(Point::ratios);
+    let fraction = (middle.time - left.time) as f64 / duration as f64;
+    let needs_detail = (0..from.len()).any(|series| {
+        let (from, mid, to) = (from[series], mid[series], to[series]);
+        let left_y = plot_y(from);
+        let chord_y = left_y + (plot_y(to) - left_y) * fraction;
+        let crosses_cap = (from >= MAX_RATIO) != (to >= MAX_RATIO);
+        let misses_crossing = CROSSING_LEVELS.iter().any(|&level| {
+            (from < level && to < level && mid >= level)
+                || (from > level && to > level && mid <= level)
+        });
+        crosses_cap || misses_crossing || (plot_y(mid) - chord_y).abs() > 0.2
+    });
+    // Subdivide where the chord differs visibly from either load, keeping the
+    // search for the display cap and threshold crossings on the same path.
+    if needs_detail {
+        refine_plot_interval(left, middle, sample, emit);
+        emit(middle);
+        refine_plot_interval(middle, right, sample, emit);
+    }
 }
 
 impl Series {
@@ -141,9 +180,6 @@ impl Series {
         changes.entry(cutoff).or_default();
         for minute in (start..=cutoff).step_by(60) {
             changes.entry(minute).or_default();
-            if minute < cutoff {
-                changes.entry(minute + 1).or_default();
-            }
         }
         let mut remaining = [i128::from(report.one), i128::from(report.repeat)];
         let mut active = [0_i128; 2];
@@ -184,8 +220,7 @@ impl Series {
                 remaining[i] -= active[i] * elapsed;
                 active[i] += change.slope_delta[i];
             }
-            let index = ((time - start) / 60) as usize;
-            let available = remaining_capacity(end, time, free.get(index).copied().unwrap_or(0));
+            let available = remaining_capacity(time - start, &free);
             if change.released != [0, 0] {
                 points.push(Point {
                     time,
@@ -212,15 +247,15 @@ impl Series {
             .then(|| Forecast::new(*points.last().unwrap(), &report.forecast, completions));
         if let Some(model) = &forecast {
             let mut times = BTreeSet::from([cutoff, end]);
-            for minute in (start..=end).step_by(60) {
-                for time in [minute, minute + 1] {
-                    if cutoff < time && time <= end {
-                        times.insert(time);
-                    }
-                }
-            }
+            times.extend((start..=end).step_by(60).filter(|&time| cutoff < time));
             for (segment, _) in &model.segments {
-                for time in [segment.start, segment.start.saturating_add(1), segment.end] {
+                for time in [
+                    segment.start,
+                    segment.end,
+                    segment
+                        .start
+                        .saturating_add(i64::from(segment.end <= segment.start)),
+                ] {
                     if cutoff < time && time <= end {
                         times.insert(time);
                     }
@@ -228,9 +263,7 @@ impl Series {
             }
             times.extend(model.releases.range(cutoff..=end).map(|(&time, _)| time));
             for time in times {
-                let index = ((time - start) / 60) as usize;
-                let available =
-                    remaining_capacity(end, time, free.get(index).copied().unwrap_or(0));
+                let available = remaining_capacity(time - start, &free);
                 let point = model.at(time, available);
                 if let Some(released) = model.releases.get(&time) {
                     points.push(Point {
@@ -255,12 +288,18 @@ impl Series {
         };
         let mut crossing_minutes = Default::default();
         if !future {
-            result.paths =
-                result.plot_paths(&result.points[..history_length], &mut crossing_minutes);
+            result.paths = result.plot_paths(
+                &result.points[..history_length],
+                None,
+                &mut crossing_minutes,
+            );
         }
         if result.forecast_from.is_some() {
-            result.forecast_paths =
-                result.plot_paths(&result.points[history_length..], &mut crossing_minutes);
+            result.forecast_paths = result.plot_paths(
+                &result.points[history_length..],
+                result.forecast.as_ref(),
+                &mut crossing_minutes,
+            );
         }
         result.crossing_minutes = crossing_minutes;
         result
@@ -270,17 +309,18 @@ impl Series {
         let time = time.clamp(self.start, self.end);
         let after = self.points.partition_point(|p| p.time <= time);
         let left = self.points[after - 1];
+        let point = self
+            .points
+            .get(after)
+            .map_or(left, |right| left.interpolate(right, time));
         if let Some(model) = self
             .forecast
             .as_ref()
             .filter(|model| time > model.initial.time)
         {
-            return model.at(time, left.available);
+            return model.at(time, point.available);
         }
-        let Some(right) = self.points.get(after) else {
-            return left;
-        };
-        left.interpolate(right, time)
+        point
     }
 
     pub fn x(&self, t: i64) -> f64 {
@@ -290,13 +330,15 @@ impl Series {
     fn plot_paths(
         &self,
         points: &[Point],
+        forecast: Option<&Forecast>,
         crossing_minutes: &mut [BTreeSet<i64>; CROSSING_LEVELS.len()],
     ) -> [String; 2] {
         let mut paths = [String::new(), String::new()];
-        for (series, path) in paths.iter_mut().enumerate() {
-            let mut previous: Option<(i64, f64)> = None;
-            let mut emit = |point: Point| {
-                let ratio = point.ratios()[series].min(MAX_RATIO);
+        let mut previous: [Option<(i64, f64)>; 2] = [None, None];
+        let mut emit = |point: Point| {
+            for ((path, previous), ratio) in paths.iter_mut().zip(&mut previous).zip(point.ratios())
+            {
+                let ratio = ratio.min(MAX_RATIO);
                 if let Some((time, from)) = previous.filter(|&(_, from)| from != ratio) {
                     // Intersect the same straight segments that are drawn, including vertical jumps.
                     for (level, minutes) in
@@ -310,7 +352,7 @@ impl Series {
                         }
                     }
                 }
-                previous = Some((point.time, ratio));
+                *previous = Some((point.time, ratio));
                 let y = plot_y(ratio);
                 let x = self.x(point.time);
                 if path.is_empty() {
@@ -318,43 +360,15 @@ impl Series {
                 } else {
                     write!(path, "L{x:.3},{y:.3}").unwrap();
                 }
-            };
-            let is_capped = |point: Point| point.ratios()[series] >= MAX_RATIO;
-            emit(points[0]);
-            for pair in points.windows(2) {
-                let (left, right) = (pair[0], pair[1]);
-                if left.time < right.time {
-                    // Work is linear here, capacity is constant. Each ratio is monotone
-                    // until this interval ends, so it can cross the cap only once.
-                    let end = Point {
-                        available: left.available,
-                        ..right
-                    };
-                    let starts_capped = is_capped(left);
-                    if starts_capped != is_capped(end) {
-                        let mut lo = left.time;
-                        let mut hi = end.time;
-                        while hi - lo > 1 {
-                            let mid = lo + (hi - lo) / 2;
-                            if is_capped(left.interpolate(&end, mid)) == starts_capped {
-                                lo = mid;
-                            } else {
-                                hi = mid;
-                            }
-                        }
-                        if lo > left.time {
-                            emit(left.interpolate(&end, lo));
-                        }
-                        if hi < end.time {
-                            emit(left.interpolate(&end, hi));
-                        }
-                    }
-                    if end.available != right.available {
-                        emit(end);
-                    }
-                }
-                emit(right);
             }
+        };
+        let sample =
+            |point: Point| forecast.map_or(point, |model| model.at(point.time, point.available));
+        emit(points[0]);
+        for pair in points.windows(2) {
+            let (left, right) = (pair[0], pair[1]);
+            refine_plot_interval(left, right, &sample, &mut emit);
+            emit(right);
         }
         paths
     }
