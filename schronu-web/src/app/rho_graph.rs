@@ -503,8 +503,9 @@ mod tests {
         assert_eq!(data.at(31).ratios()[1], 10.);
         assert_eq!(data.at(40).ratios()[1], 1.);
         assert_eq!(data.paths[1].matches('M').count(), 1);
+        let capped_y = plot_y(MAX_RATIO);
         for second in [1, 39] {
-            assert!(data.paths[1].contains(&format!("L{:.3},30.000", data.x(second))));
+            assert!(data.paths[1].contains(&format!("L{:.3},{capped_y:.3}", data.x(second))));
         }
         assert!(data.paths[1].contains(&format!("L{:.3},{:.3}", data.x(40), plot_y(1.))));
     }
