@@ -78,7 +78,14 @@ pub(crate) fn LoadView(
     on_refresh: EventHandler<()>,
     on_select_date: EventHandler<String>,
 ) -> Element {
-    let mut mode = use_signal(|| LoadMode::Rho);
+    let frozen = offline_last_schedule_date.is_some();
+    let mut mode = use_signal(|| {
+        if frozen {
+            LoadMode::Rho
+        } else {
+            LoadMode::Band
+        }
+    });
     let mut rho_refresh = use_signal(|| 0u64);
     let mut buffer_enabled = use_signal(|| {
         #[cfg(all(feature = "web", target_arch = "wasm32"))]
@@ -118,7 +125,6 @@ pub(crate) fn LoadView(
             )
         })
         .unwrap_or_else(|| "未取得".to_owned());
-    let frozen = offline_last_schedule_date.is_some();
     let rho_selected = mode() == LoadMode::Rho;
     let hide_refresh = frozen || (rho_selected && rho_snapshot.is_none());
     let load_refreshing = !rho_selected && loading;
