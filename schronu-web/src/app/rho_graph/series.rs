@@ -1,8 +1,9 @@
 use schronu_shared::rho::{RhoCompletion, RhoHistory, RhoPlanSegment, RhoTaskPlan};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 pub(super) const MAX_RATIO: f64 = 1.1;
+pub(super) const CROSSING_LEVELS: [f64; 2] = [0.0, 1.0];
 
 pub(super) fn plot_y(ratio: f64) -> f64 {
     130. - 100. * ratio.min(MAX_RATIO) / MAX_RATIO
@@ -46,6 +47,7 @@ pub(super) struct Series {
     pub(super) points: Vec<Point>,
     pub paths: [String; 2],
     pub forecast_paths: [String; 2],
+    pub crossing_times: [BTreeSet<i64>; 2],
     pub forecast_from: Option<i64>,
     forecast: Option<Forecast>,
     pub start: i64,
@@ -209,7 +211,7 @@ impl Series {
         let forecast = (report.today || future)
             .then(|| Forecast::new(*points.last().unwrap(), &report.forecast, completions));
         if let Some(model) = &forecast {
-            let mut times = std::collections::BTreeSet::from([cutoff, end]);
+            let mut times = BTreeSet::from([cutoff, end]);
             for minute in (start..=end).step_by(60) {
                 for time in [minute, minute + 1] {
                     if cutoff < time && time <= end {
@@ -245,17 +247,21 @@ impl Series {
             forecast,
             forecast_from,
             forecast_paths: Default::default(),
+            crossing_times: Default::default(),
             paths: Default::default(),
             start,
             end,
             cutoff,
         };
+        let mut crossing_times = Default::default();
         if !future {
-            result.paths = result.plot_paths(&result.points[..history_length]);
+            result.paths = result.plot_paths(&result.points[..history_length], &mut crossing_times);
         }
         if result.forecast_from.is_some() {
-            result.forecast_paths = result.plot_paths(&result.points[history_length..]);
+            result.forecast_paths =
+                result.plot_paths(&result.points[history_length..], &mut crossing_times);
         }
+        result.crossing_times = crossing_times;
         result
     }
 
@@ -280,11 +286,29 @@ impl Series {
         (t - self.start) as f64 / (self.end - self.start).max(1) as f64 * 1000.
     }
 
-    fn plot_paths(&self, points: &[Point]) -> [String; 2] {
+    fn plot_paths(
+        &self,
+        points: &[Point],
+        crossing_times: &mut [BTreeSet<i64>; CROSSING_LEVELS.len()],
+    ) -> [String; 2] {
         let mut paths = [String::new(), String::new()];
         for (series, path) in paths.iter_mut().enumerate() {
+            let mut previous: Option<(i64, f64)> = None;
             let mut emit = |point: Point| {
-                let y = plot_y(point.ratios()[series]);
+                let ratio = point.ratios()[series].min(MAX_RATIO);
+                if let Some((time, from)) = previous.filter(|&(_, from)| from != ratio) {
+                    // Intersect the same straight segments that are drawn, including vertical jumps.
+                    for (level, times) in CROSSING_LEVELS.into_iter().zip(&mut *crossing_times) {
+                        let fraction = (level - from) / (ratio - from);
+                        if (0.0..=1.0).contains(&fraction) {
+                            times.insert(
+                                time + (fraction * (point.time - time) as f64).round() as i64,
+                            );
+                        }
+                    }
+                }
+                previous = Some((point.time, ratio));
+                let y = plot_y(ratio);
                 let x = self.x(point.time);
                 if path.is_empty() {
                     write!(path, "M{x:.3},{y:.3}l0,0").unwrap();

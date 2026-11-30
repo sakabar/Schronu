@@ -4,20 +4,16 @@ mod series;
 use crate::client::local_time::jst_logical_date;
 use dioxus::prelude::*;
 use schronu_shared::rho::RhoHistory;
-use series::{plot_y, Series, MAX_RATIO};
+use series::{plot_y, Series, CROSSING_LEVELS, MAX_RATIO};
 
-fn clock(start: i64, time: i64, seconds: bool) -> String {
+fn clock(start: i64, time: i64) -> String {
     let elapsed = time - start + 6 * 3600;
-    if seconds {
-        format!(
-            "{:02}:{:02}:{:02}",
-            elapsed / 3600,
-            elapsed % 3600 / 60,
-            elapsed % 60
-        )
-    } else {
-        format!("{:02}:{:02}", elapsed / 3600, elapsed % 3600 / 60)
-    }
+    format!(
+        "{:02}:{:02}:{:02}",
+        elapsed / 3600,
+        elapsed % 3600 / 60,
+        elapsed % 60
+    )
 }
 
 #[component]
@@ -102,18 +98,27 @@ pub(super) fn RhoGraph(
                         span {class:"rho-forecast-label", style:"right:.3rem", "予測"}
                     }
                 }
-                div {class:"rho-times",
-                    for t in [start,(start+end)/2,end] {span {"{clock(start,t,false)}"}}
+                if data.crossing_times.iter().any(|times| !times.is_empty()) {
+                    dl {class:"rho-times",
+                        for (level, times) in CROSSING_LEVELS.into_iter().zip(&data.crossing_times) {
+                            if !times.is_empty() {
+                                div {
+                                    dt {"ρ={level}"}
+                                    for &t in times {dd {"{clock(start,t)}"}}
+                                }
+                            }
+                        }
+                    }
                 }
             }
             label {class:"rho-time-picker","時刻"
-                input {r#type:"range",min:"{start}",max:"{end}",step:"1",value:"{time}",aria_valuetext:clock(start,time,true),
+                input {r#type:"range",min:"{start}",max:"{end}",step:"1",value:"{time}",aria_valuetext:clock(start,time),
                     oninput:move |e| if let Ok(t)=e.value().parse(){selection.set(Some((start,t)))}
                 }
             }
             output {class:"rho-readout",
                 span {class:"rho-readout-time",
-                    strong {"{clock(start,time,true)}"}
+                    strong {"{clock(start,time)}"}
                     span {if predicted { "予測" } else { "実績" }}
                 }
                 {readout::equations(point)}
@@ -228,6 +233,50 @@ mod tests {
                 }),
                 "{html}"
             );
+        }
+    }
+
+    #[test]
+    fn グラフ下に両系列の交点時刻だけをしきい値別に表示する() {
+        let mut free_minutes = vec![false; 90];
+        free_minutes[80..].fill(true);
+        let mut dom = VirtualDom::new_with_props(
+            |report: RhoHistory| rsx! { RhoGraph { report } },
+            RhoHistory {
+                today: false,
+                observed: 90 * 60,
+                completed: vec![
+                    RhoCompletion {
+                        end: 420,
+                        actual: 300,
+                        estimate: 300,
+                        repetitive: false,
+                    },
+                    RhoCompletion {
+                        end: 500,
+                        actual: 0,
+                        estimate: 400,
+                        repetitive: true,
+                    },
+                ],
+                one: 0,
+                repeat: 0,
+                unfinished_count: 0,
+                free_minutes,
+                ..fixture()
+            },
+        );
+        dom.rebuild_in_place();
+        let html = dioxus::ssr::render(&dom);
+        let (_, times) = html.split_once("class=\"rho-times\"").unwrap();
+        let (times, _) = times.split_once("<label").unwrap();
+        assert!(
+            times.contains("ρ=0</dt><dd>06:07:00</dd><dd>06:08:20</dd>"),
+            "{times}"
+        );
+        assert!(times.contains("ρ=1</dt><dd>06:03:40</dd>"), "{times}");
+        for fixed in ["06:00", "06:45", "07:30"] {
+            assert!(!times.contains(fixed), "{times}");
         }
     }
 
