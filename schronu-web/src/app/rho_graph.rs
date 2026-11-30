@@ -5,6 +5,10 @@ use crate::client::local_time::jst_logical_date;
 use dioxus::prelude::*;
 use schronu_shared::rho::RhoHistory;
 use series::{plot_y, Series, CROSSING_LEVELS, MAX_RATIO};
+use std::collections::BTreeSet;
+
+const CROSSING_LABEL_WIDTH: f64 = 48.;
+const CROSSING_LABEL_GAP: f64 = 4.;
 
 fn clock(elapsed: i64, seconds: bool) -> String {
     let elapsed = elapsed + 6 * 3600;
@@ -99,18 +103,7 @@ pub(super) fn RhoGraph(
                         span {class:"rho-forecast-label", style:"right:.3rem", "予測"}
                     }
                 }
-                if data.crossing_minutes.iter().any(|minutes| !minutes.is_empty()) {
-                    dl {class:"rho-times",
-                        for (level, minutes) in CROSSING_LEVELS.into_iter().zip(&data.crossing_minutes) {
-                            if !minutes.is_empty() {
-                                div {
-                                    dt {"ρ={level}"}
-                                    for &minute in minutes {dd {"{clock(minute * 60, false)}"}}
-                                }
-                            }
-                        }
-                    }
-                }
+                RhoCrossingLabels { series, width }
             }
             label {class:"rho-time-picker","時刻"
                 input {r#type:"range",min:"{start}",max:"{end}",step:"1",value:"{time}",aria_valuetext:clock(time - start, true),
@@ -126,6 +119,57 @@ pub(super) fn RhoGraph(
             }
         }
     }
+}
+
+#[component]
+fn RhoCrossingLabels(series: Memo<Series>, width: ReadSignal<f64>) -> Element {
+    let data = series.read();
+    if data.crossing_minutes.iter().all(BTreeSet::is_empty) {
+        return rsx! {};
+    }
+    let width = width();
+    rsx! {
+        dl { class: "rho-times", style: "--rho-crossing-width:{CROSSING_LABEL_WIDTH}px",
+            for (level, minutes) in CROSSING_LEVELS.into_iter().zip(&data.crossing_minutes) {
+                if !minutes.is_empty() {
+                    div {
+                        dt { "ρ={level}" }
+                        for (elapsed, x, row) in crossing_labels(&data, minutes, width) {
+                            dd { key: "{elapsed}", style: "--rho-crossing-x:{x:.3}%;grid-row:{row}",
+                                span { "{clock(elapsed, false)}" }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn crossing_labels(data: &Series, minutes: &BTreeSet<i64>, width: f64) -> Vec<(i64, f64, usize)> {
+    let mut occupied_until = Vec::new();
+    minutes
+        .iter()
+        .map(|minute| {
+            let elapsed = minute * 60;
+            let x = data.x(data.start + elapsed) / 10.;
+            let left = (width * x / 100. - CROSSING_LABEL_WIDTH / 2.)
+                .clamp(0., (width - CROSSING_LABEL_WIDTH).max(0.));
+            let right_with_gap = left + CROSSING_LABEL_WIDTH + CROSSING_LABEL_GAP;
+            let row = occupied_until.iter().position(|&right| right <= left);
+            let row = match row {
+                Some(row) => {
+                    occupied_until[row] = right_with_gap;
+                    row + 1
+                }
+                None => {
+                    occupied_until.push(right_with_gap);
+                    occupied_until.len()
+                }
+            };
+            (elapsed, x, row)
+        })
+        .collect()
 }
 
 #[component]
@@ -271,11 +315,35 @@ mod tests {
         let html = dioxus::ssr::render(&dom);
         let (_, times) = html.split_once("class=\"rho-times\"").unwrap();
         let (times, _) = times.split_once("<label").unwrap();
-        assert!(times.contains("ρ=0</dt><dd>06:07</dd></div>"), "{times}");
-        assert!(times.contains("ρ=1</dt><dd>06:03</dd></div>"), "{times}");
+        assert!(
+            times.contains("--rho-crossing-x:7.778%") && times.contains(">06:07</span></dd>"),
+            "{times}"
+        );
+        assert!(
+            times.contains("--rho-crossing-x:3.333%") && times.contains(">06:03</span></dd>"),
+            "{times}"
+        );
+        assert_eq!(times.matches("<dd").count(), 2, "{times}");
         for fixed in ["06:00", "06:45", "07:30"] {
             assert!(!times.contains(fixed), "{times}");
         }
+    }
+
+    #[test]
+    fn 交点の横位置を保って近いラベルを別の行へ置く() {
+        let report = RhoHistory {
+            end: 13 * 3600,
+            ..fixture()
+        };
+        let data = Series::build(&report, &[]);
+        let labels = crossing_labels(&data, &BTreeSet::from([0, 1, 390, 779, 780]), 200.);
+        assert_eq!(labels[0], (0, 0., 1));
+        assert_eq!(labels[2], (390 * 60, 50., 1)); // 12:30 is halfway from 06:00 to 19:00.
+        assert_eq!(labels[4], (780 * 60, 100., 2));
+        assert_eq!(
+            labels.iter().map(|label| label.2).collect::<Vec<_>>(),
+            [1, 2, 1, 1, 2]
+        );
     }
 
     #[test]
