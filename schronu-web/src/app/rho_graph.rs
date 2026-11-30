@@ -364,10 +364,11 @@ mod tests {
         let mut dom = VirtualDom::new(|| rsx! {RhoGraph {report:fixture()}});
         dom.rebuild_in_place();
         let html = dioxus::ssr::render(&dom);
+        // At 07:06:37, 3,685 seconds of work remain against 1,403 available seconds.
         for label in [
             "= (0.28 + 0.74)",
             "/ (0.28 + 0.74 - 0 - 38/60)",
-            "= 2.67, Lq = inf",
+            "= 2.63, Lq = inf",
             "= (0.28 + 0.00)",
             "/ (0.28 + 0.00 - 0 - 38/60)",
             "inf, Lq = inf",
