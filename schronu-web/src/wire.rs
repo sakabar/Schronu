@@ -93,6 +93,8 @@ pub struct LoadData {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OfflineBundle {
     pub snapshot: ServerSnapshot,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub buffer_work_seconds_by_task: BTreeMap<String, i64>,
     pub days: BTreeMap<String, Vec<ScheduledTaskRow>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub rho_days: BTreeMap<chrono::NaiveDate, schronu_shared::rho::SavedRhoDay>,

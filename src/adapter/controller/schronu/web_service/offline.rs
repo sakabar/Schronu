@@ -1,4 +1,4 @@
-use super::error::WebReadCoreError;
+use super::error::{WebReadCoreError, WebReadOverflowError};
 use super::{
     apply_completion, apply_work_slice, build_scheduled_task_rows,
     build_server_snapshot_from_schedule, load_from_schedule, LoadDataDto, ScheduledTaskRowDto,
@@ -10,8 +10,9 @@ use crate::adapter::controller::web_session_write::{
 };
 use crate::adapter::gateway::task_repository::ReceiptStatus;
 use crate::adapter::gateway::task_repository::TaskRepository;
+use crate::application::daily_capacity::try_logical_date;
 use crate::application::interface::TaskRepositoryTrait;
-use crate::application::schedule_use_case::get_schedule;
+use crate::application::schedule_use_case::{get_schedule, scheduled_logical_dates};
 use crate::application::task_use_case::AddActualWorkInput;
 use crate::application::task_use_case::{
     add_actual_work, get_task, ApplicationError, CompleteTaskInput, CompleteWorkSliceInput,
@@ -24,6 +25,7 @@ use uuid::Uuid;
 
 pub struct OfflineBundleDto {
     pub snapshot: ServerSnapshot,
+    pub buffer_work_seconds_by_task: BTreeMap<String, i64>,
     pub days: BTreeMap<String, Vec<ScheduledTaskRowDto>>,
     pub load: LoadDataDto,
     pub rho_days: BTreeMap<chrono::NaiveDate, schronu_shared::rho::SavedRhoDay>,
@@ -122,6 +124,23 @@ impl WebService {
                 &schedule,
                 offset,
             )?;
+            // Match the logical day and work measure subtracted by the snapshot.
+            let buffer_date = try_logical_date(repository.get_last_synced_time())
+                .map_err(WebReadCoreError::Application)?;
+            let dates =
+                scheduled_logical_dates(&schedule).map_err(WebReadCoreError::Application)?;
+            let mut buffer_work_seconds_by_task = BTreeMap::new();
+            for (date, segment) in dates.into_iter().zip(&schedule) {
+                if let Some(id) = segment.actual_task_id().filter(|_| date == buffer_date) {
+                    let total = buffer_work_seconds_by_task
+                        .entry(id.to_string())
+                        .or_insert(0_i64);
+                    let seconds = segment.scheduled_work_seconds;
+                    *total = total.checked_add(seconds).ok_or_else(|| {
+                        WebReadOverflowError::new("offline_buffer_work_sum", *total, seconds)
+                    })?;
+                }
+            }
             schedule.sort_by_key(|segment| segment.scheduled_start);
             let mut days = BTreeMap::new();
             let mut rho_days = BTreeMap::new();
@@ -142,6 +161,7 @@ impl WebService {
             let mut bundle = OfflineBundleDto {
                 rho_days,
                 snapshot,
+                buffer_work_seconds_by_task,
                 days,
                 load,
                 splittable_task_ids: BTreeSet::new(),

@@ -95,6 +95,7 @@ impl<C: Clock> WebOperations for EnvironmentWebOperations<C> {
         Ok(OfflineBundle {
             rho_days: bundle.rho_days,
             snapshot: bundle.snapshot.into(),
+            buffer_work_seconds_by_task: bundle.buffer_work_seconds_by_task,
             days: bundle
                 .days
                 .into_iter()

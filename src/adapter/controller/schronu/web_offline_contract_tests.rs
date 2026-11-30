@@ -53,6 +53,43 @@ fn 保存範囲と分割可否は同じ時点のオンライン一覧と負荷�
 }
 
 #[test]
+fn 完了前の基準値に含まれる当日の作業秒数を保存する() {
+    let fixture = WebReadServiceFixture::new();
+    let now = Local.with_ymd_and_hms(2026, 9, 5, 8, 0, 0).unwrap();
+    let task_id = fixture.seed_task_split_by_fixed_blocker(now);
+    let mut service = WebService::new(fixture.storage.clone(), fixture.config());
+    let before = service.prepare_offline_at(now).unwrap();
+    let id = task_id.to_string();
+    assert_eq!(
+        before.days[&before.snapshot.logical_date]
+            .iter()
+            .filter(|row| row.task.task_id.as_ref() == Some(&id))
+            .count(),
+        2
+    );
+    assert_eq!(before.buffer_work_seconds_by_task[&id], 3600);
+
+    service
+        .sync_offline_operation_at(
+            now,
+            operation(
+                OfflineOperationKind::CompleteWithoutRecording,
+                task_id,
+                now,
+                0,
+                0,
+            ),
+        )
+        .unwrap();
+    let after = service.prepare_offline_at(now).unwrap();
+    assert!(!after.buffer_work_seconds_by_task.contains_key(&id));
+    assert_eq!(
+        after.snapshot.buffer_seconds - before.snapshot.buffer_seconds,
+        3600
+    );
+}
+
+#[test]
 fn rho予測は実体の反復残量と翌日の見込み回を区別する() {
     let fixture = WebReadServiceFixture::new();
     let now = Local.with_ymd_and_hms(2026, 9, 5, 8, 0, 0).unwrap();
@@ -87,9 +124,15 @@ fn rho予測は実体の反復残量と翌日の見込み回を区別する() {
 fn 引き継ぎ候補には保存した親と未完了の直接の子だけが入る() {
     let fixture = WebReadServiceFixture::new();
     let now = Local.with_ymd_and_hms(2026, 9, 5, 12, 0, 0).unwrap();
-    let (parent, child, _) = fixture.seed_parent_child_and_pending_leaf(now);
+    let (parent, child, pending) = fixture.seed_parent_child_and_pending_leaf(now);
     let mut repository = TaskRepository::new(fixture.storage.to_str().unwrap());
     repository.reload_if_changed(now).unwrap();
+    repository
+        .get_by_id(pending)
+        .unwrap()
+        .unwrap()
+        .set_start_time(now + Duration::days(1))
+        .unwrap();
     let root = repository.get_by_id(parent).unwrap().unwrap();
     let done = root
         .create_child(TaskAttr::with_identity("完了済みの子", Uuid::new_v4(), now))
@@ -98,6 +141,13 @@ fn 引き継ぎ候補には保存した親と未完了の直接の子だけが�
     repository.save().unwrap();
     let mut service = WebService::new(fixture.storage.clone(), fixture.config());
     let bundle = service.prepare_offline_at(now).unwrap();
+    let pending_id = pending.to_string();
+    assert!(
+        bundle.days[&(now + Duration::days(1)).date_naive().to_string()]
+            .iter()
+            .any(|row| row.task.task_id.as_ref() == Some(&pending_id))
+    );
+    assert!(!bundle.buffer_work_seconds_by_task.contains_key(&pending_id));
     assert_eq!(
         bundle.project_names[&child.to_string()],
         root.get_name().unwrap()
