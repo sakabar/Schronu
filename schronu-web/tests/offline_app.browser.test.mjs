@@ -1218,14 +1218,14 @@ test("mobile rho history supports date selection, chart inspection and cached da
                 input.dispatchEvent(new Event("input", {bubbles:true}));
             }`);
             await page.show("24:06:37");
-            await expectRhoEquation(page, "rep", "rep ρ = (0.28 + 0.74) / (0.28 + 0.74 - 0 - 38/60) = 2.67, Lq = inf");
+            await expectRhoEquation(page, "rep", "rep ρ = (0.28 + 0.74) / (0.28 + 0.74 - 0 - 38/60) = 2.63, Lq = inf");
             await expectRhoEquation(page, "one", "one ρ = (0.28 + 0.00) / (0.28 + 0.00 - 0 - 38/60) = inf, Lq = inf");
             assert.deepEqual(await page.evaluate(`(() => {
                 const x = document.querySelector(".rho-selected").x1.baseVal.value;
                 const y = document.querySelector(".rho-grid").y1.baseVal.value;
                 const point = new DOMPoint(x, y);
                 return [...document.querySelectorAll(".rho-line:not(.forecast)")].map(path => path.isPointInStroke(point));
-            })()`), [true, true], "both 2.67 and infinity lie on the ≧1.1 grid line");
+            })()`), [true, true], "both 2.63 and infinity lie on the ≧1.1 grid line");
             assert.doesNotMatch(await page.evaluate("document.querySelector('.rho-readout').innerText"), /単発残量|反復残量|残り利用可能時間/);
             assert.equal(page.requestCount(endpoint), calls, "inspecting the chart needs no requests");
 

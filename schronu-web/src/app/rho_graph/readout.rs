@@ -36,6 +36,26 @@ mod tests {
     use schronu_shared::rho::RhoHistory;
 
     #[test]
+    fn 分途中の観測時刻で交点とスライダーの負荷率が一致する() {
+        let mut dom = VirtualDom::new(|| {
+            let report = RhoHistory {
+                end: 180,
+                observed: 61,
+                one: 119,
+                repeat: 0,
+                free_minutes: vec![true; 3],
+                ..fixture()
+            };
+            rsx! { RhoGraph { report } }
+        });
+        dom.rebuild_in_place();
+        let html = dioxus::ssr::render(&dom);
+        assert!(html.contains("ρ=1の交点 06:01"));
+        assert!(html.contains("06:01:01"));
+        assert_eq!(html.matches("= 1.00, Lq = inf").count(), 2);
+    }
+
+    #[test]
     fn 保存した秒数から両方の式と丸める前の負荷率によるlqを描く() {
         let mut dom = VirtualDom::new(|| {
             let report = RhoHistory {

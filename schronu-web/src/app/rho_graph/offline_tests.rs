@@ -40,6 +40,7 @@ fn 端末完了は早期途中消化後の残量だけを完了秒に解放す�
             for time in [end, end + 1, 650] {
                 let point = data.at(time);
                 assert_eq!((point.one, point.repeat), (50, 20));
+                assert_eq!(point.available, report.end - time);
                 assert_eq!(
                     point.ratios(),
                     schronu_shared::rho::load_ratios(50, 20, point.available.into())
