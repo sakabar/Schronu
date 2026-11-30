@@ -27,7 +27,14 @@ pub(crate) struct OfflineState {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     unconfirmed_handoffs: BTreeMap<String, BTreeSet<String>>,
     /// The frozen server snapshot does not yet include these locally finished intervals.
-    finished_credits: BTreeMap<String, i64>,
+    finished_credits: BTreeMap<String, FinishedCredit>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum FinishedCredit {
+    Attributed { task_id: String, seconds: i64 },
+    Legacy(i64),
 }
 
 impl OfflineState {
@@ -163,7 +170,10 @@ impl OfflineState {
                 .display_buffer_seconds;
             self.finished_credits.insert(
                 operation_id.clone(),
-                i64::try_from(credit).map_err(|_| "実績の上限を超えました。")?,
+                FinishedCredit::Attributed {
+                    task_id: id.to_owned(),
+                    seconds: i64::try_from(credit).map_err(|_| "実績の上限を超えました。")?,
+                },
             );
         }
         self.recorded_task_names
@@ -272,13 +282,23 @@ impl OfflineState {
         self.completed
             .retain(|id| pending_ids.contains(id.as_str()));
         self.awaiting_refresh.clear();
-        let outstanding: BTreeSet<_> = self
+        let outstanding: BTreeMap<_, _> = self
             .pending
             .iter()
-            .map(|op| op.operation_id.as_str())
+            .map(|op| (op.operation_id.as_str(), op.task_id.as_str()))
             .collect();
-        self.finished_credits
-            .retain(|id, _| outstanding.contains(id.as_str()));
+        self.finished_credits.retain(|id, credit| {
+            let Some(&task_id) = outstanding.get(id.as_str()) else {
+                return false;
+            };
+            if let FinishedCredit::Legacy(seconds) = credit {
+                *credit = FinishedCredit::Attributed {
+                    task_id: task_id.to_owned(),
+                    seconds: *seconds,
+                };
+            }
+            true
+        });
         self.bundle = fresh;
     }
 
@@ -296,11 +316,32 @@ impl OfflineState {
             &intervals,
         )
         .display_buffer_seconds
-            + self
-                .finished_credits
-                .values()
-                .map(|&n| i128::from(n))
-                .sum::<i128>()
+            + self.finished_buffer_seconds()
+    }
+
+    fn finished_buffer_seconds(&self) -> i128 {
+        let mut credited_by_task = BTreeMap::new();
+        let mut total = 0;
+        for credit in self.finished_credits.values() {
+            match credit {
+                FinishedCredit::Attributed { task_id, seconds } => {
+                    let seconds = i128::from(*seconds);
+                    total += seconds;
+                    if self.completed(task_id) {
+                        *credited_by_task.entry(task_id.as_str()).or_insert(0) += seconds;
+                    }
+                }
+                FinishedCredit::Legacy(seconds) => total += i128::from(*seconds),
+            }
+        }
+        // Acknowledged completions still free their original allocation until rebase.
+        for id in &self.completed {
+            if let Some(&allocated) = self.bundle.buffer_work_seconds_by_task.get(id) {
+                let credited = credited_by_task.get(id.as_str()).copied().unwrap_or(0);
+                total += (i128::from(allocated) - credited).max(0);
+            }
+        }
+        total
     }
 
     pub fn prior_day_estimate(&self, now: i64) -> bool {

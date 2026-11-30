@@ -241,6 +241,7 @@ fn sample() -> OfflineState {
     OfflineState::new(
         OfflineBundle {
             rho_days: BTreeMap::new(),
+            buffer_work_seconds_by_task: BTreeMap::new(),
             snapshot,
             days,
             load,
@@ -250,6 +251,168 @@ fn sample() -> OfflineState {
         },
         vec![],
     )
+}
+
+#[test]
+fn early_completion_releases_only_the_work_still_in_the_buffer() {
+    for kind in [
+        OfflineOperationKind::Complete,
+        OfflineOperationKind::CompleteWithoutRecording,
+    ] {
+        let mut state = sample();
+        state
+            .bundle
+            .buffer_work_seconds_by_task
+            .insert(TASK.into(), 1800);
+        let start = state.bundle.snapshot.observed_at_epoch_ms;
+        let finish = start + 600_000;
+        state.start(TASK, start).unwrap();
+        assert_eq!(state.display_buffer_seconds(finish), 10_000);
+        state.finish(TASK, kind, finish, "complete".into()).unwrap();
+        assert_eq!(state.display_buffer_seconds(finish), 11_200);
+        let restored: OfflineState =
+            serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+        assert_eq!(restored.display_buffer_seconds(finish + 1000), 11_199);
+    }
+}
+
+#[test]
+fn completion_reuses_prior_record_and_split_credits_through_sync() {
+    let mut state = sample();
+    state
+        .bundle
+        .buffer_work_seconds_by_task
+        .insert(TASK.into(), 1800);
+    let start = state.bundle.snapshot.observed_at_epoch_ms;
+    let finish = start + 600_000;
+    state.start(TASK, start).unwrap();
+    state
+        .finish(
+            TASK,
+            OfflineOperationKind::Record,
+            start + 200_000,
+            "record".into(),
+        )
+        .unwrap();
+    state.start(TASK, start + 200_000).unwrap();
+    state
+        .finish(
+            TASK,
+            OfflineOperationKind::Split,
+            start + 400_000,
+            "split".into(),
+        )
+        .unwrap();
+    state.start(TASK, start + 400_000).unwrap();
+    state
+        .finish(
+            TASK,
+            OfflineOperationKind::Complete,
+            finish,
+            "complete".into(),
+        )
+        .unwrap();
+    assert_eq!(state.display_buffer_seconds(finish), 11_200);
+
+    // Both earlier operations are acknowledged, but their credits still belong to the old baseline.
+    state.pending.drain(..2);
+    let mut state: OfflineState =
+        serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+    assert_eq!(state.display_buffer_seconds(finish), 11_200);
+
+    let mut fresh = state.bundle.clone();
+    fresh.snapshot.observed_at_epoch_ms = finish;
+    fresh.snapshot.buffer_seconds = 9_800;
+    fresh.buffer_work_seconds_by_task.insert(TASK.into(), 1400);
+    state.rebase(fresh);
+    assert_eq!(state.display_buffer_seconds(finish), 11_200);
+
+    state.pending.clear();
+    assert_eq!(state.display_buffer_seconds(finish), 11_200);
+    let mut fresh = state.bundle.clone();
+    fresh.snapshot.buffer_seconds = 11_200;
+    fresh.buffer_work_seconds_by_task.clear();
+    state.rebase(fresh);
+    assert_eq!(state.display_buffer_seconds(finish), 11_200);
+}
+
+#[test]
+fn completion_of_exhausted_or_future_only_work_adds_no_release() {
+    for allocated in [Some(600), None] {
+        let mut state = sample();
+        if let Some(seconds) = allocated {
+            state
+                .bundle
+                .buffer_work_seconds_by_task
+                .insert(TASK.into(), seconds);
+        } else {
+            state.bundle.days.remove("2026-11-17");
+        }
+        let start = state.bundle.snapshot.observed_at_epoch_ms;
+        let finish = start + 600_000;
+        state.start(TASK, start).unwrap();
+        state
+            .finish(
+                TASK,
+                OfflineOperationKind::Complete,
+                finish,
+                "complete".into(),
+            )
+            .unwrap();
+        assert_eq!(state.display_buffer_seconds(finish), 10_000);
+    }
+}
+
+#[test]
+fn discarding_completion_conflict_removes_its_release() {
+    let mut state = sample();
+    state
+        .bundle
+        .buffer_work_seconds_by_task
+        .insert(TASK.into(), 1800);
+    let start = state.bundle.snapshot.observed_at_epoch_ms;
+    let finish = start + 600_000;
+    state.start(TASK, start).unwrap();
+    state
+        .finish(
+            TASK,
+            OfflineOperationKind::Complete,
+            finish,
+            "complete".into(),
+        )
+        .unwrap();
+    state.conflicts.insert(TASK.into(), "要確認".into());
+    assert_eq!(state.display_buffer_seconds(finish), 11_200);
+    state.discard_conflict(TASK);
+    assert_eq!(state.display_buffer_seconds(finish), 9_400);
+}
+
+#[test]
+fn legacy_credit_keeps_its_value_and_is_attributed_after_refresh() {
+    let mut state = sample();
+    let start = state.bundle.snapshot.observed_at_epoch_ms;
+    let finish = start + 600_000;
+    state.start(TASK, start).unwrap();
+    state
+        .finish(
+            TASK,
+            OfflineOperationKind::Complete,
+            finish,
+            "complete".into(),
+        )
+        .unwrap();
+    let mut legacy = serde_json::to_value(state).unwrap();
+    assert!(legacy["bundle"]
+        .get("buffer_work_seconds_by_task")
+        .is_none());
+    legacy["finished_credits"]["complete"] = serde_json::json!(600);
+    let mut restored: OfflineState = serde_json::from_value(legacy).unwrap();
+    assert_eq!(restored.display_buffer_seconds(finish), 10_000);
+
+    let mut fresh = restored.bundle.clone();
+    fresh.buffer_work_seconds_by_task.insert(TASK.into(), 1800);
+    restored.rebase(fresh);
+    assert_eq!(restored.display_buffer_seconds(finish), 11_200);
 }
 
 #[test]

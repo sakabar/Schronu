@@ -27,7 +27,7 @@ async function until(description, attempt, timeout = 30_000) {
     throw Error("Timed out waiting for " + description);
 }
 
-async function isolatedServer(work, actualSeconds = 0) {
+async function isolatedServer(work, actualSeconds = 0, estimatedSeconds = 3600) {
     const storage = join(work, "tasks");
     const project = join(storage, "fixture");
     const yaml = join(project, "project.yaml");
@@ -36,7 +36,7 @@ async function isolatedServer(work, actualSeconds = 0) {
     await writeFile(yaml, `project:
   name: ${taskName}
   id: ${taskId}
-  estimated_work_seconds: 3600
+  estimated_work_seconds: ${estimatedSeconds}
   actual_work_seconds: ${actualSeconds}
   create_time: "2025/01/01 07:00:00"
   start_time: "2025/01/01 07:00:00"
@@ -386,6 +386,57 @@ async function sessionLayout(page, width) {
     assert.equal(layout.buttons.length, 6);
     return layout;
 }
+
+test("offline early completion releases the remaining work in the sleep panel", {
+    skip: !(chrome && serverBinary), timeout: 120_000,
+}, async () => {
+    const work = await mkdtemp(join(tmpdir(), "schronu-offline-sleep-"));
+    const profile = join(work, "profile");
+    let server;
+    try {
+        server = await isolatedServer(work, 0, 1800);
+        await server.start();
+        await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await page.click("一覧");
+            await page.click("設定");
+            await page.click("オフラインで使う");
+            await savedSchedule(page);
+        });
+        await server.stop();
+        const start = Math.floor(Date.now() / 1000) * 1000;
+        const finish = start + 10 * minute;
+        const sleepSeconds = page => page.evaluate(`(() => {
+            const text = document.querySelector("#schronu-buffer-ready .buffer-value")?.textContent;
+            if (!text) return null;
+            const seconds = text.replace(/^-/, "").split(":").reduce((sum, unit) => sum * 60 + Number(unit), 0);
+            return text.startsWith("-") ? -seconds : seconds;
+        })()`);
+        let expected;
+        await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await savedSchedule(page);
+            await selectSavedTaskDate(page);
+            await page.clock(start);
+            await page.click(taskName + ": セッションに追加");
+            await page.show("記録して完了");
+            await page.clock(finish);
+            await page.show("経過 00:10:00");
+            const before = await sleepSeconds(page);
+            assert(Number.isFinite(before));
+            expected = before + 20 * 60;
+            await page.click("記録して完了");
+            await page.showPending(1);
+            assert.equal(await sleepSeconds(page), expected);
+        }, { offlineAtStartup: true });
+        await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await page.clock(finish);
+            await page.click("セッション");
+            await page.show("睡眠時間");
+            await until("restored sleep duration", async () => (await sleepSeconds(page)) === expected);
+        }, { offlineAtStartup: true });
+    } finally {
+        try { await server?.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }
+    }
+});
 
 for (const completion of ["記録して完了", "計測を破棄して完了"]) {
     test("offline parent handoff, restart and sync: " + completion, {
