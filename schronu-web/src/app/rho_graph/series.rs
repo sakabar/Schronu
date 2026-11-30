@@ -47,7 +47,7 @@ pub(super) struct Series {
     pub(super) points: Vec<Point>,
     pub paths: [String; 2],
     pub forecast_paths: [String; 2],
-    pub crossing_times: [BTreeSet<i64>; 2],
+    pub crossing_minutes: [BTreeSet<i64>; 2],
     pub forecast_from: Option<i64>,
     forecast: Option<Forecast>,
     pub start: i64,
@@ -247,21 +247,22 @@ impl Series {
             forecast,
             forecast_from,
             forecast_paths: Default::default(),
-            crossing_times: Default::default(),
+            crossing_minutes: Default::default(),
             paths: Default::default(),
             start,
             end,
             cutoff,
         };
-        let mut crossing_times = Default::default();
+        let mut crossing_minutes = Default::default();
         if !future {
-            result.paths = result.plot_paths(&result.points[..history_length], &mut crossing_times);
+            result.paths =
+                result.plot_paths(&result.points[..history_length], &mut crossing_minutes);
         }
         if result.forecast_from.is_some() {
             result.forecast_paths =
-                result.plot_paths(&result.points[history_length..], &mut crossing_times);
+                result.plot_paths(&result.points[history_length..], &mut crossing_minutes);
         }
-        result.crossing_times = crossing_times;
+        result.crossing_minutes = crossing_minutes;
         result
     }
 
@@ -289,7 +290,7 @@ impl Series {
     fn plot_paths(
         &self,
         points: &[Point],
-        crossing_times: &mut [BTreeSet<i64>; CROSSING_LEVELS.len()],
+        crossing_minutes: &mut [BTreeSet<i64>; CROSSING_LEVELS.len()],
     ) -> [String; 2] {
         let mut paths = [String::new(), String::new()];
         for (series, path) in paths.iter_mut().enumerate() {
@@ -298,12 +299,14 @@ impl Series {
                 let ratio = point.ratios()[series].min(MAX_RATIO);
                 if let Some((time, from)) = previous.filter(|&(_, from)| from != ratio) {
                     // Intersect the same straight segments that are drawn, including vertical jumps.
-                    for (level, times) in CROSSING_LEVELS.into_iter().zip(&mut *crossing_times) {
+                    for (level, minutes) in
+                        CROSSING_LEVELS.into_iter().zip(crossing_minutes.iter_mut())
+                    {
                         let fraction = (level - from) / (ratio - from);
                         if (0.0..=1.0).contains(&fraction) {
-                            times.insert(
-                                time + (fraction * (point.time - time) as f64).round() as i64,
-                            );
+                            let elapsed =
+                                (time - self.start) as f64 + fraction * (point.time - time) as f64;
+                            minutes.insert((elapsed / 60.).floor() as i64);
                         }
                     }
                 }

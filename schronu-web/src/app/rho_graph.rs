@@ -6,14 +6,15 @@ use dioxus::prelude::*;
 use schronu_shared::rho::RhoHistory;
 use series::{plot_y, Series, CROSSING_LEVELS, MAX_RATIO};
 
-fn clock(start: i64, time: i64) -> String {
-    let elapsed = time - start + 6 * 3600;
-    format!(
-        "{:02}:{:02}:{:02}",
-        elapsed / 3600,
-        elapsed % 3600 / 60,
-        elapsed % 60
-    )
+fn clock(elapsed: i64, seconds: bool) -> String {
+    let elapsed = elapsed + 6 * 3600;
+    let hours = elapsed / 3600;
+    let minutes = elapsed % 3600 / 60;
+    if seconds {
+        format!("{hours:02}:{minutes:02}:{:02}", elapsed % 60)
+    } else {
+        format!("{hours:02}:{minutes:02}")
+    }
 }
 
 #[component]
@@ -98,13 +99,13 @@ pub(super) fn RhoGraph(
                         span {class:"rho-forecast-label", style:"right:.3rem", "予測"}
                     }
                 }
-                if data.crossing_times.iter().any(|times| !times.is_empty()) {
+                if data.crossing_minutes.iter().any(|minutes| !minutes.is_empty()) {
                     dl {class:"rho-times",
-                        for (level, times) in CROSSING_LEVELS.into_iter().zip(&data.crossing_times) {
-                            if !times.is_empty() {
+                        for (level, minutes) in CROSSING_LEVELS.into_iter().zip(&data.crossing_minutes) {
+                            if !minutes.is_empty() {
                                 div {
                                     dt {"ρ={level}"}
-                                    for &t in times {dd {"{clock(start,t)}"}}
+                                    for &minute in minutes {dd {"{clock(minute * 60, false)}"}}
                                 }
                             }
                         }
@@ -112,13 +113,13 @@ pub(super) fn RhoGraph(
                 }
             }
             label {class:"rho-time-picker","時刻"
-                input {r#type:"range",min:"{start}",max:"{end}",step:"1",value:"{time}",aria_valuetext:clock(start,time),
+                input {r#type:"range",min:"{start}",max:"{end}",step:"1",value:"{time}",aria_valuetext:clock(time - start, true),
                     oninput:move |e| if let Ok(t)=e.value().parse(){selection.set(Some((start,t)))}
                 }
             }
             output {class:"rho-readout",
                 span {class:"rho-readout-time",
-                    strong {"{clock(start,time)}"}
+                    strong {"{clock(time - start, true)}"}
                     span {if predicted { "予測" } else { "実績" }}
                 }
                 {readout::equations(point)}
@@ -247,13 +248,13 @@ mod tests {
                 observed: 90 * 60,
                 completed: vec![
                     RhoCompletion {
-                        end: 420,
-                        actual: 300,
-                        estimate: 300,
+                        end: 427,
+                        actual: 307,
+                        estimate: 307,
                         repetitive: false,
                     },
                     RhoCompletion {
-                        end: 500,
+                        end: 475,
                         actual: 0,
                         estimate: 400,
                         repetitive: true,
@@ -270,11 +271,8 @@ mod tests {
         let html = dioxus::ssr::render(&dom);
         let (_, times) = html.split_once("class=\"rho-times\"").unwrap();
         let (times, _) = times.split_once("<label").unwrap();
-        assert!(
-            times.contains("ρ=0</dt><dd>06:07:00</dd><dd>06:08:20</dd>"),
-            "{times}"
-        );
-        assert!(times.contains("ρ=1</dt><dd>06:03:40</dd>"), "{times}");
+        assert!(times.contains("ρ=0</dt><dd>06:07</dd></div>"), "{times}");
+        assert!(times.contains("ρ=1</dt><dd>06:03</dd></div>"), "{times}");
         for fixed in ["06:00", "06:45", "07:30"] {
             assert!(!times.contains(fixed), "{times}");
         }
