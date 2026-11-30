@@ -129,15 +129,16 @@ fn RhoCrossingLabels(series: Memo<Series>, width: ReadSignal<f64>) -> Element {
     }
     let width = width();
     rsx! {
-        dl { class: "rho-times", style: "--rho-crossing-width:{CROSSING_LABEL_WIDTH}px",
-            for (level, minutes) in CROSSING_LEVELS.into_iter().zip(&data.crossing_minutes) {
-                if !minutes.is_empty() {
-                    div {
-                        dt { "ρ={level}" }
-                        for (elapsed, x, row) in crossing_labels(&data, minutes, width) {
-                            dd { key: "{elapsed}", style: "--rho-crossing-x:{x:.3}%;grid-row:{row}",
-                                span { "{clock(elapsed, false)}" }
-                            }
+        ul { class: "rho-times", role: "list", style: "--rho-crossing-width:{CROSSING_LABEL_WIDTH}px",
+            for (elapsed, x, row, level) in crossing_labels(&data, width) {
+                {
+                    let time = clock(elapsed, false);
+                    let level = CROSSING_LEVELS[level];
+                    rsx! {
+                        li { key: "{elapsed}-{level}", class: "rho-crossing-{level}",
+                            aria_label: "ρ={level}の交点 {time}",
+                            style: "--rho-crossing-x:{x:.3}%;grid-row:{row}",
+                            span { "{time}" }
                         }
                     }
                 }
@@ -146,11 +147,18 @@ fn RhoCrossingLabels(series: Memo<Series>, width: ReadSignal<f64>) -> Element {
     }
 }
 
-fn crossing_labels(data: &Series, minutes: &BTreeSet<i64>, width: f64) -> Vec<(i64, f64, usize)> {
-    let mut occupied_until = Vec::new();
-    minutes
+fn crossing_labels(data: &Series, width: f64) -> Vec<(i64, f64, usize, usize)> {
+    let mut crossings: Vec<_> = data
+        .crossing_minutes
         .iter()
-        .map(|minute| {
+        .enumerate()
+        .flat_map(|(level, minutes)| minutes.iter().map(move |&minute| (minute, level)))
+        .collect();
+    crossings.sort_unstable();
+    let mut occupied_until = Vec::new();
+    crossings
+        .into_iter()
+        .map(|(minute, level)| {
             let elapsed = minute * 60;
             let x = data.x(data.start + elapsed) / 10.;
             let left = (width * x / 100. - CROSSING_LABEL_WIDTH / 2.)
@@ -167,7 +175,7 @@ fn crossing_labels(data: &Series, minutes: &BTreeSet<i64>, width: f64) -> Vec<(i
                     occupied_until.len()
                 }
             };
-            (elapsed, x, row)
+            (elapsed, x, row, level)
         })
         .collect()
 }
@@ -282,7 +290,7 @@ mod tests {
     }
 
     #[test]
-    fn グラフ下に両系列の交点時刻だけをしきい値別に表示する() {
+    fn グラフ下に交点時刻をしきい値ごとの色で時刻順に表示する() {
         let mut free_minutes = vec![false; 90];
         free_minutes[80..].fill(true);
         let mut dom = VirtualDom::new_with_props(
@@ -315,15 +323,16 @@ mod tests {
         let html = dioxus::ssr::render(&dom);
         let (_, times) = html.split_once("class=\"rho-times\"").unwrap();
         let (times, _) = times.split_once("<label").unwrap();
-        assert!(
-            times.contains("--rho-crossing-x:7.778%") && times.contains(">06:07</span></dd>"),
-            "{times}"
-        );
-        assert!(
-            times.contains("--rho-crossing-x:3.333%") && times.contains(">06:03</span></dd>"),
-            "{times}"
-        );
-        assert_eq!(times.matches("<dd").count(), 2, "{times}");
+        let labels: Vec<_> = times.split("<li ").skip(1).collect();
+        assert_eq!(labels.len(), 2, "{times}");
+        for (label, class, position, time) in [
+            (labels[0], "rho-crossing-1", "3.333%", "06:03"),
+            (labels[1], "rho-crossing-0", "7.778%", "06:07"),
+        ] {
+            assert!(label.contains(class), "{label}");
+            assert!(label.contains(position), "{label}");
+            assert!(label.contains(&format!(">{time}</span></li>")), "{label}");
+        }
         for fixed in ["06:00", "06:45", "07:30"] {
             assert!(!times.contains(fixed), "{times}");
         }
@@ -335,14 +344,18 @@ mod tests {
             end: 13 * 3600,
             ..fixture()
         };
-        let data = Series::build(&report, &[]);
-        let labels = crossing_labels(&data, &BTreeSet::from([0, 1, 390, 779, 780]), 200.);
-        assert_eq!(labels[0], (0, 0., 1));
-        assert_eq!(labels[2], (390 * 60, 50., 1)); // 12:30 is halfway from 06:00 to 19:00.
-        assert_eq!(labels[4], (780 * 60, 100., 2));
+        let mut data = Series::build(&report, &[]);
+        data.crossing_minutes = [BTreeSet::from([0, 779, 780]), BTreeSet::from([1, 390, 780])];
+        let labels = crossing_labels(&data, 200.);
+        assert_eq!(labels[0], (0, 0., 1, 0));
+        assert_eq!(labels[2], (390 * 60, 50., 1, 1)); // 12:30 is halfway from 06:00 to 19:00.
+        assert_eq!(
+            labels[4..],
+            [(780 * 60, 100., 2, 0), (780 * 60, 100., 3, 1)]
+        );
         assert_eq!(
             labels.iter().map(|label| label.2).collect::<Vec<_>>(),
-            [1, 2, 1, 1, 2]
+            [1, 2, 1, 1, 2, 3]
         );
     }
 

@@ -2777,8 +2777,7 @@ body:has(.offline-shell) {
 .rho-graph figcaption { display: flex; flex-wrap: wrap; gap: .35rem 1rem; }
 .rho-key::before { display: inline-block; content: ""; width: 1.5rem; margin-right: .3rem; vertical-align: middle; border-top: 3px solid var(--band-repetitive); }
 .rho-key.one::before { border-top: 3px solid var(--band-single); }
-.rho-axes, .rho-times > div { display: grid; grid-template-columns: 2.4rem minmax(0,1fr); }
-.rho-axes { margin-block: .7rem; }
+.rho-axes { display: grid; grid-template-columns: 2.4rem minmax(0,1fr); margin-block: .7rem; }
 .rho-scale, .rho-times, .rho-readout { font-variant-numeric: tabular-nums; }
 .rho-scale { position: relative; font-size: .85rem; }
 .rho-scale span { position: absolute; right: .45rem; transform: translateY(-50%); }
@@ -2798,11 +2797,18 @@ body:has(.offline-shell) {
 /* Interleave the dots when both times fall at the same position. */
 .rho-plot .rho-now { stroke-dashoffset: 4; }
 .rho-time-key::before { content: ""; border-left: 2px dotted currentColor; margin-right: .35rem; }
-.rho-times { grid-column: 1 / -1; margin: 0; font-size: .85rem; }
-.rho-times > div { grid-auto-rows: 1.5rem; }
-.rho-times dt { grid-area: 1 / 1; padding-top: .3rem; font-weight: 600; }
-.rho-times dd { grid-column: 2; position: relative; margin: 0; }
-.rho-times dd::before {
+.rho-times {
+    grid-column: 2;
+    display: grid;
+    grid-template-columns: minmax(0,1fr);
+    grid-auto-rows: 1.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: .85rem;
+}
+.rho-times li { grid-column: 1; position: relative; }
+.rho-times li::before {
     content: "";
     position: absolute;
     top: 0;
@@ -2811,7 +2817,7 @@ body:has(.offline-shell) {
     border-left: 1px solid currentColor;
     transform: translateX(-50%);
 }
-.rho-times dd span {
+.rho-times li span {
     position: absolute;
     top: .3rem;
     left: clamp(0px, calc(var(--rho-crossing-x) - var(--rho-crossing-width) / 2), max(0px, 100% - var(--rho-crossing-width)));
@@ -2819,6 +2825,8 @@ body:has(.offline-shell) {
     text-align: center;
     white-space: nowrap;
 }
+.rho-crossing-0 span { color: var(--green-dark); }
+.rho-crossing-1 span { color: var(--red-dark); }
 .rho-readout { display: block; container-type: inline-size; }
 .rho-readout-time { display: flex; align-items: flex-end; gap: .75rem; }
 .rho-readout-time > * { font-size: 1rem; line-height: 1.5; }
