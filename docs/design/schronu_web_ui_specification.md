@@ -563,7 +563,7 @@ tick_now_epoch_ms: i64
 
 `record_session`、`complete_session`、`defer_task`の成功時は`Loading`、`Loaded`、`Failed`を`Invalidated`へ遷移させ、無効化前に送信済みのresponseも適用しない。「全て」選択中なら、後続の日付別一覧取得が成功・失敗のいずれでも先頭pageから自動再取得する。表示tabには依存せず、日付別選択中なら再選択まで無効状態を維持する。日付別取得のerrorは全件取得成功でも消去しない。負荷は全件の最終page成功または途中失敗後だけ1回取得する。localのセッション追加、破棄、再開では全件状態を無効化しない。別tabへの移動中はpage取得を継続する。日付別の取得を開始すると古い全件応答を無効化し、再選択時に前回の成功結果があれば再利用する。
 
-`list_mode`は`Scheduled`を初期値とする。active一覧のrequest IDとrowはmodeごとに分離し、異なるmodeまたは最新でないresponseをactive表示へ適用しない。mode切替、日付button、日付入力、mutation成功後の再取得はactive modeに応じて`list_tasks`または`list_completed_tasks`を1回生成する。`Completed`の一覧から別の上位tabへ移動した後に一覧tabへ再進入した場合は、選択日を維持して`Scheduled`へ切り替え、`list_tasks`を1回生成する。一覧tabを表示中の再選択と、一覧tabを表示したまま復元したview stateではmodeを維持する。
+`list_mode`は`Scheduled`を初期値とする。active一覧のrequest IDとrowはmodeごとに分離し、異なるmodeまたは最新でないresponseをactive表示へ適用しない。 完了データは取得日とともに保持し、選択日の取得済み完了一覧だけを表示する。日付変更後に取得が失敗しても別日に取得した完了データはメモリに保持する。mode切替、日付button、日付入力、mutation成功後の再取得はactive modeに応じて`list_tasks`または`list_completed_tasks`を1回生成する。`Completed`の一覧から別の上位tabへ移動した後に一覧tabへ再進入した場合は、選択日を維持して`Scheduled`へ切り替え、`list_tasks`を1回生成する。一覧tabを表示中の再選択と、一覧tabを表示したまま復元したview stateではmodeを維持する。
 
 `task_name_filter`は日付別一覧、全件一覧、完了一覧で共有し、view stateへ保存する。各一覧の往復と`Invalidated`後、reload後も保持する。検索は3一覧で共通の純粋helperを使う。queryの前後空白を除外し、queryと元のtask名をUnicode小文字化して全角・半角カナをひらがなにそろえ、部分一致を判定する。濁点・半濁点の合成済み文字と結合形式を同一視し、半角長音は全角長音へそろえる。照合時はかなの基底文字と濁点・半濁点の種類を比較し、検索語に濁点・半濁点がある箇所だけ種類も一致させる。「めか」は「メガネ」と「メカ」に一致し、「めが」は「メガネ」に一致する。長音の有無、小書きかなの大小、数字や句読点の文字幅は区別する。検索欄とview stateは生の入力を保持する。完了modeでもProject名は検索しない。
 

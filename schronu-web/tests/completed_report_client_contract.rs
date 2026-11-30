@@ -274,6 +274,50 @@ fn mode切替先の完了一覧errorは保持rowをactive一覧にしない() {
 }
 
 #[test]
+fn 日跨ぎは選択日と異なる保持済み完了一覧の進行中実績を除く() {
+    let storage = FakeStorage::default();
+    let mut state = schronu_web::client::state::load_client_state(&storage, 0).unwrap();
+    let bootstrap_id = bootstrap_effect(state.request_bootstrap());
+    state.apply_bootstrap_result(bootstrap_id, Ok(snapshot("2026-09-16", 1)));
+
+    let (completed_id, completed_request) =
+        completed_effect(state.switch_list_mode(ListMode::Completed));
+    state.apply_completed_list_result(
+        completed_id,
+        &completed_request.logical_date,
+        Ok(WebSuccess {
+            snapshot: snapshot("2026-09-16", 2),
+            data: CompletedTaskReport {
+                in_progress_actual_work_seconds: Some(30),
+                total_actual_work_seconds: 90,
+                available_seconds: 120,
+                recorded_percentage: Some(75),
+                ..completed_report(TASK_ID, "前日の完了")
+            },
+        }),
+    );
+
+    state.switch_list_mode(ListMode::Scheduled);
+    let (scheduled_id, scheduled_request) = list_effect(state.select_logical_date("2026-09-17"));
+    state.apply_list_result(
+        scheduled_id,
+        &scheduled_request.logical_date,
+        Ok(WebSuccess {
+            snapshot: snapshot("2026-09-17", 3),
+            data: vec![row(OTHER_TASK_ID, 0)],
+        }),
+    );
+
+    let cached = state.completed_report().unwrap();
+    assert_eq!(cached.rows[0].task_name, "前日の完了");
+    assert_eq!(cached.in_progress_actual_work_seconds, None);
+    assert_eq!(cached.total_actual_work_seconds, 60);
+    assert_eq!(cached.recorded_percentage, Some(50));
+    assert!(state.has_scheduled_list());
+    assert!(!state.has_completed_list());
+}
+
+#[test]
 fn 完了modeの日付buttonは今日から過去七日を降順表示する() {
     let buttons = logical_date_buttons_for_mode("2026-01-03", ListMode::Completed).unwrap();
     assert_eq!(buttons.len(), 8);

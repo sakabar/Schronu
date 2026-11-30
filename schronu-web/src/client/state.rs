@@ -184,14 +184,15 @@ impl ClientState {
     }
 
     pub fn completed_rows(&self) -> &[CompletedTaskRow] {
-        self.read
-            .completed_report
-            .as_ref()
+        self.completed_report()
             .map_or(&[], |report| report.rows.as_slice())
     }
 
     pub fn completed_report(&self) -> Option<&CompletedTaskReport> {
-        self.read.completed_report.as_ref()
+        self.read
+            .completed_report
+            .as_ref()
+            .map(|(_, report)| report)
     }
 
     pub fn list_mode(&self) -> ListMode {
@@ -203,11 +204,17 @@ impl ClientState {
     }
 
     pub fn has_completed_list(&self) -> bool {
-        self.read.has_list && self.read.list_mode == ListMode::Completed
+        self.read.has_list
+            && self.read.list_mode == ListMode::Completed
+            && self
+                .read
+                .completed_report
+                .as_ref()
+                .is_some_and(|(date, _)| self.selected_logical_date() == Some(date.as_str()))
     }
 
     pub fn has_active_list(&self) -> bool {
-        self.read.has_list
+        self.has_scheduled_list() || self.has_completed_list()
     }
 
     #[cfg_attr(not(all(feature = "web", target_arch = "wasm32")), allow(dead_code))]
@@ -237,13 +244,16 @@ impl ClientState {
                 } => {
                     self.read.list_mode = ListMode::Completed;
                     self.read.selected_logical_date = Some(logical_date.clone());
-                    self.read.completed_report = Some(CompletedTaskReport {
-                        rows: rows.clone(),
-                        in_progress_actual_work_seconds: *in_progress_actual_work_seconds,
-                        total_actual_work_seconds: *total_actual_work_seconds,
-                        available_seconds: *available_seconds,
-                        recorded_percentage: *recorded_percentage,
-                    });
+                    self.read.completed_report = Some((
+                        logical_date.clone(),
+                        CompletedTaskReport {
+                            rows: rows.clone(),
+                            in_progress_actual_work_seconds: *in_progress_actual_work_seconds,
+                            total_actual_work_seconds: *total_actual_work_seconds,
+                            available_seconds: *available_seconds,
+                            recorded_percentage: *recorded_percentage,
+                        },
+                    ));
                 }
             }
             self.read.has_list = true;
