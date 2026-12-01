@@ -13,10 +13,7 @@ use crate::client::view_projection::{
     count_unique_list_tasks, format_display_time, task_name_matches,
 };
 pub(crate) use crate::client::view_projection::{DeferConfirmationKind, ListRowViewModel};
-use crate::{
-    CompletedTaskReport, CompletedTaskRow, DeadlineDisplayKind, DeferPlan, SessionTask,
-    TaskDisplayKind,
-};
+use crate::{CompletedTaskReport, DeadlineDisplayKind, DeferPlan, SessionTask, TaskDisplayKind};
 use chrono::{Datelike, Local, NaiveDate, TimeZone};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -260,7 +257,11 @@ pub fn CompletedListView(
             .iter()
             .map(|row| row.actual_work_seconds.map(i128::from))
             .sum::<Option<i128>>();
-        (rows, Some(CompletionSummary::Offline(total)))
+        let ratio = actual_estimate_percentage(
+            rows.iter()
+                .map(|row| (row.actual_work_seconds, row.estimated_work_seconds)),
+        );
+        (rows, Some(CompletionSummary::Offline { total, ratio }))
     } else {
         let summary = report.as_ref().map(|report| {
             CompletionSummary::Online(CompletedReportSummary {
@@ -268,7 +269,14 @@ pub fn CompletedListView(
                 total_actual_work_seconds: report.total_actual_work_seconds,
                 available_seconds: report.available_seconds,
                 recorded_percentage: report.recorded_percentage,
-                actual_estimate_percentage: actual_estimate_percentage(&report.rows),
+                actual_estimate_percentage: actual_estimate_percentage(report.rows.iter().map(
+                    |row| {
+                        (
+                            Some(row.actual_work_seconds),
+                            Some(row.estimated_work_seconds),
+                        )
+                    },
+                )),
             })
         });
         let rows = report
@@ -514,15 +522,18 @@ struct CompletedReportSummary {
 }
 
 #[cfg_attr(not(all(feature = "web", target_arch = "wasm32")), allow(dead_code))]
-fn actual_estimate_percentage(rows: &[CompletedTaskRow]) -> Option<i128> {
-    let (total_actual, total_estimated) =
-        rows.iter()
-            .try_fold((0_i128, 0_i128), |(total_actual, total_estimated), row| {
-                Some((
-                    total_actual.checked_add(i128::from(row.actual_work_seconds))?,
-                    total_estimated.checked_add(i128::from(row.estimated_work_seconds))?,
-                ))
-            })?;
+fn actual_estimate_percentage(
+    mut rows: impl Iterator<Item = (Option<i64>, Option<i64>)>,
+) -> Option<i128> {
+    let (total_actual, total_estimated) = rows.try_fold(
+        (0_i128, 0_i128),
+        |(total_actual, total_estimated), (actual, estimated)| {
+            Some((
+                total_actual.checked_add(i128::from(actual?))?,
+                total_estimated.checked_add(i128::from(estimated?))?,
+            ))
+        },
+    )?;
     if total_estimated == 0 {
         return None;
     }
@@ -536,20 +547,27 @@ fn actual_estimate_percentage(rows: &[CompletedTaskRow]) -> Option<i128> {
 #[cfg_attr(not(all(feature = "web", target_arch = "wasm32")), allow(dead_code))]
 enum CompletionSummary {
     Online(CompletedReportSummary),
-    Offline(Option<i128>),
+    Offline {
+        total: Option<i128>,
+        ratio: Option<i128>,
+    },
 }
 
 #[component]
 fn CompletionSummaryView(summary: CompletionSummary) -> Element {
     match summary {
         CompletionSummary::Online(summary) => rsx! { CompletedReportSummaryView { summary } },
-        CompletionSummary::Offline(total) => {
+        CompletionSummary::Offline { total, ratio } => {
+            let ratio = ratio.map_or_else(|| "--".to_owned(), |p| format!("{p}%"));
             let value = total.map(format_hh_mm_ss).unwrap_or_else(|| "—".into());
             rsx! {
                 dl { class: "completed-report-summary", aria_label: "オフラインの完了日の集計",
                     div { class: "completed-report-summary-item",
                         dt { "オフラインで完了した実績合計" }
                         dd { "{value}" }
+                    }
+                    div { class: "completed-report-summary-item",
+                        dt { "予実比" } dd { "{ratio}" }
                     }
                 }
             }

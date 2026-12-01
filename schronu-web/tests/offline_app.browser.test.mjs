@@ -312,7 +312,7 @@ async function assertCompletedTaskHidden(page, date) {
     await selectSavedDate(page, date);
 }
 
-async function assertCompletedRows(page, epoch, expected, offline = true) {
+async function assertCompletedRows(page, epoch, expected, offline = true, expectedRatio) {
     const date = jst(epoch - 6 * hour).slice(0, 10);
     if (!offline) {
         await until("online list ready", () => page.evaluate(`!document.querySelector('.offline-shell, main[inert]') &&
@@ -343,6 +343,8 @@ async function assertCompletedRows(page, epoch, expected, offline = true) {
             await page.click("完了時刻を新しい順にする");
         }
         const summary = await page.evaluate("document.querySelector('.completed-report-summary dd').textContent");
+        const ratio = () => page.evaluate("document.querySelector('.completed-report-summary-item:last-child dd').textContent");
+        if (expectedRatio !== undefined) assert.equal(await ratio(), expectedRatio);
         const seconds = expected.reduce((sum, [, time]) => sum + time.split(":").reduce((n, part) => 60 * n + Number(part), 0), 0);
         assert.equal(summary, new Date(seconds * 1000).toISOString().slice(11, 19));
         await page.evaluate(`{
@@ -353,6 +355,7 @@ async function assertCompletedRows(page, epoch, expected, offline = true) {
         await page.show("一致するタスクがありません");
         assert.equal(await page.evaluate("document.querySelector('.completed-report-count').textContent"), "0件");
         assert.equal(await page.evaluate("document.querySelector('.completed-report-summary dd').textContent"), summary);
+        if (expectedRatio !== undefined) assert.equal(await ratio(), expectedRatio);
         await page.click("検索文字列をクリア");
     }
     await page.click("予定");
@@ -740,7 +743,7 @@ test("discarded measurement persists through offline restart and sync replay", {
             await page.click("キャンセル");
             await page.showPending(0);
             await page.click("一覧");
-            await assertCompletedRows(page, confirmed, []);
+            await assertCompletedRows(page, confirmed, [], true, "--");
             await selectSavedDate(page, selectedDate);
             await page.show(taskName);
             assert.equal(await page.evaluate("document.querySelector('.task-heading').getAttribute('aria-label')"), "タスク 1件");
@@ -752,7 +755,7 @@ test("discarded measurement persists through offline restart and sync replay", {
             await page.click(taskName + ": 計測を破棄して完了を確定");
             await savedSchedule(page);
             await assertCompletedTaskHidden(page, selectedDate);
-            await assertCompletedRows(page, confirmed, [[taskName, "00:30:00"]]);
+            await assertCompletedRows(page, confirmed, [[taskName, "00:30:00"]], true, "50%");
             await page.click("セッション");
             await page.showPending(1);
             assert.doesNotMatch(await server.yaml(), /status: done/);
@@ -762,7 +765,7 @@ test("discarded measurement persists through offline restart and sync replay", {
             await page.click("一覧");
             await savedSchedule(page);
             await assertCompletedTaskHidden(page, selectedDate);
-            await assertCompletedRows(page, confirmed, [[taskName, "00:30:00"]]);
+            await assertCompletedRows(page, confirmed, [[taskName, "00:30:00"]], true, "50%");
             await page.click("セッション");
             await page.showPending(1);
             await page.waitForSyncDisabled(false);
