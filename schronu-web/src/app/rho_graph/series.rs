@@ -1,6 +1,9 @@
+mod forecast;
 use super::axis::{record_troughs, AxisMarks, MarkCollector, CROSSINGS};
+use super::measured::{measured_tasks, MeasuredTask};
 use crate::client::rho_activity::RhoActivity;
-use schronu_shared::rho::{RhoCompletion, RhoHistory, RhoPlanSegment, RhoTaskPlan};
+use forecast::Forecast;
+use schronu_shared::rho::{RhoCompletion, RhoHistory, RhoTaskPlan};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
@@ -55,61 +58,26 @@ pub(super) struct Series {
     pub start: i64,
     pub end: i64,
     pub cutoff: i64,
+    pub future: bool,
 }
 
-#[derive(PartialEq)]
-struct Forecast {
-    initial: Point,
-    segments: Vec<(RhoPlanSegment, i64)>,
-    releases: BTreeMap<i64, [i128; 2]>,
-}
-
-fn consumed(segment: &RhoPlanSegment, time: i64) -> i128 {
-    if segment.end <= segment.start {
-        return i128::from(segment.work) * i128::from(time > segment.start);
+fn add_work(
+    changes: &mut BTreeMap<i64, Change>,
+    active: &mut [i128; 2],
+    range: std::ops::RangeInclusive<i64>,
+    began: i64,
+    stop: i64,
+    class: usize,
+) {
+    let (start, cutoff) = range.into_inner();
+    if began <= start && start < stop {
+        active[class] += 1;
     }
-    i128::from(segment.work)
-        * i128::from((time - segment.start).clamp(0, segment.end - segment.start))
-        / i128::from(segment.end - segment.start)
-}
-
-impl Forecast {
-    fn new(initial: Point, plans: &[RhoPlanSegment], completions: &[(i64, RhoTaskPlan)]) -> Self {
-        let mut segments: Vec<_> = plans.iter().cloned().map(|plan| (plan, i64::MAX)).collect();
-        let mut releases = BTreeMap::<_, [i128; 2]>::new();
-        for (completed, task) in completions {
-            let mut residual = i128::from(task.work);
-            for &index in &task.segments {
-                if let Some((plan, until)) = segments.get_mut(index) {
-                    *until = *completed;
-                    residual -= consumed(plan, *completed);
-                }
+    if began < stop {
+        for (time, delta) in [(began, 1), (stop, -1)] {
+            if start < time && time <= cutoff {
+                changes.entry(time).or_default().slope_delta[class] += delta;
             }
-            if residual > 0 {
-                releases.entry(*completed).or_default()[usize::from(task.repetitive)] += residual;
-            }
-        }
-        Self {
-            initial,
-            segments,
-            releases,
-        }
-    }
-
-    fn at(&self, time: i64, available: i64) -> Point {
-        let mut remaining = [self.initial.one, self.initial.repeat];
-        for (segment, until) in &self.segments {
-            remaining[usize::from(segment.repetitive)] -= consumed(segment, time.min(*until));
-        }
-        for released in self.releases.range(..=time).map(|(_, work)| work) {
-            remaining[0] -= released[0];
-            remaining[1] -= released[1];
-        }
-        Point {
-            time,
-            one: remaining[0].max(0),
-            repeat: remaining[1].max(0),
-            available,
         }
     }
 }
@@ -173,14 +141,20 @@ impl Series {
     ) -> Self {
         let start = report.start;
         let end = report.end;
-        let future = report.observed < start && !report.today;
-        let cutoff = if future {
+        let measured = measured_tasks(report, activity);
+        let saved_future = report.observed < start && !report.today;
+        let future = saved_future && measured.is_empty();
+        let observed = if saved_future {
             start
         } else if report.today {
             report.observed.clamp(start, end)
         } else {
             end
         };
+        let cutoff = measured
+            .iter()
+            .map(|task| task.end)
+            .fold(observed, i64::max);
         let mut changes: BTreeMap<i64, Change> = BTreeMap::new();
         changes.entry(cutoff).or_default();
         for minute in (start..=cutoff).step_by(60) {
@@ -188,6 +162,18 @@ impl Series {
         }
         let mut remaining = [i128::from(report.one), i128::from(report.repeat)];
         let mut active = [0_i128; 2];
+        for task in &measured {
+            let class = usize::from(task.plan.repetitive);
+            remaining[class] -= i128::from((start.min(task.budget_end) - task.start).max(0));
+            add_work(
+                &mut changes,
+                &mut active,
+                start..=cutoff,
+                task.start,
+                task.budget_end,
+                class,
+            );
+        }
         for task in report
             .completed
             .iter()
@@ -197,19 +183,24 @@ impl Series {
             let began = task.end.saturating_sub(task.actual);
             let stop = task.end.min(began.saturating_add(task.estimate));
             remaining[class] += i128::from(completed_work_remaining(task, start));
-            if began <= start && start < stop {
-                active[class] += 1;
-            }
-            if began < stop {
-                for (time, delta) in [(began, 1), (stop, -1)] {
-                    if start < time && time <= cutoff {
-                        changes.entry(time).or_default().slope_delta[class] += delta;
-                    }
-                }
-            }
+            add_work(
+                &mut changes,
+                &mut active,
+                start..=cutoff,
+                began,
+                stop,
+                class,
+            );
             if task.end <= cutoff {
                 changes.entry(task.end).or_default().released[class] +=
                     i128::from(task.estimate.saturating_sub(task.actual).max(0));
+            }
+        }
+        if !measured.is_empty() {
+            // Device completions before the new forecast boundary belong to the actual path.
+            for (end_time, task) in completions.iter().filter(|(time, _)| *time <= cutoff) {
+                changes.entry((*end_time).max(start)).or_default().released
+                    [usize::from(task.repetitive)] += i128::from(task.work);
             }
         }
         // Each suffix counts the free minute slots from that clock minute to day-end.
@@ -245,32 +236,25 @@ impl Series {
             previous = time;
         }
         let history_length = points.len();
-        let forecast_from = (report.today || future)
+        let forecast_from = (report.today || saved_future)
             .then_some(cutoff)
             .filter(|time| *time < end);
-        let forecast = (report.today || future)
-            .then(|| Forecast::new(*points.last().unwrap(), &report.forecast, completions));
+        let forecast = (report.today || saved_future).then(|| {
+            Forecast::new(
+                *points.last().unwrap(),
+                &report.forecast,
+                completions,
+                &measured,
+            )
+        });
         if let Some(model) = &forecast {
             let mut times = BTreeSet::from([cutoff, end]);
             times.extend((start..=end).step_by(60).filter(|&time| cutoff < time));
-            for (segment, _) in &model.segments {
-                for time in [
-                    segment.start,
-                    segment.end,
-                    segment
-                        .start
-                        .saturating_add(i64::from(segment.end <= segment.start)),
-                ] {
-                    if cutoff < time && time <= end {
-                        times.insert(time);
-                    }
-                }
-            }
-            times.extend(model.releases.range(cutoff..=end).map(|(&time, _)| time));
+            model.extend_times(&mut times, cutoff, end);
             for time in times {
                 let available = remaining_capacity(time - start, &free);
                 let point = model.at(time, available);
-                if let Some(released) = model.releases.get(&time) {
+                if let Some(released) = model.released_at(time) {
                     points.push(Point {
                         one: point.one + released[0],
                         repeat: point.repeat + released[1],
@@ -290,6 +274,7 @@ impl Series {
             start,
             end,
             cutoff,
+            future,
         };
         let mut collector = MarkCollector::default();
         if !future {
@@ -306,6 +291,13 @@ impl Series {
         record_troughs(report, activity, &mut collector.marks);
         result.marks = collector.marks;
         result
+    }
+
+    pub fn predicted_at(&self, time: i64) -> bool {
+        self.future
+            || self.forecast.as_ref().is_some_and(|model| {
+                time > self.cutoff || (time == self.cutoff && model.corrects_initial_point())
+            })
     }
 
     pub fn at(&self, time: i64) -> Point {

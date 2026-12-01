@@ -1,4 +1,5 @@
 mod axis;
+mod measured;
 mod readout;
 mod series;
 
@@ -39,7 +40,7 @@ pub(super) fn RhoGraph(
     let start = data.start;
     let end = data.end;
     let cutoff = data.cutoff;
-    let future = r.observed < start && !r.today;
+    let future = data.future;
     let forecast_from = data.forecast_from;
     let offline_initial_time = use_hook(|| {
         let (day, clock) = offline_clock?;
@@ -57,9 +58,7 @@ pub(super) fn RhoGraph(
         .or(offline_initial_time)
         .unwrap_or(if future { start } else { cutoff });
     let point = data.at(time);
-    let corrected_at_cutoff =
-        time == cutoff && completions.read().iter().any(|(end, _)| *end <= cutoff);
-    let predicted = future || (r.today && (time > cutoff || corrected_at_cutoff));
+    let predicted = data.predicted_at(time);
     let green_y = plot_y(0.7);
     let green_height = 130. - green_y;
     let pointer = move |evt: PointerEvent| {
@@ -265,6 +264,7 @@ mod tests {
             end: 90 * 60,
             observed: 66 * 60 + 37,
             today: true,
+            tasks: Default::default(),
             last_selectable_date: "2026-12-26".into(),
             forecast: vec![],
             completed: vec![],
@@ -496,6 +496,7 @@ mod tests {
             end: 180,
             observed: 180,
             today: true,
+            tasks: Default::default(),
             last_selectable_date: "2026-12-26".into(),
             forecast: vec![],
             one: 10,
@@ -627,3 +628,5 @@ mod tests {
 mod label_tests;
 #[cfg(test)]
 mod offline_tests;
+#[cfg(test)]
+mod session_tests;
