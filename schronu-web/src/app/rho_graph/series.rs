@@ -334,7 +334,12 @@ impl Series {
         let mut emit = |point: Point| {
             let visible = point.ratios().map(|ratio| ratio.min(MAX_RATIO));
             let first = paths[0].is_empty();
-            collector.observe(point.time - self.start, visible, first);
+            collector.observe(
+                point.time - self.start,
+                visible,
+                first,
+                self.end - self.start,
+            );
             let x = self.x(point.time);
             for (path, ratio) in paths.iter_mut().zip(visible) {
                 let y = plot_y(ratio);

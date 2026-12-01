@@ -136,6 +136,8 @@ fn RhoAxisLabels(series: Memo<Series>, width: ReadSignal<f64>) -> Element {
                     let (symbol, kind, class) = match label.mark {
                         Mark::Zero => ("⓪", "ρ=0の交点", "rho-crossing-0"),
                         Mark::One => ("①", "ρ=1の交点", "rho-crossing-1"),
+                        Mark::Peak => ("∧", "山", "rho-peak"),
+                        Mark::Trough => ("∨", "谷", "rho-trough"),
                     };
                     let (series_name, series_class) = match label.source {
                         Source::Overall => ("全体", "rep"),
