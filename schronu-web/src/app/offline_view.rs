@@ -98,6 +98,11 @@ pub(super) fn OfflineView(
             view.list_mode = ListMode::Scheduled;
         }
     });
+    super::component::use_tab_shortcuts(move |key| {
+        let next = super::component::adjacent_tab(view.peek().active_tab, key, true)?;
+        switch_tab.call(next);
+        Some(())
+    });
     let mut now_ms = use_signal(browser_now_epoch_ms);
     let today = use_memo(move || jst_logical_date(now_ms()));
     let mut local_error = use_signal(|| None::<&'static str>);

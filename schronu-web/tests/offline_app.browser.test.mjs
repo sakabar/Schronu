@@ -1600,6 +1600,11 @@ test("shared dates, local controls and completion mode survive offline restart a
         input.value = ${JSON.stringify(text)};
         input.dispatchEvent(new Event("input", { bubbles: true }));
     }`);
+    const shortcut = (page, key, target = "body", composing = false) => page.evaluate(`
+        document.querySelector(${JSON.stringify(target)}).dispatchEvent(new KeyboardEvent("keydown", {
+            key: ${JSON.stringify(key)}, ctrlKey: true, shiftKey: true, isComposing: ${composing},
+            bubbles: true, cancelable: true,
+        }))`);
     const value = (page, selector) => page.evaluate(`document.querySelector(${JSON.stringify(selector)})?.value`);
     let server;
     let first;
@@ -1655,9 +1660,16 @@ test("shared dates, local controls and completion mode survive offline restart a
                 input.dispatchEvent(new Event("change", { bubbles: true }));
             }`);
             await until("graph date field selects the second day", async () => await value(page, graphDate) === second);
-            await page.click("一覧");
+            await shortcut(page, "L");
+            await page.show("自動セッション");
+            await shortcut(page, "H");
+            await expectLoadTab(page, "ρ推移");
+            await shortcut(page, "H");
             await savedSchedule(page);
             assert.equal(await value(page, dateField), second.split("-").map(Number).join("/"));
+            await shortcut(page, "L", filterField);
+            await shortcut(page, "L", "body", true);
+            assert.equal(await page.evaluate("document.querySelector('.tabs .is-selected').textContent"), "一覧");
             await fill(page, dateField, outside.replaceAll("-", "/"));
             await page.click("入力した日付を表示");
             await page.show(outside + " この日のデータは保存されていません");
