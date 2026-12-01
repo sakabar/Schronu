@@ -78,62 +78,46 @@ fn グラフ下に交点時刻をしきい値ごとの色で時刻順に表示�
 }
 
 #[test]
-fn 予測中の谷に全体の枠を付ける() {
+fn 空白は作業間の利用可能な連続三分から確認し短い見積は着手に表示する() {
+    let mut free_minutes = vec![true; 30];
+    free_minutes[15] = false;
+    let completed = [
+        (60, 120, 2),
+        (299, 330, 2),   // 179 seconds after the first task
+        (510, 600, 2),   // exactly 180 seconds
+        (520, 540, 1),   // overlaps the longer task
+        (535, 555, 0),   // same displayed minute
+        (1200, 1250, 2), // gap 600..1200 is split at 900..960
+    ]
+    .map(|(start, end, estimate)| RhoCompletion {
+        end,
+        actual: end - start,
+        estimate,
+        repetitive: false,
+    })
+    .into();
     let labels = render_labels(RhoHistory {
-        end: 600,
-        observed: 300,
-        one: 0,
-        repeat: 180,
-        free_minutes: vec![true; 10],
-        forecast: vec![schronu_shared::rho::RhoPlanSegment {
-            start: 300,
-            end: 420,
-            work: 120,
-            repetitive: true,
-        }],
+        end: 1800,
+        today: false,
+        observed: 1900,
+        free_minutes,
+        completed,
         ..fixture()
     });
-    for (text, name, class) in [("∨06:07", "全体の谷 06:07", "rho-trough rep")] {
+    let valleys: Vec<_> = labels
+        .iter()
+        .filter(|label| label.contains("rho-trough"))
+        .collect();
+    assert_eq!(valleys.len(), 4, "{valleys:?}");
+    for (label, time) in valleys
+        .into_iter()
+        .zip(["06:05", "06:08", "06:10", "06:16"])
+    {
         assert!(
-            labels
-                .iter()
-                .any(|label| label.contains(text) && label.contains(name) && label.contains(class)),
-            "{labels:?}"
+            label.contains(&format!("谷 {time}")) && label.contains(&format!(">∨{time}<")),
+            "{label}"
         );
-    }
-}
-
-#[test]
-fn 予測の空きが一分未満なら下降の値幅を引き継ぎ一分なら谷を表示する() {
-    use schronu_shared::rho::RhoPlanSegment;
-
-    for (gap, expected) in [(29, "∨06:08"), (59, "∨06:09"), (60, "∨06:07")] {
-        let labels = render_labels(RhoHistory {
-            end: 1200,
-            today: false,
-            observed: -1,
-            one: 0,
-            repeat: 720,
-            free_minutes: vec![true; 20],
-            forecast: vec![
-                RhoPlanSegment {
-                    start: 0,
-                    end: 450,
-                    work: 450,
-                    repetitive: true,
-                },
-                RhoPlanSegment {
-                    start: 450 + gap,
-                    end: 510 + gap,
-                    work: 60,
-                    repetitive: true,
-                },
-            ],
-            ..fixture()
-        });
-        let valleys: Vec<_> = labels.iter().filter(|l| l.contains("rho-trough")).collect();
-        assert_eq!(valleys.len(), 1, "gap={gap} {labels:?}");
-        assert!(valleys[0].contains(expected), "gap={gap} {valleys:?}");
+        assert!(label.contains("class=\"rho-trough\""), "{label}");
     }
 }
 
@@ -143,7 +127,7 @@ fn 交点の横位置を保って近いラベルを別の行へ置く() {
         end: 13 * 3600,
         ..fixture()
     };
-    let mut data = Series::build(&report, &[]);
+    let mut data = Series::build(&report, &[], &Default::default());
     data.marks = [
         (0, Mark::Zero),
         (1, Mark::One),

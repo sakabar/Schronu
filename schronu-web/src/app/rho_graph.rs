@@ -3,6 +3,7 @@ mod readout;
 mod series;
 
 use crate::client::local_time::jst_logical_date;
+use crate::client::rho_activity::RhoActivity;
 use axis::{Mark, Source};
 use dioxus::prelude::*;
 use schronu_shared::rho::RhoHistory;
@@ -25,10 +26,12 @@ fn clock(elapsed: i64, seconds: bool) -> String {
 #[component]
 pub(super) fn RhoGraph(
     report: ReadSignal<RhoHistory>,
+    #[props(default)] activity: ReadSignal<RhoActivity>,
     offline_clock: Option<(chrono::NaiveDate, ReadSignal<i64>)>,
     #[props(default)] completions: ReadSignal<Vec<(i64, schronu_shared::rho::RhoTaskPlan)>>,
 ) -> Element {
-    let series = use_memo(move || Series::build(&report.read(), &completions.read()));
+    let series =
+        use_memo(move || Series::build(&report.read(), &completions.read(), &activity.read()));
     let mut selection = use_signal(|| None::<(i64, i64)>);
     let mut width = use_signal(|| 0.);
     let r = report.read();
@@ -68,7 +71,7 @@ pub(super) fn RhoGraph(
             )));
         }
     };
-    if r.completed.is_empty() && r.unfinished_count == 0 {
+    if r.completed.is_empty() && r.unfinished_count == 0 && data.marks.is_empty() {
         return rsx! {p { "対象タスクなし" }};
     }
     rsx! {
@@ -143,9 +146,13 @@ fn RhoAxisLabels(series: Memo<Series>, width: ReadSignal<f64>) -> Element {
                         Source::Single => ("単発", "one"),
                         Source::Both => ("全体と単発", "both"),
                     };
+                    let (class, name) = if label.mark == Mark::Trough {
+                        (class.to_owned(), format!("{kind} {time}"))
+                    } else {
+                        (format!("{class} {series_class}"), format!("{series_name}の{kind} {time}"))
+                    };
                     rsx! {
-                        li { key: "{label.minute}-{symbol}", class: "{class} {series_class}",
-                            aria_label: "{series_name}の{kind} {time}",
+                        li { key: "{label.minute}-{symbol}", class, aria_label: name,
                             style: "--rho-label-x:{label.x:.3}%;grid-row:{label.row}",
                             span { "{symbol}{time}" }
                         }
@@ -346,7 +353,7 @@ mod tests {
             }],
             ..fixture()
         };
-        let forecast = Series::build(&report, &[]);
+        let forecast = Series::build(&report, &[], &Default::default());
         assert_eq!(forecast.at(midnight).ratios(), [1500. / 1800., 0.]);
         let history = Series::build(
             &RhoHistory {
@@ -364,6 +371,7 @@ mod tests {
                 ..report
             },
             &[],
+            &Default::default(),
         );
         assert_eq!(history.at(midnight).ratios(), [3741. / 1800., 0.]);
         for time in end - 59..=end {
@@ -384,7 +392,7 @@ mod tests {
             estimate: 20,
             repetitive: false,
         });
-        let data = Series::build(&report, &[]);
+        let data = Series::build(&report, &[], &Default::default());
         assert_eq!(data.at(109).one, 1026);
         assert_eq!(data.at(115).one, 1021);
         let at_completion: Vec<_> = data
@@ -407,7 +415,7 @@ mod tests {
             estimate: 90,
             repetitive: true,
         });
-        let data = Series::build(&report, &[]);
+        let data = Series::build(&report, &[], &Default::default());
         assert_eq!(data.cutoff, report.end);
         assert_eq!(data.at(5220).repeat, 2769);
         assert_eq!(data.at(5400).repeat, 2679);
@@ -417,7 +425,7 @@ mod tests {
     fn 分途中の残り時間は利用可能枠で秒ごとに減り拘束枠で横ばいになる() {
         let mut report = fixture();
         report.free_minutes[67] = false;
-        let data = Series::build(&report, &[]);
+        let data = Series::build(&report, &[], &Default::default());
         assert_eq!(data.at(66 * 60).available, 23 * 60);
         assert_eq!(data.at(66 * 60 + 37).available, 23 * 60 - 37);
         for time in [67 * 60, 67 * 60 + 37, 68 * 60] {
@@ -461,7 +469,7 @@ mod tests {
             unfinished_count: 1,
             ..fixture()
         };
-        let data = Series::build(&report, &[]);
+        let data = Series::build(&report, &[], &Default::default());
         for time in 0..report.end {
             assert_eq!(data.at(time).ratios(), [1.0, 1.0], "time: {time}");
         }
@@ -501,7 +509,7 @@ mod tests {
                 repetitive: true,
             }],
         };
-        let data = Series::build(&report, &[]);
+        let data = Series::build(&report, &[], &Default::default());
         assert!(data.at(30).ratios()[1].is_infinite());
         assert!(data.at(40).ratios()[1].is_infinite());
         assert_eq!(data.at(150).ratios()[1], 10. / 30.);
@@ -537,7 +545,7 @@ mod tests {
                 repetitive: false,
             },
         ];
-        let data = Series::build(&report, &[]);
+        let data = Series::build(&report, &[], &Default::default());
         assert_eq!(data.at(599).one, 1200);
         assert_eq!((data.at(600).one, data.at(600).repeat), (1200, 600));
         assert_eq!(data.at(750).one, 1050);
@@ -590,7 +598,7 @@ mod tests {
                 repetitive: false,
             },
         ];
-        let data = Series::build(&report, &[]);
+        let data = Series::build(&report, &[], &Default::default());
         for time in 60..=180 {
             assert_eq!(data.at(time).one, 100 - i128::from(47 * (time - 60) / 120));
         }

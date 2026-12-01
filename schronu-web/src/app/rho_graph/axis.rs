@@ -1,3 +1,5 @@
+use crate::client::rho_activity::{RhoActivity, WorkInterval};
+use schronu_shared::rho::RhoHistory;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -8,8 +10,7 @@ pub(super) enum Mark {
 }
 
 pub(super) const CROSSINGS: [(Mark, f64); 2] = [(Mark::Zero, 0.0), (Mark::One, 1.0)];
-const MIN_TURN: f64 = 0.1;
-const MIN_REVERSAL_SECONDS: i64 = 60;
+const MIN_IDLE_SECONDS: i64 = 180;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Source {
@@ -21,72 +22,26 @@ pub(super) enum Source {
 pub(super) type AxisMarks = BTreeMap<(i64, Mark), Source>;
 
 #[derive(Default)]
-struct Trend {
-    previous: Option<(i64, f64)>,
-    start_ratio: f64,
-    rising: Option<bool>,
-    pending_turn: Option<(i64, f64)>,
-}
-
-impl Trend {
-    fn turn(&mut self, (time, from): (i64, f64), (elapsed, to): (i64, f64)) -> Option<i64> {
-        if from != to {
-            let rising = to > from;
-            if *self.rising.get_or_insert(rising) == rising {
-                self.pending_turn = None;
-                return None;
-            }
-            self.pending_turn.get_or_insert((time, from));
-        }
-        // A plateau holds a reversal. A return to the old direction discards it.
-        let (pivot_time, pivot_ratio) = self.pending_turn?;
-        if elapsed - pivot_time < MIN_REVERSAL_SECONDS {
-            return None;
-        }
-        let was_rising = self.rising?;
-        let incoming = self.start_ratio - pivot_ratio;
-        self.start_ratio = pivot_ratio;
-        self.rising = Some(!was_rising);
-        self.pending_turn = None;
-        // Account for subtraction rounding at the inclusive 0.1 threshold.
-        (!was_rising && incoming + f64::EPSILON >= MIN_TURN).then_some(pivot_time)
-    }
-}
-
-#[derive(Default)]
 pub(super) struct MarkCollector {
-    trends: [Trend; 2],
+    previous: [Option<(i64, f64)>; 2],
     pub(super) marks: AxisMarks,
 }
 
 impl MarkCollector {
-    pub(super) fn observe(
-        &mut self,
-        elapsed: i64,
-        visible_ratios: [f64; 2],
-        first_in_path: bool,
-        duration: i64,
-    ) {
-        for ((trend, ratio), source) in self
-            .trends
+    pub(super) fn observe(&mut self, elapsed: i64, visible_ratios: [f64; 2], first_in_path: bool) {
+        for ((previous, ratio), source) in self
+            .previous
             .iter_mut()
             .zip(visible_ratios)
             .zip([Source::Overall, Source::Single])
         {
             let point = (elapsed, ratio);
-            // Only carry a trend across the actual/forecast boundary if the paths touch.
-            let Some((time, from)) = trend
-                .previous
-                .replace(point)
-                .filter(|last| !first_in_path || *last == point)
-            else {
-                *trend = Trend {
-                    previous: Some(point),
-                    start_ratio: ratio,
-                    ..Trend::default()
-                };
+            let Some((time, from)) = previous.replace(point) else {
                 continue;
             };
+            if first_in_path || from == ratio {
+                continue;
+            }
             let mut record = |minute, mark| {
                 self.marks
                     .entry((minute, mark))
@@ -97,14 +52,6 @@ impl MarkCollector {
                     })
                     .or_insert(source);
             };
-            if let Some(pivot_time) = trend.turn((time, from), point) {
-                if (1..duration).contains(&pivot_time) {
-                    record(pivot_time / 60, Mark::Trough);
-                }
-            }
-            if from == ratio {
-                continue;
-            }
             for (mark, level) in CROSSINGS {
                 if mark == Mark::One && (from >= level || ratio < level) {
                     continue;
@@ -119,53 +66,63 @@ impl MarkCollector {
     }
 }
 
+pub(super) fn record_troughs(report: &RhoHistory, activity: &RhoActivity, marks: &mut AxisMarks) {
+    let completed = report.completed.iter().map(|task| WorkInterval {
+        start: task.end.saturating_sub(task.actual),
+        end: task.end,
+        estimate: Some(task.estimate),
+    });
+    let sessions = activity.sessions.iter().map(|(session, end)| WorkInterval {
+        start: session.started_at_epoch_ms.div_euclid(1000),
+        end: *end,
+        estimate: Some(session.estimated_work_seconds_at_start),
+    });
+    let mut intervals: Vec<_> = completed
+        .chain(activity.recorded.iter().copied())
+        .chain(sessions)
+        .filter(|work| {
+            work.end >= work.start && work.end >= report.start && work.start <= report.end
+        })
+        .collect();
+    intervals.sort_unstable_by_key(|work| work.start);
+    let mut record = |time| {
+        marks.insert(((time - report.start) / 60, Mark::Trough), Source::Both);
+    };
+    let mut last_end: Option<i64> = None;
+    for work in intervals {
+        if work.start >= report.start && matches!(work.estimate, Some(0 | 1)) {
+            record(work.start);
+        }
+        if let Some(left) = last_end {
+            let mut cursor = left;
+            let mut available_from = left;
+            while cursor < work.start {
+                let minute = (cursor - report.start) / 60;
+                let next = (report.start + (minute + 1) * 60).min(work.start);
+                if !report
+                    .free_minutes
+                    .get(minute as usize)
+                    .copied()
+                    .unwrap_or(false)
+                {
+                    if cursor - available_from >= MIN_IDLE_SECONDS {
+                        record(available_from);
+                    }
+                    available_from = next;
+                }
+                cursor = next;
+            }
+            if cursor - available_from >= MIN_IDLE_SECONDS {
+                record(available_from);
+            }
+        }
+        last_end = Some(last_end.unwrap_or(report.start).max(work.end));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn 反転前の幅だけで谷を選び小さな折り返しも次の起点にする() {
-        let ratios = [
-            // An exact 0.1 rise/fall followed by a tiny reversal.
-            [0.6, 0.7],
-            [0.7, 0.6],
-            [0.699, 0.601],
-            // Both following legs fall just short of 0.1.
-            [0.798999, 0.501001],
-            [0.7, 0.6],
-        ];
-        let mut collector = MarkCollector::default();
-        for (i, pair) in ratios.into_iter().enumerate() {
-            collector.observe(i as i64 * 60, pair, i == 0, 240);
-        }
-        assert_eq!(
-            collector.marks,
-            AxisMarks::from([((1, Mark::Trough), Source::Single),])
-        );
-    }
-
-    #[test]
-    fn 途切れた区間をまたぐ谷を除く() {
-        let mut collector = MarkCollector::default();
-        for (t, pair, new_path) in [
-            (0, [0.5, 0.5], true),
-            (120, [0.7, 0.7], false),
-            (125, [0.5, 0.7], false),
-            (165, [0.5, 0.7], false),
-            (165, [0.5, 0.6], false),
-            (185, [0.49, 0.59], false),
-            (245, [0.55, 0.55], false),
-            // The forecast starts at a different height. No segment joins the paths.
-            (245, [1.05, 0.55], true),
-            (305, [1.04, 0.54], false),
-        ] {
-            collector.observe(t, pair, new_path, 305);
-        }
-        assert_eq!(
-            collector.marks,
-            AxisMarks::from([((3, Mark::Trough), Source::Overall),])
-        );
-    }
 
     #[test]
     fn 一の印は下から達した系列だけを表示分ごとにまとめる() {
@@ -180,7 +137,7 @@ mod tests {
             (300, [0.98, 0.98]),
             (360, [1.0, 1.0]),
         ] {
-            collector.observe(t, pair, t == 0, 360);
+            collector.observe(t, pair, t == 0);
         }
         assert_eq!(
             collector.marks,
@@ -189,31 +146,6 @@ mod tests {
                 ((4, Mark::One), Source::Single),
                 ((6, Mark::One), Source::Both),
             ])
-        );
-    }
-
-    #[test]
-    fn 谷は一分を待ち交点は即時に記録する() {
-        let mut collector = MarkCollector::default();
-        for (t, pair) in [
-            (0, [0.8, 0.3]),
-            (125, [1.05, 0.0]),
-            (125, [0.9, 0.2]),
-            (184, [0.9, 0.2]),
-        ] {
-            collector.observe(t, pair, t == 0, 185);
-        }
-        assert_eq!(
-            collector.marks,
-            AxisMarks::from([
-                ((1, Mark::One), Source::Overall),
-                ((2, Mark::Zero), Source::Single),
-            ])
-        );
-        collector.observe(185, [0.9, 0.2], false, 185);
-        assert_eq!(
-            collector.marks.get(&(2, Mark::Trough)),
-            Some(&Source::Single)
         );
     }
 }

@@ -14,6 +14,7 @@ pub(super) fn RhoView(
         day,
         last_date,
         report,
+        activity,
         loading,
         error,
     } = state;
@@ -26,7 +27,7 @@ pub(super) fn RhoView(
                 p { role: "alert", "{message}" }
             }
             if let Some(report) = report {
-                RhoGraph { key: "{day}", report }
+                RhoGraph { key: "{day}", report, activity }
             } else if loading {
                 p { role: "status", "ρ推移を取得しています…" }
             } else {
@@ -88,6 +89,7 @@ mod tests {
                         day: NaiveDate::from_ymd_opt(2026, 10, 25).unwrap(),
                         last_date: NaiveDate::from_ymd_opt(2026, 10, 24).unwrap(),
                         report: None,
+                        activity: Default::default(),
                         loading: false,
                         error: None,
                     },

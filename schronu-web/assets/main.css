@@ -2366,13 +2366,13 @@ button.routine-load-day.is-at-capacity {
 }
 
 .load-metric-value.is-over,
-.rho-crossing-1 span {
+.rho-crossing-1 span,
+.rho-trough span {
     color: var(--red);
 }
 
 .load-metric-value.is-within,
-.rho-crossing-0 span,
-.rho-trough span {
+.rho-crossing-0 span {
     color: var(--green-dark);
 }
 

@@ -1,4 +1,5 @@
-use super::axis::{AxisMarks, MarkCollector, CROSSINGS};
+use super::axis::{record_troughs, AxisMarks, MarkCollector, CROSSINGS};
+use crate::client::rho_activity::RhoActivity;
 use schronu_shared::rho::{RhoCompletion, RhoHistory, RhoPlanSegment, RhoTaskPlan};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -165,7 +166,11 @@ fn refine_plot_interval(
 }
 
 impl Series {
-    pub fn build(report: &RhoHistory, completions: &[(i64, RhoTaskPlan)]) -> Self {
+    pub fn build(
+        report: &RhoHistory,
+        completions: &[(i64, RhoTaskPlan)],
+        activity: &RhoActivity,
+    ) -> Self {
         let start = report.start;
         let end = report.end;
         let future = report.observed < start && !report.today;
@@ -298,6 +303,7 @@ impl Series {
                 &mut collector,
             );
         }
+        record_troughs(report, activity, &mut collector.marks);
         result.marks = collector.marks;
         result
     }
@@ -334,12 +340,7 @@ impl Series {
         let mut emit = |point: Point| {
             let visible = point.ratios().map(|ratio| ratio.min(MAX_RATIO));
             let first = paths[0].is_empty();
-            collector.observe(
-                point.time - self.start,
-                visible,
-                first,
-                self.end - self.start,
-            );
+            collector.observe(point.time - self.start, visible, first);
             let x = self.x(point.time);
             for (path, ratio) in paths.iter_mut().zip(visible) {
                 let y = plot_y(ratio);

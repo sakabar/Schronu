@@ -8,6 +8,7 @@ mod invocation;
 pub(crate) mod local_time;
 #[cfg(any(test, all(feature = "web", target_arch = "wasm32")))]
 pub(crate) mod offline;
+pub(crate) mod rho_activity;
 pub(crate) mod safety_state;
 pub mod state;
 pub mod time_model;

@@ -14,7 +14,7 @@ fn load_band_palette_distinguishes_adjacent_blue_and_green_segments() {
 fn rho_axis_labels_use_event_text_colors_and_series_borders() {
     for (selector, color) in [
         (".rho-crossing-0 span", "--green-dark"),
-        (".rho-trough span", "--green-dark"),
+        (".rho-trough span", "--red"),
         (".rho-crossing-1 span", "--red"),
     ] {
         assert!(block_body(MAIN_CSS, selector).contains(&format!("color: var({color});")));

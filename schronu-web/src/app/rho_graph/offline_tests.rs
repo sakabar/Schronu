@@ -31,9 +31,9 @@ fn 端末完了は早期途中消化後の残量だけを完了秒に解放す�
             ],
             ..fixture()
         };
-        let baseline = Series::build(&report, &[]);
+        let baseline = Series::build(&report, &[], &Default::default());
         for (end, residual) in [(250, 110), (337, 88), (618, 0)] {
-            let data = Series::build(&report, &[(end, plan.clone())]);
+            let data = Series::build(&report, &[(end, plan.clone())], &Default::default());
             for time in [120, end - 1] {
                 assert_eq!(data.at(time), baseline.at(time));
             }
@@ -62,7 +62,7 @@ fn 端末完了は早期途中消化後の残量だけを完了秒に解放す�
             observed: -3600,
             ..report
         };
-        let data = Series::build(&future, &[(-100, plan)]);
+        let data = Series::build(&future, &[(-100, plan)], &Default::default());
         assert_eq!((data.at(0).one, data.at(0).repeat), (50, 20));
         assert_eq!((data.at(600).one, data.at(600).repeat), (50, 20));
     }
@@ -83,7 +83,7 @@ fn 保存と同じ秒の完了で予測上の実タスク残量を解放する()
         }],
         ..fixture()
     };
-    let saved = Series::build(&report, &[]).at(120);
+    let saved = Series::build(&report, &[], &Default::default()).at(120);
     let day = Series::build(
         &report,
         &[(
@@ -94,6 +94,7 @@ fn 保存と同じ秒の完了で予測上の実タスク残量を解放する()
                 segments: vec![],
             },
         )],
+        &Default::default(),
     );
     assert_eq!((saved.one, day.at(120).one), (280, 40));
     assert_ne!(saved.ratios(), day.at(120).ratios());

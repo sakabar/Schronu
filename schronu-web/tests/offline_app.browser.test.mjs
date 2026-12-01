@@ -1183,6 +1183,14 @@ test("mobile rho history supports date selection, chart inspection and cached da
       end_time: "2025/01/05 00:40:00"
       create_time: "2025/01/04 06:00:00"
       start_time: "2025/01/04 06:00:00"
+    - name: 見積もりゼロの着手
+      id: 762a67d5-3b33-4041-b121-ef7cab42b57d
+      estimated_work_seconds: 0
+      actual_work_seconds: 5
+      status: done
+      end_time: "2025/01/03 00:26:20"
+      create_time: "2025/01/02 06:00:00"
+      start_time: "2025/01/02 06:00:00"
     - name: 反復工程の設定
       id: d9ba1363-882b-4128-8566-1974633a77d1
       repetition_interval_days: 7
@@ -1399,15 +1407,16 @@ test("mobile rho history supports date selection, chart inspection and cached da
             await until("historical day ending at 24:30 loaded", () =>
                 page.evaluate(`Number(${inputTime}?.max) === ${midnight + 1800}`));
             await page.setViewport(320);
-            await until("the zero crossing fits near the right edge after the drop", () => page.evaluate(`(() => {
+            await until("the crossing and unframed trough fit at the right edge", () => page.evaluate(`(() => {
                 const plot = document.querySelector(".rho-plot").getBoundingClientRect();
                 const spans = [...document.querySelectorAll(".rho-times li span")]
                     .filter(span => span.textContent.endsWith("24:26"));
                 const labels = spans.map(span => span.textContent);
-                if (labels.join(" ") !== "⓪24:26") return false;
+                if (labels.join(" ") !== "⓪24:26 ∨24:26") return false;
                 const stroke = getComputedStyle(document.querySelector(".rho-line.rep")).stroke;
                 const boxes = spans.map(span => span.getBoundingClientRect());
-                return spans.every((span, i) => getComputedStyle(span).borderTopColor === stroke &&
+                return getComputedStyle(spans[0]).borderTopColor === stroke &&
+                    getComputedStyle(spans[1]).borderTopStyle === "none" && spans.every((span, i) =>
                     boxes[i].left >= plot.left - 1 && boxes[i].right <= plot.right + 1 &&
                     (i === 0 || boxes[i - 1].bottom <= boxes[i].top));
             })()`));
