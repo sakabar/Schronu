@@ -1,12 +1,19 @@
 use super::tests::fixture;
 use super::*;
+use crate::client::offline::tests::{family, TASK};
 use schronu_shared::rho::RhoCompletion;
 
-fn render_labels(report: RhoHistory) -> Vec<String> {
-    let mut dom =
-        VirtualDom::new_with_props(|report: RhoHistory| rsx! { RhoGraph { report } }, report);
+fn render_graph(report: RhoHistory, activity: RhoActivity) -> String {
+    let mut dom = VirtualDom::new_with_props(
+        |(report, activity): (RhoHistory, RhoActivity)| rsx! { RhoGraph { report, activity } },
+        (report, activity),
+    );
     dom.rebuild_in_place();
-    let html = dioxus::ssr::render(&dom);
+    dioxus::ssr::render(&dom)
+}
+
+fn render_labels(report: RhoHistory) -> Vec<String> {
+    let html = render_graph(report, RhoActivity::default());
     let (_, axis) = html.split_once("class=\"rho-times\"").unwrap();
     let (axis, _) = axis.split_once("</ul>").unwrap();
     axis.split("<li ")
@@ -78,15 +85,15 @@ fn グラフ下に交点時刻をしきい値ごとの色で時刻順に表示�
 }
 
 #[test]
-fn 空白は作業間の利用可能な連続三分から確認し短い見積は着手に表示する() {
+fn 空白は作業間の利用可能な連続三分から確認し同じ分の谷をまとめる() {
     let mut free_minutes = vec![true; 30];
     free_minutes[15] = false;
     let completed = [
         (60, 120, 2),
-        (299, 330, 2),   // 179 seconds after the first task
+        (299, 330, 1),   // 179 seconds after the first task
         (510, 600, 2),   // exactly 180 seconds
-        (520, 540, 1),   // overlaps the longer task
-        (535, 555, 0),   // same displayed minute
+        (520, 582, 1),   // overlaps the longer task
+        (535, 596, 0),   // same displayed minute
         (1200, 1250, 2), // gap 600..1200 is split at 900..960
     ]
     .map(|(start, end, estimate)| RhoCompletion {
@@ -118,6 +125,52 @@ fn 空白は作業間の利用可能な連続三分から確認し短い見積�
             "{label}"
         );
         assert!(label.contains("class=\"rho-trough\""), "{label}");
+    }
+}
+
+#[test]
+fn 完了済みと計測中の短い見積は超過が六十秒を超えると着手時刻に谷を表示する() {
+    let start = 60;
+    let mut device = family();
+    device.start(TASK, start * 1000).unwrap();
+    let mut session = device.sessions.remove(0);
+    for (estimate, actual, marked) in [
+        (0, 60, false),
+        (0, 61, true),
+        (1, 61, false),
+        (1, 62, true),
+        (2, 63, false),
+    ] {
+        let end = start + actual;
+        let report = RhoHistory {
+            observed: end,
+            ..fixture()
+        };
+        let completed = RhoHistory {
+            completed: vec![RhoCompletion {
+                end,
+                actual,
+                estimate,
+                repetitive: false,
+            }],
+            ..report.clone()
+        };
+        session.estimated_work_seconds_at_start = estimate;
+        let active = RhoActivity {
+            sessions: vec![(session.clone(), end)],
+            ..Default::default()
+        };
+        for (state, html) in [
+            ("完了済み", render_graph(completed, RhoActivity::default())),
+            ("計測中", render_graph(report, active)),
+        ] {
+            assert_eq!(
+                html.matches("class=\"rho-trough\"").count(),
+                usize::from(marked),
+                "{state} 見積{estimate}秒 実績{actual}秒"
+            );
+            assert_eq!(html.contains(">∨06:01<"), marked, "{state} 着手時刻");
+        }
     }
 }
 

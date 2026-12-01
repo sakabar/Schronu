@@ -11,6 +11,7 @@ pub(super) enum Mark {
 
 pub(super) const CROSSINGS: [(Mark, f64); 2] = [(Mark::Zero, 0.0), (Mark::One, 1.0)];
 const MIN_IDLE_SECONDS: i64 = 180;
+const SHORT_ESTIMATE_GRACE_SECONDS: i64 = 60;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Source {
@@ -90,7 +91,12 @@ pub(super) fn record_troughs(report: &RhoHistory, activity: &RhoActivity, marks:
     };
     let mut last_end: Option<i64> = None;
     for work in intervals {
-        if work.start >= report.start && matches!(work.estimate, Some(0 | 1)) {
+        let actual = work.end.saturating_sub(work.start);
+        if work.start >= report.start
+            && work.estimate.is_some_and(|estimate| {
+                matches!(estimate, 0 | 1) && actual - estimate > SHORT_ESTIMATE_GRACE_SECONDS
+            })
+        {
             record(work.start);
         }
         if let Some(left) = last_end {
