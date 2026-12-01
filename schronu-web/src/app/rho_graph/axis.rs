@@ -10,6 +10,7 @@ pub(super) enum Mark {
 
 pub(super) const CROSSINGS: [(Mark, f64); 2] = [(Mark::Zero, 0.0), (Mark::One, 1.0)];
 const MIN_TURN: f64 = 0.1;
+const MIN_REVERSAL_SECONDS: i64 = 60;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Source {
@@ -24,21 +25,36 @@ pub(super) type AxisMarks = BTreeMap<(i64, Mark), Source>;
 struct Trend {
     previous: Option<(i64, f64)>,
     start_ratio: f64,
+    rising: Option<bool>,
+    pending_turn: Option<(i64, f64)>,
 }
 
 impl Trend {
-    fn turn(&mut self, from: f64, to: f64) -> Option<Mark> {
-        let incoming = from - self.start_ratio;
-        let mark = if incoming > 0. && to < from {
-            Mark::Peak
-        } else if incoming < 0. && to > from {
-            Mark::Trough
-        } else {
+    fn turn(&mut self, (time, from): (i64, f64), (elapsed, to): (i64, f64)) -> Option<(i64, Mark)> {
+        if from != to {
+            let rising = to > from;
+            if *self.rising.get_or_insert(rising) == rising {
+                self.pending_turn = None;
+                return None;
+            }
+            self.pending_turn.get_or_insert((time, from));
+        }
+        // A plateau holds a reversal. A return to the old direction discards it.
+        let (pivot_time, pivot_ratio) = self.pending_turn?;
+        if elapsed - pivot_time < MIN_REVERSAL_SECONDS {
             return None;
+        }
+        let was_rising = self.rising?;
+        let (mark, incoming) = if was_rising {
+            (Mark::Peak, pivot_ratio - self.start_ratio)
+        } else {
+            (Mark::Trough, self.start_ratio - pivot_ratio)
         };
-        self.start_ratio = from;
+        self.start_ratio = pivot_ratio;
+        self.rising = Some(!was_rising);
+        self.pending_turn = None;
         // Account for subtraction rounding at the inclusive 0.1 threshold.
-        (incoming.abs() + f64::EPSILON >= MIN_TURN).then_some(mark)
+        (incoming + f64::EPSILON >= MIN_TURN).then_some((pivot_time, mark))
     }
 }
 
@@ -69,12 +85,13 @@ impl MarkCollector {
                 .replace(point)
                 .filter(|last| !first_in_path || *last == point)
             else {
-                trend.start_ratio = ratio;
+                *trend = Trend {
+                    previous: Some(point),
+                    start_ratio: ratio,
+                    ..Trend::default()
+                };
                 continue;
             };
-            if from == ratio {
-                continue;
-            }
             let mut record = |minute, mark| {
                 self.marks
                     .entry((minute, mark))
@@ -85,16 +102,19 @@ impl MarkCollector {
                     })
                     .or_insert(source);
             };
+            if let Some((pivot_time, mark)) = trend.turn((time, from), point) {
+                if (1..duration).contains(&pivot_time) {
+                    record(pivot_time / 60, mark);
+                }
+            }
+            if from == ratio {
+                continue;
+            }
             for (mark, level) in CROSSINGS {
                 let fraction = (level - from) / (ratio - from);
                 if (0.0..=1.0).contains(&fraction) {
                     let seconds = time as f64 + fraction * (elapsed - time) as f64;
                     record((seconds / 60.).floor() as i64, mark);
-                }
-            }
-            if let Some(mark) = trend.turn(from, ratio) {
-                if (1..duration).contains(&time) {
-                    record(time / 60, mark);
                 }
             }
         }
@@ -136,21 +156,52 @@ mod tests {
             (0, [0.5, 0.5], true),
             (120, [0.7, 0.7], false),
             (125, [0.5, 0.7], false),
-            (126, [0.55, 0.7], false),
-            (165, [0.55, 0.7], false),
-            (165, [0.55, 0.6], false),
+            (165, [0.5, 0.7], false),
+            (165, [0.5, 0.6], false),
+            (185, [0.49, 0.59], false),
+            (245, [0.55, 0.55], false),
             // The forecast starts at a different height. No segment joins the paths.
-            (165, [1.05, 0.6], true),
-            (180, [1.04, 0.59], false),
+            (245, [1.05, 0.55], true),
+            (305, [1.04, 0.54], false),
         ] {
-            collector.observe(t, pair, new_path, 180);
+            collector.observe(t, pair, new_path, 305);
         }
         assert_eq!(
             collector.marks,
             AxisMarks::from([
                 ((2, Mark::Peak), Source::Both),
-                ((2, Mark::Trough), Source::Overall),
+                ((3, Mark::Trough), Source::Overall),
             ])
+        );
+    }
+
+    #[test]
+    fn 山も谷も一分を待ち交点は即時に記録する() {
+        let mut collector = MarkCollector::default();
+        for (t, pair) in [
+            (0, [0.8, 0.3]),
+            (125, [1.05, 0.0]),
+            (125, [0.9, 0.2]),
+            (184, [0.9, 0.2]),
+        ] {
+            collector.observe(t, pair, t == 0, 185);
+        }
+        assert_eq!(
+            collector.marks,
+            AxisMarks::from([
+                ((1, Mark::One), Source::Overall),
+                ((2, Mark::One), Source::Overall),
+                ((2, Mark::Zero), Source::Single),
+            ])
+        );
+        collector.observe(185, [0.9, 0.2], false, 185);
+        assert_eq!(
+            collector.marks.get(&(2, Mark::Peak)),
+            Some(&Source::Overall)
+        );
+        assert_eq!(
+            collector.marks.get(&(2, Mark::Trough)),
+            Some(&Source::Single)
         );
     }
 }

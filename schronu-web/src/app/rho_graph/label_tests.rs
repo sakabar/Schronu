@@ -126,6 +126,40 @@ fn 単発だけが反転幅に達した山に単発の枠を付ける() {
 }
 
 #[test]
+fn 予測の空きが一分未満なら下降の値幅を引き継ぎ一分なら谷を表示する() {
+    use schronu_shared::rho::RhoPlanSegment;
+
+    for (gap, expected) in [(29, "∨06:08"), (59, "∨06:09"), (60, "∨06:07")] {
+        let labels = render_labels(RhoHistory {
+            end: 1200,
+            today: false,
+            observed: -1,
+            one: 0,
+            repeat: 720,
+            free_minutes: vec![true; 20],
+            forecast: vec![
+                RhoPlanSegment {
+                    start: 0,
+                    end: 450,
+                    work: 450,
+                    repetitive: true,
+                },
+                RhoPlanSegment {
+                    start: 450 + gap,
+                    end: 510 + gap,
+                    work: 60,
+                    repetitive: true,
+                },
+            ],
+            ..fixture()
+        });
+        let valleys: Vec<_> = labels.iter().filter(|l| l.contains("rho-trough")).collect();
+        assert_eq!(valleys.len(), 1, "gap={gap} {labels:?}");
+        assert!(valleys[0].contains(expected), "gap={gap} {valleys:?}");
+    }
+}
+
+#[test]
 fn 上限で横ばいの山は垂直落下の直前だけに付ける() {
     let report = RhoHistory {
         end: 600,
