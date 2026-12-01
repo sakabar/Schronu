@@ -599,7 +599,10 @@ test("offline schedule, cold timer restoration and replay of a committed split",
             assert.equal(await page.evaluate("getComputedStyle(document.body).backgroundColor"), "rgb(240, 235, 247)");
             assert.equal(await page.evaluate("document.querySelector('.offline-sync')"), null);
             assert.equal(await page.evaluate("document.querySelectorAll('.load-day').length"), 14);
-            assert.equal(await page.evaluate("document.querySelectorAll('.load-day:disabled').length"), 7);
+            assert.equal(await page.evaluate("document.querySelectorAll('.load-day:disabled').length"), 0);
+            await page.evaluate("document.querySelectorAll('.load-day')[7].click()");
+            await page.show("この日のデータは保存されていません");
+            await page.click("負荷");
             await page.click("繰返負荷");
             await page.show("から28日の負荷");
         });
