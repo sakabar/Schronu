@@ -1183,12 +1183,12 @@ test("mobile rho history supports date selection, chart inspection and cached da
       end_time: "2025/01/05 00:40:00"
       create_time: "2025/01/04 06:00:00"
       start_time: "2025/01/04 06:00:00"
-    - name: 見積もりゼロの着手
+    - name: 見積もりゼロで61秒作業する工程
       id: 762a67d5-3b33-4041-b121-ef7cab42b57d
       estimated_work_seconds: 0
-      actual_work_seconds: 5
+      actual_work_seconds: 61
       status: done
-      end_time: "2025/01/03 00:26:20"
+      end_time: "2025/01/03 00:27:16"
       create_time: "2025/01/02 06:00:00"
       start_time: "2025/01/02 06:00:00"
     - name: 反復工程の設定
