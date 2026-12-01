@@ -61,6 +61,7 @@ pub(super) fn DeviationSortHeading(
 #[component]
 pub fn ListView(
     dates: Vec<DateButtonViewModel>,
+    unsaved_date: Option<String>,
     offline_row_status: Option<std::collections::BTreeMap<String, &'static str>>,
     #[props(default)] deviation_order: bool,
     #[props(default)] on_toggle_deviation_order: EventHandler<()>,
@@ -160,7 +161,9 @@ pub fn ListView(
                     AllTasksViewStatus::Loaded => rsx! {},
                 }
             }
-            if search_available {
+            if let Some(date) = unsaved_date {
+                p { role: "status", "{date} この日のデータは保存されていません。" }
+            } else if search_available {
                 div { class: "task-table-scroll",
                     table { class: table_class,
                         thead {

@@ -647,6 +647,10 @@ impl ComponentOrchestrator {
             None
         };
         let view_state = ViewState {
+            selected_logical_date: state
+                .selected_logical_date()
+                .filter(|_| list.is_none())
+                .map(str::to_owned),
             snapshot,
             list_mode: state.list_mode(),
             list,

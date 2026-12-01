@@ -919,6 +919,7 @@ fn component_actionは仕様の六操作だけをserver_effectへ変換する() 
     let defer_storage = MemoryStorage::default();
     let (mut defer_state, _) = initialize_client(&defer_storage, 1_000);
     defer_state.restore_view_state(&ViewState {
+        selected_logical_date: None,
         snapshot: snapshot(1_000),
         list_mode: crate::client::state::ListMode::Scheduled,
         list: Some(StoredActiveList::Scheduled {
@@ -1217,6 +1218,7 @@ fn 復元した負荷tabはbootstrap後に負荷を取得する() {
     let storage = MemoryStorage::default();
     let (mut state, _) = initialize_client(&storage, 1_000);
     state.restore_view_state(&ViewState {
+        selected_logical_date: None,
         snapshot: load_snapshot(900),
         list_mode: crate::client::state::ListMode::Scheduled,
         list: None,
@@ -1235,6 +1237,7 @@ fn 復元した負荷tabはbootstrap失敗時も負荷を取得する() {
     let storage = MemoryStorage::default();
     let (mut state, _) = initialize_client(&storage, 1_000);
     state.restore_view_state(&ViewState {
+        selected_logical_date: None,
         snapshot: load_snapshot(900),
         list_mode: crate::client::state::ListMode::Scheduled,
         list: None,

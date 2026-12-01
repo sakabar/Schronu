@@ -343,16 +343,12 @@ impl ClientState {
         match result {
             Ok(snapshot) => {
                 let current_logical_date = snapshot.logical_date.clone();
-                let cached_logical_date = self
-                    .read
-                    .has_list
-                    .then(|| self.read.selected_logical_date.clone())
-                    .flatten();
+                let selected_date = self.read.selected_logical_date.clone();
                 if self.apply_snapshot_metadata(snapshot).is_none() {
                     return self.request_load_band();
                 }
                 self.record_server_success(ServerActionInvocation::Bootstrap);
-                if let Some(logical_date) = cached_logical_date {
+                if let Some(logical_date) = selected_date {
                     return self.request_active_list(&logical_date);
                 }
                 if self.refresh_list_after_bootstrap {

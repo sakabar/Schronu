@@ -97,6 +97,7 @@ fn 保存tabが文字列でない場合は画面状態全体を復元しない()
 fn view_state_v3は完了modeと空成功を含むactive_listを復元する() {
     let storage = MemoryStorage::default();
     let state = ViewState {
+        selected_logical_date: None,
         snapshot: ServerSnapshot {
             observed_at_epoch_ms: 1_789_000_000_000,
             logical_date: "2026-09-09".to_owned(),
@@ -124,6 +125,7 @@ fn view_state_v3は完了modeと空成功を含むactive_listを復元する() {
 fn view_state_v3は現在日以外の進行中実績を拒否する() {
     let storage = MemoryStorage::default();
     let state = ViewState {
+        selected_logical_date: None,
         snapshot: ServerSnapshot {
             observed_at_epoch_ms: 1_789_000_000_000,
             logical_date: "2026-09-09".to_owned(),
@@ -153,6 +155,7 @@ fn view_state_v3は現在日以外の進行中実績を拒否する() {
 fn 旧view_state_v3の完了rowはtask種別を単発として復元する() {
     let storage = MemoryStorage::default();
     let state = ViewState {
+        selected_logical_date: None,
         snapshot: ServerSnapshot {
             observed_at_epoch_ms: 1_789_000_000_000,
             logical_date: "2026-09-09".to_owned(),
@@ -203,6 +206,7 @@ fn 旧view_state_v3の完了rowはtask種別を単発として復元する() {
 fn view_state_v3は明示された将来の完了一覧日を保持する() {
     let storage = MemoryStorage::default();
     let state = ViewState {
+        selected_logical_date: None,
         snapshot: ServerSnapshot {
             observed_at_epoch_ms: 1_789_000_000_000,
             logical_date: "2026-09-09".to_owned(),
@@ -381,6 +385,7 @@ fn view_state_v2も予定button上限を越えるsnapshotを復元しない() {
 fn view_state_v3は不正な完了rowを全体不正として扱う() {
     let storage = MemoryStorage::default();
     let mut state = ViewState {
+        selected_logical_date: None,
         snapshot: ServerSnapshot {
             observed_at_epoch_ms: 1_789_000_000_000,
             logical_date: "2026-09-09".to_owned(),
@@ -434,6 +439,7 @@ fn view_state_v3は不正な完了rowを全体不正として扱う() {
 fn view_state_v3は不整合な完了summaryを拒否する() {
     let storage = MemoryStorage::default();
     let mut state = ViewState {
+        selected_logical_date: None,
         snapshot: ServerSnapshot {
             observed_at_epoch_ms: 1_789_000_000_000,
             logical_date: "2026-09-09".to_owned(),
@@ -672,6 +678,7 @@ fn view_stateは非canonicalなprojected_occurrence_keyを全体ごと復元し�
 
 fn view_state(logical_date: &str, rows: Vec<ScheduledTaskRow>) -> ViewState {
     ViewState {
+        selected_logical_date: None,
         snapshot: ServerSnapshot {
             observed_at_epoch_ms: 1_789_000_000_000,
             logical_date: "2026-09-09".to_owned(),
@@ -690,6 +697,7 @@ fn view_state(logical_date: &str, rows: Vec<ScheduledTaskRow>) -> ViewState {
 
 fn boundary_view_state(list_mode: ListMode, logical_date: &str) -> ViewState {
     ViewState {
+        selected_logical_date: None,
         snapshot: ServerSnapshot {
             observed_at_epoch_ms: 1_789_000_000_000,
             logical_date: logical_date.to_owned(),

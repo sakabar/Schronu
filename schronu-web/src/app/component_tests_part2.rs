@@ -46,6 +46,7 @@ fn reloadは前回一覧と入力を復元しbackground更新中もlocal追加�
     store_view_state(
         &storage,
         &ViewState {
+            selected_logical_date: None,
             snapshot: ServerSnapshot {
                 observed_at_epoch_ms: 1_789_000_000_000,
                 logical_date: "2026-09-09".to_owned(),
@@ -152,6 +153,7 @@ fn 保存済み完了一覧はbootstrap後に同じ日を完了endpointで背景
     store_view_state(
         &storage,
         &ViewState {
+            selected_logical_date: None,
             snapshot: ServerSnapshot {
                 observed_at_epoch_ms: 1_789_000_000_000,
                 logical_date: "2026-09-08".to_owned(),
@@ -225,6 +227,7 @@ fn 背景更新中の完了modeから一覧への復帰は再取得を発行し�
     store_view_state(
         &storage,
         &ViewState {
+            selected_logical_date: None,
             snapshot: snapshot(1_789_000_000_000),
             list_mode: crate::client::state::ListMode::Completed,
             list: Some(StoredActiveList::Completed {
@@ -464,6 +467,7 @@ fn bootstrap後は保存日付を再取得し成功時だけ一覧をatomic置�
     store_view_state(
         &storage,
         &ViewState {
+            selected_logical_date: None,
             snapshot: snapshot(1_789_000_000_000),
             list_mode: crate::client::state::ListMode::Scheduled,
             list: Some(StoredActiveList::Scheduled {

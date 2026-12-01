@@ -1,7 +1,9 @@
 use super::local_time::{jst_logical_date, local_datetime, JAPAN_UTC_OFFSET_MINUTES};
+use super::state::{ActiveTab, ListMode};
 use super::time_model::{
     buffer_timing_with_sessions, session_credit_start_epoch_ms, session_timing,
 };
+use super::view_state::ViewState;
 use super::work_sessions::WorkSession;
 use crate::{OfflineBundle, OfflineOperation, OfflineOperationKind, ScheduledTaskRow};
 use serde::{Deserialize, Serialize};
@@ -51,6 +53,47 @@ impl OfflineState {
             unconfirmed_handoffs: BTreeMap::new(),
             finished_credits: BTreeMap::new(),
         }
+    }
+
+    pub(crate) fn restore_view(&self, restored: Option<ViewState>, now: i64) -> ViewState {
+        let selected = restored
+            .as_ref()
+            .and_then(ViewState::selected_date)
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                let days = &self.bundle.days;
+                match (
+                    jst_logical_date(now),
+                    days.first_key_value(),
+                    days.last_key_value(),
+                ) {
+                    (Some(day), Some((first, _)), Some((last, _))) => {
+                        day.to_string().clamp(first.clone(), last.clone())
+                    }
+                    _ => self.bundle.snapshot.logical_date.clone(),
+                }
+            });
+        let default_tab = if self.sessions.is_empty() {
+            ActiveTab::List
+        } else {
+            ActiveTab::Session
+        };
+        let mut view = restored.unwrap_or_else(|| ViewState {
+            snapshot: self.bundle.snapshot.clone(),
+            list: None,
+            selected_logical_date: None,
+            list_mode: ListMode::Scheduled,
+            active_tab: default_tab,
+            task_name_filter: String::new(),
+            date_input_text: String::new(),
+        });
+        if view.active_tab == ActiveTab::Create {
+            view.active_tab = ActiveTab::List;
+        }
+        view.snapshot = self.bundle.snapshot.clone();
+        view.list = None;
+        view.selected_logical_date = Some(selected);
+        view
     }
 
     pub fn completed(&self, id: &str) -> bool {

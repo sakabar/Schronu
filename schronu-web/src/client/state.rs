@@ -220,6 +220,7 @@ impl ClientState {
     #[cfg_attr(not(all(feature = "web", target_arch = "wasm32")), allow(dead_code))]
     pub(crate) fn restore_view_state(&mut self, view_state: &ViewState) {
         self.active_tab = view_state.active_tab;
+        self.read.selected_logical_date = view_state.selected_date().map(str::to_owned);
         self.read.list_mode = view_state.list_mode;
         self.read.date_buttons = super::date_buttons::logical_date_buttons_for_mode(
             &view_state.snapshot.logical_date,
@@ -229,9 +230,8 @@ impl ClientState {
         self.read.snapshot = Some(view_state.snapshot.clone());
         if let Some(list) = &view_state.list {
             match list {
-                super::view_state::StoredActiveList::Scheduled { logical_date, rows } => {
+                super::view_state::StoredActiveList::Scheduled { rows, .. } => {
                     self.read.list_mode = ListMode::Scheduled;
-                    self.read.selected_logical_date = Some(logical_date.clone());
                     self.read.scheduled_rows = rows.clone();
                 }
                 super::view_state::StoredActiveList::Completed {
@@ -243,7 +243,6 @@ impl ClientState {
                     recorded_percentage,
                 } => {
                     self.read.list_mode = ListMode::Completed;
-                    self.read.selected_logical_date = Some(logical_date.clone());
                     self.read.completed_report = Some((
                         logical_date.clone(),
                         CompletedTaskReport {
