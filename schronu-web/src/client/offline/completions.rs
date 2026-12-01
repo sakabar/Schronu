@@ -1,6 +1,7 @@
 use super::{format_jst, OfflineState};
 use crate::client::completed::{CompletionId, CompletionRow};
 use crate::client::local_time::jst_logical_date;
+use crate::client::rho_activity::WorkInterval;
 use crate::{OfflineOperation, OfflineOperationKind};
 use schronu_shared::rho::RhoTaskPlan;
 use std::collections::BTreeMap;
@@ -28,6 +29,36 @@ impl OfflineState {
             .collect()
     }
 
+    /// Supplement the saved graph only with device records not yet in that snapshot.
+    pub(crate) fn rho_intervals(
+        &self,
+        date: chrono::NaiveDate,
+        observed: i64,
+    ) -> Vec<WorkInterval> {
+        self.completion_history
+            .iter()
+            .filter_map(|(id, row)| {
+                let end = row.completed_at_epoch_ms.div_euclid(1000);
+                if jst_logical_date(row.completed_at_epoch_ms) != Some(date) {
+                    return None;
+                }
+                let pending = self.pending.iter().any(|op| &op.operation_id == id);
+                if end <= observed
+                    && !pending
+                    && !self.finished_credits.contains_key(id)
+                    && !matches!(&row.id, CompletionId::Task(task) if self.completed(task))
+                {
+                    return None;
+                }
+                Some(WorkInterval {
+                    start: end.saturating_sub(row.actual_work_seconds?),
+                    end,
+                    estimate: row.estimated_work_seconds,
+                })
+            })
+            .collect()
+    }
+
     pub(crate) fn completions_on(&self, date: &str) -> Vec<CompletionRow> {
         let Ok(date) = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d") else {
             return Vec::new();
@@ -36,6 +67,12 @@ impl OfflineState {
             .values()
             .filter(|row| jst_logical_date(row.completed_at_epoch_ms) == Some(date))
             .cloned()
+            .map(|mut row| {
+                if row.actual_work_seconds == Some(0) {
+                    row.actual_work_seconds = row.estimated_work_seconds;
+                }
+                row
+            })
             .collect()
     }
 
@@ -122,7 +159,7 @@ impl OfflineState {
             project_name: self.bundle.project_names.get(id).cloned(),
             task_display_kind: display_kind,
             completed_at_epoch_ms: operation.ended_at_epoch_ms,
-            actual_work_seconds: if actual == 0 { estimate } else { Some(actual) },
+            actual_work_seconds: Some(actual),
             estimated_work_seconds: estimate,
         })
     }

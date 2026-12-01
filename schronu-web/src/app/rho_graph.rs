@@ -1,14 +1,17 @@
+mod axis;
+mod measured;
 mod readout;
 mod series;
 
 use crate::client::local_time::jst_logical_date;
+use crate::client::rho_activity::RhoActivity;
+use axis::{Mark, Source};
 use dioxus::prelude::*;
 use schronu_shared::rho::RhoHistory;
-use series::{plot_y, Series, CROSSING_LEVELS, MAX_RATIO};
-use std::collections::BTreeSet;
+use series::{plot_y, Series, MAX_RATIO};
 
-const CROSSING_LABEL_WIDTH: f64 = 48.;
-const CROSSING_LABEL_GAP: f64 = 4.;
+const LABEL_WIDTH: f64 = 68.;
+const LABEL_GAP: f64 = 4.;
 
 fn clock(elapsed: i64, seconds: bool) -> String {
     let elapsed = elapsed + 6 * 3600;
@@ -24,10 +27,12 @@ fn clock(elapsed: i64, seconds: bool) -> String {
 #[component]
 pub(super) fn RhoGraph(
     report: ReadSignal<RhoHistory>,
+    #[props(default)] activity: ReadSignal<RhoActivity>,
     offline_clock: Option<(chrono::NaiveDate, ReadSignal<i64>)>,
     #[props(default)] completions: ReadSignal<Vec<(i64, schronu_shared::rho::RhoTaskPlan)>>,
 ) -> Element {
-    let series = use_memo(move || Series::build(&report.read(), &completions.read()));
+    let series =
+        use_memo(move || Series::build(&report.read(), &completions.read(), &activity.read()));
     let mut selection = use_signal(|| None::<(i64, i64)>);
     let mut width = use_signal(|| 0.);
     let r = report.read();
@@ -35,7 +40,7 @@ pub(super) fn RhoGraph(
     let start = data.start;
     let end = data.end;
     let cutoff = data.cutoff;
-    let future = r.observed < start && !r.today;
+    let future = data.future;
     let forecast_from = data.forecast_from;
     let offline_initial_time = use_hook(|| {
         let (day, clock) = offline_clock?;
@@ -53,9 +58,7 @@ pub(super) fn RhoGraph(
         .or(offline_initial_time)
         .unwrap_or(if future { start } else { cutoff });
     let point = data.at(time);
-    let corrected_at_cutoff =
-        time == cutoff && completions.read().iter().any(|(end, _)| *end <= cutoff);
-    let predicted = future || (r.today && (time > cutoff || corrected_at_cutoff));
+    let predicted = data.predicted_at(time);
     let green_y = plot_y(0.7);
     let green_height = 130. - green_y;
     let pointer = move |evt: PointerEvent| {
@@ -67,7 +70,7 @@ pub(super) fn RhoGraph(
             )));
         }
     };
-    if r.completed.is_empty() && r.unfinished_count == 0 {
+    if r.completed.is_empty() && r.unfinished_count == 0 && data.marks.is_empty() {
         return rsx! {p { "対象タスクなし" }};
     }
     rsx! {
@@ -103,7 +106,7 @@ pub(super) fn RhoGraph(
                         span {class:"rho-forecast-label", style:"right:.3rem", "予測"}
                     }
                 }
-                RhoCrossingLabels { series, width }
+                RhoAxisLabels { series, width }
             }
             label {class:"rho-time-picker","時刻"
                 input {r#type:"range",min:"{start}",max:"{end}",step:"1",value:"{time}",aria_valuetext:clock(time - start, true),
@@ -122,23 +125,35 @@ pub(super) fn RhoGraph(
 }
 
 #[component]
-fn RhoCrossingLabels(series: Memo<Series>, width: ReadSignal<f64>) -> Element {
+fn RhoAxisLabels(series: Memo<Series>, width: ReadSignal<f64>) -> Element {
     let data = series.read();
-    if data.crossing_minutes.iter().all(BTreeSet::is_empty) {
+    if data.marks.is_empty() {
         return rsx! {};
     }
-    let width = width();
     rsx! {
-        ul { class: "rho-times", role: "list", style: "--rho-crossing-width:{CROSSING_LABEL_WIDTH}px",
-            for (elapsed, x, row, level) in crossing_labels(&data, width) {
+        ul { class: "rho-times", role: "list", style: "--rho-label-width:{LABEL_WIDTH}px",
+            for label in axis_labels(&data, width()) {
                 {
-                    let time = clock(elapsed, false);
-                    let level = CROSSING_LEVELS[level];
+                    let time = clock(label.minute * 60, false);
+                    let (symbol, kind, class) = match label.mark {
+                        Mark::Zero => ("⓪", "ρ=0の交点", "rho-crossing-0"),
+                        Mark::One => ("①", "ρ=1の交点", "rho-crossing-1"),
+                        Mark::Trough => ("∨", "谷", "rho-trough"),
+                    };
+                    let (series_name, series_class) = match label.source {
+                        Source::Overall => ("全体", "rep"),
+                        Source::Single => ("単発", "one"),
+                        Source::Both => ("全体と単発", "both"),
+                    };
+                    let (class, name) = if label.mark == Mark::Trough {
+                        (class.to_owned(), format!("{kind} {time}"))
+                    } else {
+                        (format!("{class} {series_class}"), format!("{series_name}の{kind} {time}"))
+                    };
                     rsx! {
-                        li { key: "{elapsed}-{level}", class: "rho-crossing-{level}",
-                            aria_label: "ρ={level}の交点 {time}",
-                            style: "--rho-crossing-x:{x:.3}%;grid-row:{row}",
-                            span { "{time}" }
+                        li { key: "{label.minute}-{symbol}", class, aria_label: name,
+                            style: "--rho-label-x:{label.x:.3}%;grid-row:{label.row}",
+                            span { "{symbol}{time}" }
                         }
                     }
                 }
@@ -147,23 +162,23 @@ fn RhoCrossingLabels(series: Memo<Series>, width: ReadSignal<f64>) -> Element {
     }
 }
 
-fn crossing_labels(data: &Series, width: f64) -> Vec<(i64, f64, usize, usize)> {
-    let mut crossings: Vec<_> = data
-        .crossing_minutes
-        .iter()
-        .enumerate()
-        .flat_map(|(level, minutes)| minutes.iter().map(move |&minute| (minute, level)))
-        .collect();
-    crossings.sort_unstable();
+struct AxisLabel {
+    minute: i64,
+    mark: Mark,
+    source: Source,
+    x: f64,
+    row: usize,
+}
+
+fn axis_labels(data: &Series, width: f64) -> Vec<AxisLabel> {
     let mut occupied_until = Vec::new();
-    crossings
-        .into_iter()
-        .map(|(minute, level)| {
-            let elapsed = minute * 60;
-            let x = data.x(data.start + elapsed) / 10.;
-            let left = (width * x / 100. - CROSSING_LABEL_WIDTH / 2.)
-                .clamp(0., (width - CROSSING_LABEL_WIDTH).max(0.));
-            let right_with_gap = left + CROSSING_LABEL_WIDTH + CROSSING_LABEL_GAP;
+    data.marks
+        .iter()
+        .map(|(&(minute, mark), &source)| {
+            let x = data.x(data.start + minute * 60) / 10.;
+            let left =
+                (width * x / 100. - LABEL_WIDTH / 2.).clamp(0., (width - LABEL_WIDTH).max(0.));
+            let right_with_gap = left + LABEL_WIDTH + LABEL_GAP;
             let row = occupied_until.iter().position(|&right| right <= left);
             let row = match row {
                 Some(row) => {
@@ -175,7 +190,13 @@ fn crossing_labels(data: &Series, width: f64) -> Vec<(i64, f64, usize, usize)> {
                     occupied_until.len()
                 }
             };
-            (elapsed, x, row, level)
+            AxisLabel {
+                minute,
+                mark,
+                source,
+                x,
+                row,
+            }
         })
         .collect()
 }
@@ -243,6 +264,7 @@ mod tests {
             end: 90 * 60,
             observed: 66 * 60 + 37,
             today: true,
+            tasks: Default::default(),
             last_selectable_date: "2026-12-26".into(),
             forecast: vec![],
             completed: vec![],
@@ -290,76 +312,6 @@ mod tests {
     }
 
     #[test]
-    fn グラフ下に交点時刻をしきい値ごとの色で時刻順に表示する() {
-        let mut free_minutes = vec![false; 90];
-        free_minutes[80..].fill(true);
-        let mut dom = VirtualDom::new_with_props(
-            |report: RhoHistory| rsx! { RhoGraph { report } },
-            RhoHistory {
-                today: false,
-                observed: 90 * 60,
-                completed: vec![
-                    RhoCompletion {
-                        end: 427,
-                        actual: 307,
-                        estimate: 307,
-                        repetitive: false,
-                    },
-                    RhoCompletion {
-                        end: 475,
-                        actual: 0,
-                        estimate: 400,
-                        repetitive: true,
-                    },
-                ],
-                one: 0,
-                repeat: 0,
-                unfinished_count: 0,
-                free_minutes,
-                ..fixture()
-            },
-        );
-        dom.rebuild_in_place();
-        let html = dioxus::ssr::render(&dom);
-        let (_, times) = html.split_once("class=\"rho-times\"").unwrap();
-        let (times, _) = times.split_once("<label").unwrap();
-        let labels: Vec<_> = times.split("<li ").skip(1).collect();
-        assert_eq!(labels.len(), 2, "{times}");
-        for (label, class, position, time) in [
-            (labels[0], "rho-crossing-1", "3.333%", "06:03"),
-            (labels[1], "rho-crossing-0", "7.778%", "06:07"),
-        ] {
-            assert!(label.contains(class), "{label}");
-            assert!(label.contains(position), "{label}");
-            assert!(label.contains(&format!(">{time}</span></li>")), "{label}");
-        }
-        for fixed in ["06:00", "06:45", "07:30"] {
-            assert!(!times.contains(fixed), "{times}");
-        }
-    }
-
-    #[test]
-    fn 交点の横位置を保って近いラベルを別の行へ置く() {
-        let report = RhoHistory {
-            end: 13 * 3600,
-            ..fixture()
-        };
-        let mut data = Series::build(&report, &[]);
-        data.crossing_minutes = [BTreeSet::from([0, 779, 780]), BTreeSet::from([1, 390, 780])];
-        let labels = crossing_labels(&data, 200.);
-        assert_eq!(labels[0], (0, 0., 1, 0));
-        assert_eq!(labels[2], (390 * 60, 50., 1, 1)); // 12:30 is halfway from 06:00 to 19:00.
-        assert_eq!(
-            labels[4..],
-            [(780 * 60, 100., 2, 0), (780 * 60, 100., 3, 1)]
-        );
-        assert_eq!(
-            labels.iter().map(|label| label.2).collect::<Vec<_>>(),
-            [1, 2, 1, 1, 2, 3]
-        );
-    }
-
-    #[test]
     fn 観測時点の計算式には有限超過と単発無限の実値を表示する() {
         let mut dom = VirtualDom::new(|| rsx! {RhoGraph {report:fixture()}});
         dom.rebuild_in_place();
@@ -401,7 +353,7 @@ mod tests {
             }],
             ..fixture()
         };
-        let forecast = Series::build(&report, &[]);
+        let forecast = Series::build(&report, &[], &Default::default());
         assert_eq!(forecast.at(midnight).ratios(), [1500. / 1800., 0.]);
         let history = Series::build(
             &RhoHistory {
@@ -419,6 +371,7 @@ mod tests {
                 ..report
             },
             &[],
+            &Default::default(),
         );
         assert_eq!(history.at(midnight).ratios(), [3741. / 1800., 0.]);
         for time in end - 59..=end {
@@ -439,7 +392,7 @@ mod tests {
             estimate: 20,
             repetitive: false,
         });
-        let data = Series::build(&report, &[]);
+        let data = Series::build(&report, &[], &Default::default());
         assert_eq!(data.at(109).one, 1026);
         assert_eq!(data.at(115).one, 1021);
         let at_completion: Vec<_> = data
@@ -462,7 +415,7 @@ mod tests {
             estimate: 90,
             repetitive: true,
         });
-        let data = Series::build(&report, &[]);
+        let data = Series::build(&report, &[], &Default::default());
         assert_eq!(data.cutoff, report.end);
         assert_eq!(data.at(5220).repeat, 2769);
         assert_eq!(data.at(5400).repeat, 2679);
@@ -472,7 +425,7 @@ mod tests {
     fn 分途中の残り時間は利用可能枠で秒ごとに減り拘束枠で横ばいになる() {
         let mut report = fixture();
         report.free_minutes[67] = false;
-        let data = Series::build(&report, &[]);
+        let data = Series::build(&report, &[], &Default::default());
         assert_eq!(data.at(66 * 60).available, 23 * 60);
         assert_eq!(data.at(66 * 60 + 37).available, 23 * 60 - 37);
         for time in [67 * 60, 67 * 60 + 37, 68 * 60] {
@@ -516,7 +469,7 @@ mod tests {
             unfinished_count: 1,
             ..fixture()
         };
-        let data = Series::build(&report, &[]);
+        let data = Series::build(&report, &[], &Default::default());
         for time in 0..report.end {
             assert_eq!(data.at(time).ratios(), [1.0, 1.0], "time: {time}");
         }
@@ -543,6 +496,7 @@ mod tests {
             end: 180,
             observed: 180,
             today: true,
+            tasks: Default::default(),
             last_selectable_date: "2026-12-26".into(),
             forecast: vec![],
             one: 10,
@@ -556,7 +510,7 @@ mod tests {
                 repetitive: true,
             }],
         };
-        let data = Series::build(&report, &[]);
+        let data = Series::build(&report, &[], &Default::default());
         assert!(data.at(30).ratios()[1].is_infinite());
         assert!(data.at(40).ratios()[1].is_infinite());
         assert_eq!(data.at(150).ratios()[1], 10. / 30.);
@@ -592,7 +546,7 @@ mod tests {
                 repetitive: false,
             },
         ];
-        let data = Series::build(&report, &[]);
+        let data = Series::build(&report, &[], &Default::default());
         assert_eq!(data.at(599).one, 1200);
         assert_eq!((data.at(600).one, data.at(600).repeat), (1200, 600));
         assert_eq!(data.at(750).one, 1050);
@@ -645,7 +599,7 @@ mod tests {
                 repetitive: false,
             },
         ];
-        let data = Series::build(&report, &[]);
+        let data = Series::build(&report, &[], &Default::default());
         for time in 60..=180 {
             assert_eq!(data.at(time).one, 100 - i128::from(47 * (time - 60) / 120));
         }
@@ -671,4 +625,8 @@ mod tests {
 }
 
 #[cfg(test)]
+mod label_tests;
+#[cfg(test)]
 mod offline_tests;
+#[cfg(test)]
+mod session_tests;

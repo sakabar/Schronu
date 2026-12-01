@@ -1,4 +1,5 @@
 use super::*;
+use crate::client::rho_activity::RhoActivity;
 use crate::{BandDay, ListCompletedTasksRequest, LoadData, RoutineLoadReport, WebSuccess};
 use chrono::{Duration, NaiveDate};
 use schronu_shared::rho::RhoHistory;
@@ -8,6 +9,7 @@ pub(crate) struct RhoViewState {
     pub(crate) day: NaiveDate,
     pub(crate) last_date: NaiveDate,
     pub(crate) report: Option<RhoHistory>,
+    pub(crate) activity: RhoActivity,
     pub(crate) loading: bool,
     pub(crate) error: Option<String>,
 }
@@ -97,6 +99,19 @@ impl ClientState {
         Some(RhoViewState {
             day,
             last_date,
+            activity: RhoActivity {
+                sessions: self
+                    .sessions()
+                    .iter()
+                    .map(|session| {
+                        let end = self
+                            .session_stopped_at_epoch_ms(&session.task_id)
+                            .unwrap_or(self.tick_now_epoch_ms());
+                        (session.clone(), end.div_euclid(1000))
+                    })
+                    .collect(),
+                recorded: Vec::new(),
+            },
             report: self
                 .load
                 .rho_report

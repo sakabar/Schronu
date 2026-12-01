@@ -1,6 +1,7 @@
 use crate::app::rho_graph::RhoGraph;
 use crate::app::rho_view::RhoDateControls;
 use crate::client::offline::OfflineState;
+use crate::client::rho_activity::RhoActivity;
 use chrono::NaiveDate;
 use dioxus::prelude::*;
 use std::rc::Rc;
@@ -19,7 +20,10 @@ pub(super) fn SavedRhoView(
     rsx! {
         RhoDateControls { day, first_date: first, last_date: last, on_select }
         if let Some(report) = days.get(&day) {
-            RhoGraph { key: "{day}", report: report.history.clone(), offline_clock: (day, now_ms), completions: state.rho_completions(&report.tasks) }
+            RhoGraph { activity: RhoActivity {
+                sessions: state.sessions.iter().map(|session| (session.clone(), now_ms().div_euclid(1000))).collect(),
+                recorded: state.rho_intervals(day, report.observed),
+            }, key: "{day}", report: report.clone(), offline_clock: (day, now_ms), completions: state.rho_completions(&report.tasks) }
         } else {
             p { role: "status", "この日のデータは保存されていません。" }
             if day < first || day > last {
@@ -37,25 +41,23 @@ mod tests {
 
     #[test]
     fn 保存日時と両rhoの専用欄を省き選択時刻の値を表示する() {
-        use schronu_shared::rho::{RhoHistory, SavedRhoDay};
+        use schronu_shared::rho::RhoHistory;
         let mut state = crate::client::offline::tests::family();
         let date = state.bundle.snapshot.logical_date.parse().unwrap();
         state.bundle.rho_days.insert(
             date,
-            SavedRhoDay {
-                history: RhoHistory {
-                    start: 0,
-                    end: 600,
-                    observed: 0,
-                    today: true,
-                    last_selectable_date: date.to_string(),
-                    one: 300,
-                    repeat: 0,
-                    unfinished_count: 1,
-                    forecast: vec![],
-                    completed: vec![],
-                    free_minutes: vec![true; 10],
-                },
+            RhoHistory {
+                start: 0,
+                end: 600,
+                observed: 0,
+                today: true,
+                last_selectable_date: date.to_string(),
+                one: 300,
+                repeat: 0,
+                unfinished_count: 1,
+                forecast: vec![],
+                completed: vec![],
+                free_minutes: vec![true; 10],
                 tasks: Default::default(),
             },
         );

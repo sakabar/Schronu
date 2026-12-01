@@ -8,7 +8,7 @@ use crate::application::interface::TaskRepositoryTrait;
 use crate::application::schedule_use_case::{get_schedule, ScheduledTaskView};
 use crate::application::task_use_case::ApplicationError;
 use chrono::{DateTime, Duration, Local, NaiveDate};
-use schronu_shared::rho::{RhoCompletion, RhoHistory, RhoPlanSegment, RhoTaskPlan, SavedRhoDay};
+use schronu_shared::rho::{RhoCompletion, RhoHistory, RhoPlanSegment, RhoTaskPlan};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 impl WebService {
@@ -19,7 +19,6 @@ impl WebService {
     ) -> Result<RhoHistory, WebReadError> {
         self.run_at(now, |repository, free_time, offset| {
             build_history(repository, free_time, now, date, offset, None)
-                .map(|day| day.history)
                 .map_err(super::error::WebReadCoreError::Application)
         })
     }
@@ -32,7 +31,7 @@ pub(super) fn build_history(
     date: NaiveDate,
     offset: i64,
     saved_schedule: Option<&[ScheduledTaskView]>,
-) -> Result<SavedRhoDay, ApplicationError> {
+) -> Result<RhoHistory, ApplicationError> {
     let today = try_logical_date(now)?;
     let last_date = today.checked_add_signed(Duration::days(27)).ok_or(
         ApplicationError::LogicalDateOutOfRange {
@@ -72,12 +71,12 @@ pub(super) fn build_history(
         last_selectable_date: last_date.to_string(),
         forecast: Vec::new(),
         completed,
+        tasks: BTreeMap::new(),
         one: 0,
         repeat: 0,
         unfinished_count: 0,
         free_minutes: free_time.free_minute_flags(start, end),
     };
-    let mut tasks = BTreeMap::new();
     if date >= today {
         let mut online_schedule;
         let schedule = if let Some(sorted) = saved_schedule {
@@ -88,14 +87,7 @@ pub(super) fn build_history(
             &online_schedule
         };
         if history.today {
-            add_current_plan(
-                repository,
-                schedule,
-                now,
-                date,
-                &mut history,
-                saved_schedule.map(|_| &mut tasks),
-            )?;
+            add_current_plan(repository, schedule, now, date, &mut history)?;
         } else {
             let until = try_next_logical_date_start(start)?;
             let mut counted = HashSet::new();
@@ -113,15 +105,16 @@ pub(super) fn build_history(
                     clip_plan(segment, repetitive, start.timestamp(), until.timestamp())
                 {
                     add_remaining(&mut history, plan.work, repetitive)?;
-                    if let Some(id) = segment
-                        .actual_task_id()
-                        .filter(|_| saved_schedule.is_some())
-                    {
-                        let task = tasks.entry(id.to_string()).or_insert_with(|| RhoTaskPlan {
-                            work: 0,
-                            repetitive,
-                            segments: Vec::new(),
-                        });
+                    if let Some(id) = segment.actual_task_id() {
+                        let task =
+                            history
+                                .tasks
+                                .entry(id.to_string())
+                                .or_insert_with(|| RhoTaskPlan {
+                                    work: 0,
+                                    repetitive,
+                                    segments: Vec::new(),
+                                });
                         // The checked class total above bounds each task's share.
                         task.work += plan.work;
                         task.segments.push(history.forecast.len());
@@ -133,7 +126,7 @@ pub(super) fn build_history(
             history.unfinished_count = counted.len();
         }
     }
-    Ok(SavedRhoDay { history, tasks })
+    Ok(history)
 }
 
 fn add_remaining(
@@ -162,7 +155,6 @@ fn add_current_plan(
     now: DateTime<Local>,
     date: NaiveDate,
     history: &mut RhoHistory,
-    mut tasks: Option<&mut BTreeMap<String, RhoTaskPlan>>,
 ) -> Result<(), ApplicationError> {
     let mut budgets = HashMap::new();
     for segment in schedule {
@@ -175,16 +167,14 @@ fn add_current_plan(
         let repetitive = super::read_model::has_repetitive_ancestor(repository, id)?;
         let remaining = segment.total_work_seconds.max(0);
         add_remaining(history, remaining, repetitive)?;
-        if let Some(tasks) = tasks.as_deref_mut() {
-            tasks.insert(
-                id.to_string(),
-                RhoTaskPlan {
-                    work: remaining,
-                    repetitive,
-                    segments: Vec::new(),
-                },
-            );
-        }
+        history.tasks.insert(
+            id.to_string(),
+            RhoTaskPlan {
+                work: remaining,
+                repetitive,
+                segments: Vec::new(),
+            },
+        );
         budgets.insert(id, (remaining, repetitive));
     }
     history.unfinished_count = budgets.len();
@@ -198,10 +188,7 @@ fn add_current_plan(
         if let Some(mut plan) = clip_plan(segment, *repetitive, now.timestamp(), i64::MAX) {
             plan.work = plan.work.min(*budget);
             *budget -= plan.work;
-            if let Some(task) = tasks
-                .as_deref_mut()
-                .and_then(|tasks| tasks.get_mut(&id.to_string()))
-            {
+            if let Some(task) = history.tasks.get_mut(&id.to_string()) {
                 task.segments.push(history.forecast.len());
             }
             history.forecast.push(plan);

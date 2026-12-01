@@ -73,6 +73,9 @@ pub struct RhoHistory {
     pub last_selectable_date: String,
     pub forecast: Vec<RhoPlanSegment>,
     pub completed: Vec<RhoCompletion>,
+    /// Per-task budgets and forecast segments for matching device sessions and completions.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub tasks: std::collections::BTreeMap<String, RhoTaskPlan>,
     pub one: i64,
     pub repeat: i64,
     pub unfinished_count: usize,
@@ -87,13 +90,4 @@ pub struct RhoTaskPlan {
     pub repetitive: bool,
     /// Positions in this day's history.forecast, including all pieces of a split reservation.
     pub segments: Vec<usize>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SavedRhoDay {
-    #[serde(flatten)]
-    pub history: RhoHistory,
-    /// Only actual occurrences have task IDs that an offline completion can retire.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub tasks: std::collections::BTreeMap<String, RhoTaskPlan>,
 }

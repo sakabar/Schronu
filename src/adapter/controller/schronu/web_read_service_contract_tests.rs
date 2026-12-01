@@ -2392,7 +2392,7 @@ fn rho_historyは固定予約の作業量を論理日境界で配賦する() {
         (now.date_naive().succ_opt().unwrap(), future),
     ] {
         let day = &saved.rho_days[&date];
-        assert_eq!(day.history, expected);
+        assert_eq!(*day, expected);
         assert_eq!(day.tasks[&id].work, expected.one);
         assert_eq!(day.tasks[&id].segments, [0]);
     }

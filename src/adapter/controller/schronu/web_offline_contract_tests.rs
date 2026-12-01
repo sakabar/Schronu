@@ -39,7 +39,7 @@ fn 保存範囲と分割可否は同じ時点のオンライン一覧と負荷�
     assert_eq!(bundle.rho_days.len(), bundle.days.len());
     for (date, rows) in bundle.days {
         assert_eq!(
-            bundle.rho_days[&date.parse::<chrono::NaiveDate>().unwrap()].history,
+            bundle.rho_days[&date.parse::<chrono::NaiveDate>().unwrap()],
             service.rho_history_at(now, date.parse().unwrap()).unwrap()
         );
         assert_eq!(
@@ -110,14 +110,11 @@ fn rho予測は実体の反復残量と翌日の見込み回を区別する() {
     assert!(task.repetitive);
     assert!(task.work > 0);
     assert!(!task.segments.is_empty());
-    assert!(task
-        .segments
-        .iter()
-        .all(|&i| today.history.forecast[i].repetitive));
+    assert!(task.segments.iter().all(|&i| today.forecast[i].repetitive));
     assert!(bundle
         .rho_days
         .values()
-        .any(|day| day.tasks.is_empty() && day.history.repeat > 0));
+        .any(|day| day.tasks.is_empty() && day.repeat > 0));
 }
 
 #[test]
