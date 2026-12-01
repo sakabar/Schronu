@@ -406,10 +406,7 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
                             super::super::timer_shortcut::browser_supports_timer_shortcut(),
                             browser_now_epoch_ms(),
                             browser_monotonic_now_ms(),
-                            |url| {
-                                let browser = web_sys::window().ok_or_else(|| "browserを利用できません。".to_owned())?;
-                                browser.location().assign(url).map_err(|_| "タイマーを開けませんでした。ブラウザの設定を確認して再試行してください。".to_owned())
-                            },
+                            super::super::timer_shortcut::launch_timer_url,
                         )
                     },
                 }

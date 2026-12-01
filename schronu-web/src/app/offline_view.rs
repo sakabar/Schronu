@@ -6,6 +6,9 @@ use super::long_press_browser::BrowserLongPressScheduler;
 use super::long_press_controller::LongPressSchedulerHandle;
 use super::session_view::{OfflineSessionDetails, SessionAction, SessionActionKind, SessionView};
 use super::task_name::display_task_name;
+use super::timer_shortcut::{
+    browser_supports_timer_shortcut, launch_timer_url, open_offline_timer,
+};
 use crate::client::carry_lock::{load_carry_lock, CarryLockMode};
 use crate::client::local_time::{jst_logical_date, JAPAN_UTC_OFFSET_MINUTES};
 use crate::client::offline::{format_jst, OfflineState};
@@ -194,7 +197,7 @@ pub(super) fn OfflineView(
                     on_relock: move |_| lock.write().relock(),
                     on_disable: move |_| lock.write().disable(&BrowserLocalStorage),
                 }
-                Sessions { state: state.clone(), offset_at, blocked, on_action }
+                Sessions { state: state.clone(), offset_at, blocked, authorize, on_action }
             } else if active_tab == ActiveTab::List {
                 Schedule { state: state.clone(), date: selected_date.clone(), view, list_selection, date_error, deviation_order, completed_ascending, timezone, today: today(), blocked, on_action,
                     on_select: select_date,
@@ -227,6 +230,7 @@ pub(super) fn OfflineView(
 fn Sessions(
     state: Rc<OfflineState>,
     offset_at: Callback<i64, Option<i32>>,
+    authorize: Callback<(), bool>,
     blocked: bool,
     on_action: EventHandler<Action>,
 ) -> Element {
@@ -238,6 +242,8 @@ fn Sessions(
         }
     });
     let epoch = now();
+    let timer_supported = use_hook(browser_supports_timer_shortcut);
+    let timer_state = state.clone();
     let date = &state.bundle.snapshot.logical_date;
     let mut details = HashMap::new();
     let cards = state
@@ -279,6 +285,11 @@ fn Sessions(
         BufferPanel { value: Some(state.display_buffer_seconds(epoch)), estimate_basis: Some(estimate_basis) }
         SessionView {
             sessions: cards, offline_sessions: details, global_blocked: blocked, mutations_locked: blocked,
+            timer_shortcut_supported: timer_supported,
+            on_open_timer: move |id: String| {
+                open_offline_timer(&timer_state, &id, browser_now_epoch_ms(), browser_supports_timer_shortcut(),
+                    || authorize.call(()), launch_timer_url)
+            },
             on_auto_session: move |_| {},
             on_action: move |SessionAction { task_id, kind }| {
                 let action = match kind {

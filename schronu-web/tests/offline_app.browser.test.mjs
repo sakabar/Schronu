@@ -725,9 +725,12 @@ test("discarded measurement persists through offline restart and sync replay", {
             await savedSchedule(page);
             selectedDate = await selectSavedTaskDate(page);
             await page.clock(start);
+            await page.evaluate("Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true })");
             await page.click(taskName + ": セッションに追加");
             await page.show("開始時実績 30:00");
+            assert.equal(await page.evaluate("document.querySelector('.session-timer-shortcut')?.disabled"), false);
             await page.click("持ち歩きロック");
+            assert.equal(await page.evaluate("document.querySelector('.session-timer-shortcut').disabled"), true);
             assert.equal(await page.evaluate("document.querySelector('.session-action-complete-without-recording').disabled"), true);
             await page.click("通常モードへ戻す");
             await page.click("確認して解除");
