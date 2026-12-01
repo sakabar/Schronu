@@ -6,14 +6,19 @@ use super::long_press_browser::BrowserLongPressScheduler;
 use super::long_press_controller::LongPressSchedulerHandle;
 use super::session_view::{OfflineSessionDetails, SessionAction, SessionActionKind, SessionView};
 use super::task_name::display_task_name;
+use super::timer_shortcut::{
+    browser_supports_timer_shortcut, launch_timer_url, open_offline_timer,
+};
 use crate::client::carry_lock::{load_carry_lock, CarryLockMode};
 use crate::client::local_time::{jst_logical_date, JAPAN_UTC_OFFSET_MINUTES};
 use crate::client::offline::{format_jst, OfflineState};
-use crate::client::state::{ActiveTab, ListSelection};
+use crate::client::state::{ActiveTab, ListMode, ListSelection};
 use crate::client::time_model::session_timing;
 use crate::client::view_projection::project_session_card;
+use crate::client::view_state::{load_view_state, store_view_state};
 use crate::client::work_sessions::BrowserLocalStorage;
 use crate::OfflineOperationKind;
+use chrono::NaiveDate;
 use dioxus::prelude::*;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -65,21 +70,42 @@ pub(super) fn OfflineView(
 ) -> Element {
     let timezone = use_signal(DisplayTimezone::restore);
     let offset_at = use_callback(move |epoch: i64| timezone.read().offset_at(epoch));
-    let mut tab = use_signal(|| {
-        if state.sessions.is_empty() {
-            ActiveTab::List
-        } else {
-            ActiveTab::Session
-        }
+    let mut view = use_signal(|| {
+        state.restore_view(
+            load_view_state(&BrowserLocalStorage).into_state(),
+            browser_now_epoch_ms(),
+        )
     });
-    let mut selected_date = use_signal(|| state.bundle.snapshot.logical_date.clone());
+    let mut view_save_failed = use_signal(|| false);
+    use_effect(move || {
+        view_save_failed.set(store_view_state(&BrowserLocalStorage, &view.read()).is_err());
+    });
     let mut list_selection = use_signal(|| ListSelection::Date);
-    let select_date = use_callback(move |date: String| {
-        selected_date.set(date);
+    let mut date_error = use_signal(|| None::<String>);
+    let deviation_order = use_signal(|| false);
+    let completed_ascending = use_signal(|| false);
+    let select_date = use_callback(move |(date, input): (String, String)| {
+        let mut view = view.write();
+        view.selected_logical_date = Some(date);
+        view.date_input_text = input;
+        date_error.set(None);
         list_selection.set(ListSelection::Date);
     });
-    let completed_ascending = use_signal(|| false);
-    let mut filter = use_signal(String::new);
+    let switch_tab = use_callback(move |next| {
+        if next == ActiveTab::Create || view.peek().active_tab == next {
+            return;
+        }
+        let mut view = view.write();
+        view.active_tab = next;
+        if next == ActiveTab::List {
+            view.list_mode = ListMode::Scheduled;
+        }
+    });
+    super::component::use_tab_shortcuts(move |key| {
+        let next = super::component::adjacent_tab(view.peek().active_tab, key, true)?;
+        switch_tab.call(next);
+        Some(())
+    });
     let mut now_ms = use_signal(browser_now_epoch_ms);
     let today = use_memo(move || jst_logical_date(now_ms()));
     let mut local_error = use_signal(|| None::<&'static str>);
@@ -102,13 +128,13 @@ pub(super) fn OfflineView(
     use_effect(use_reactive((&count,), move |(count,)| {
         let previous = *previous_count.peek();
         if count > previous {
-            filter.set(String::new());
+            view.write().task_name_filter.clear();
             if previous == 0 {
                 lock.write().relock();
             }
-            tab.set(ActiveTab::Session);
-        } else if previous > 0 && count == 0 && *tab.peek() == ActiveTab::Session {
-            tab.set(ActiveTab::List);
+            switch_tab.call(ActiveTab::Session);
+        } else if previous > 0 && count == 0 && view.peek().active_tab == ActiveTab::Session {
+            switch_tab.call(ActiveTab::List);
         }
         previous_count.set(count);
     }));
@@ -149,14 +175,21 @@ pub(super) fn OfflineView(
         .unwrap_or_default();
     let saved = format_jst(state.bundle.snapshot.observed_at_epoch_ms, "%m/%d %H:%M");
     let pending = state.pending.len();
+    let active_tab = view.read().active_tab;
+    let selected_date = view
+        .read()
+        .selected_logical_date
+        .clone()
+        .unwrap_or_else(|| state.bundle.snapshot.logical_date.clone());
     rsx! {
         main { class: "shell offline-shell", id: "schronu-web-ready",
+            if view_save_failed() { p { class: "error", role: "alert", "画面状態を保存できませんでした。" } }
             if let Some(error) = local_error() { p { class: "error", role: "alert", "{error}" } }
             if let Some(error) = lock_warning { p { class: "error", role: "alert", "{error}" } }
             if !state.conflicts.is_empty() {
                 ConflictList { state: state.clone(), blocked, on_action }
             }
-            if tab() == ActiveTab::Session {
+            if active_tab == ActiveTab::Session {
                 CarryLockBar {
                     model: lock_model, scheduler: scheduler.clone(),
                     on_enable: move |_| lock.write().enable(&BrowserLocalStorage),
@@ -164,9 +197,9 @@ pub(super) fn OfflineView(
                     on_relock: move |_| lock.write().relock(),
                     on_disable: move |_| lock.write().disable(&BrowserLocalStorage),
                 }
-                Sessions { state: state.clone(), offset_at, blocked, on_action }
-            } else if tab() == ActiveTab::List {
-                Schedule { state: state.clone(), date: selected_date(), list_selection, filter, completed_ascending, timezone, today: today(), blocked, on_action,
+                Sessions { state: state.clone(), offset_at, blocked, authorize, on_action }
+            } else if active_tab == ActiveTab::List {
+                Schedule { state: state.clone(), date: selected_date.clone(), view, list_selection, date_error, deviation_order, completed_ascending, timezone, today: today(), blocked, on_action,
                     on_select: select_date,
                     offline_action: OfflineMenuAction::Sync { blocked, busy, saved, pending },
                     on_sync: move |_| if authorize.call(()) { on_sync.call(()) },
@@ -177,13 +210,17 @@ pub(super) fn OfflineView(
                     routine_load_report: Some(state.bundle.load.routine_load.clone()),
                     observed_at_epoch_ms: Some(state.bundle.snapshot.observed_at_epoch_ms),
                     loading: false, error: None, offline_last_schedule_date: last_date.clone(),
-                    offline_rho: rsx! { super::offline_rho_view::SavedRhoView { state: state.clone(), now_ms } },
+                    offline_rho: rsx! { if let Ok(day) = selected_date.parse::<NaiveDate>() {
+                        super::offline_rho_view::SavedRhoView { state: state.clone(), now_ms, day,
+                            on_select: move |day: NaiveDate| select_date.call((day.to_string(), day.format("%Y/%-m/%-d").to_string())),
+                        }
+                    } },
                     on_refresh: move |_| {},
-                    on_select_date: move |date| { select_date.call(date); tab.set(ActiveTab::List); },
+                    on_select_date: move |date| { select_date.call((date, String::new())); switch_tab.call(ActiveTab::List); },
                 }
             }
-            NavigationTabs { active_tab: tab(), create_disabled: true,
-                on_switch: move |next| if next != ActiveTab::Create { tab.set(next); }
+            NavigationTabs { active_tab, create_disabled: true,
+                on_switch: move |next| switch_tab.call(next)
             }
         }
     }
@@ -193,6 +230,7 @@ pub(super) fn OfflineView(
 fn Sessions(
     state: Rc<OfflineState>,
     offset_at: Callback<i64, Option<i32>>,
+    authorize: Callback<(), bool>,
     blocked: bool,
     on_action: EventHandler<Action>,
 ) -> Element {
@@ -204,6 +242,8 @@ fn Sessions(
         }
     });
     let epoch = now();
+    let timer_supported = use_hook(browser_supports_timer_shortcut);
+    let timer_state = state.clone();
     let date = &state.bundle.snapshot.logical_date;
     let mut details = HashMap::new();
     let cards = state
@@ -245,6 +285,11 @@ fn Sessions(
         BufferPanel { value: Some(state.display_buffer_seconds(epoch)), estimate_basis: Some(estimate_basis) }
         SessionView {
             sessions: cards, offline_sessions: details, global_blocked: blocked, mutations_locked: blocked,
+            timer_shortcut_supported: timer_supported,
+            on_open_timer: move |id: String| {
+                open_offline_timer(&timer_state, &id, browser_now_epoch_ms(), browser_supports_timer_shortcut(),
+                    || authorize.call(()), launch_timer_url)
+            },
             on_auto_session: move |_| {},
             on_action: move |SessionAction { task_id, kind }| {
                 let action = match kind {

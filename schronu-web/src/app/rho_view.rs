@@ -47,6 +47,7 @@ pub(super) fn RhoDateControls(
     let can_select = move |date| first_date.is_none_or(|first| date >= first) && date <= last_date;
     let weekday = day.weekday();
     let previous = day.pred_opt().filter(|d| can_select(*d));
+    let next = day.succ_opt().filter(|d| can_select(*d));
     rsx! {
         div { class: "rho-date-controls",
             button { r#type: "button", disabled: blocked || previous.is_none(),
@@ -66,8 +67,8 @@ pub(super) fn RhoDateControls(
                     ")"
                 }
             }
-            button { r#type: "button", disabled: blocked || day >= last_date,
-                onclick: move |_| if let Some(next) = day.succ_opt().filter(|d| can_select(*d)) {
+            button { r#type: "button", disabled: blocked || next.is_none(),
+                onclick: move |_| if let Some(next) = next {
                     on_select.call(next);
                 }, "翌日" }
         }

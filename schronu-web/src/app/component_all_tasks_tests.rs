@@ -63,6 +63,7 @@ fn reloadは日付別viewと共有検索を復元しall選択とdataは復元し
     store_view_state(
         &storage,
         &ViewState {
+            selected_logical_date: None,
             snapshot: snapshot(1),
             list_mode: ListMode::Scheduled,
             list: Some(StoredActiveList::Scheduled {

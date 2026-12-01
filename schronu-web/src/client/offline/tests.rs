@@ -820,3 +820,21 @@ fn 旧形式の未送信操作を復元し見積のない実績ゼロを区別�
     assert_eq!(rows[0].actual_work_seconds, None);
     assert_eq!(rows[0].estimated_work_seconds, None);
 }
+
+#[test]
+fn 表示復元は初回だけ朝六時で日を選び範囲外の明示日を維持する() {
+    let state = family();
+    let boundary = chrono::DateTime::parse_from_rfc3339("2026-11-18T06:00:00+09:00")
+        .unwrap()
+        .timestamp_millis();
+    let before = state.restore_view(None, boundary - 1);
+    assert_eq!(before.selected_date(), Some("2026-11-17"));
+    let mut saved = state.restore_view(None, boundary);
+    assert_eq!(saved.selected_date(), Some("2026-11-18"));
+    saved.selected_logical_date = Some("2026-11-01".into());
+    saved.active_tab = ActiveTab::Load;
+    saved.list_mode = ListMode::Completed;
+    saved.task_name_filter = "検索条件".into();
+    saved.date_input_text = "11/1".into();
+    assert_eq!(state.restore_view(Some(saved.clone()), boundary), saved);
+}

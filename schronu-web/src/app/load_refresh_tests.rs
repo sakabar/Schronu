@@ -270,6 +270,7 @@ fn 全tabの復元でbootstrapと保存一覧の更新後に一度だけ負荷�
                     store_view_state(
                         &storage,
                         &ViewState {
+                            selected_logical_date: None,
                             snapshot: load_snapshot(900),
                             list_mode: mode,
                             list,
