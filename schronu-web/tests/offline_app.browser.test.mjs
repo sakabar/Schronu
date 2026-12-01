@@ -1614,6 +1614,11 @@ test("shared dates, local controls and completion mode survive offline restart a
     let second;
     try {
         server = await isolatedServer(work);
+        await appendFile(join(work, "tasks/fixture/project.yaml"), [
+            "  repetition_interval_days: 7", "  repetition_anchor: deadline",
+            '  repetition_deadline_time: "18:00:00"', "  skipped_occurrence_deadlines:",
+            '    - "2025/01/01 18:00:00"', "",
+        ].join("\n"));
         await server.start();
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
             await page.click("一覧");
@@ -1631,6 +1636,12 @@ test("shared dates, local controls and completion mode survive offline restart a
             await page.setOffline(true);
             await server.stop();
             const calls = page.apiRequestCount();
+            await page.click("設定");
+            await until("one saved skip setting", () => page.evaluate("document.querySelector('.skip-settings-toggle')?.textContent.includes('(1)')"));
+            await page.evaluate("document.querySelector('.skip-settings-toggle').click()");
+            await page.show("締切の回");
+            assert.equal(await page.evaluate("document.querySelector('.skip-setting button')"), null);
+            await page.click("設定");
             await page.click("全て");
             await page.evaluate("document.querySelector('.deviation-sort input').click()");
             await page.click("負荷");

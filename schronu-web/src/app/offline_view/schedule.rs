@@ -4,6 +4,7 @@ use crate::app::component_models::browser_now_epoch_ms;
 use crate::app::list_view::{
     AllTasksViewStatus, CompletedListView, DateButtonViewModel, ListModeControl, ListView,
 };
+use crate::app::repetition_skip_view::{skip_settings, SkipSettings};
 use crate::client::date_buttons::{logical_date_buttons_for_mode, scheduled_date_button};
 use crate::client::date_input::DateInputState;
 use crate::client::state::{ListMode, ListSelection};
@@ -155,7 +156,14 @@ pub(super) fn Schedule(
                         view.write().list_mode = next;
                     }
                 }
-                DisplayTimezoneSettings { timezone, offline_action, on_offline_action: on_sync }
+                DisplayTimezoneSettings { timezone, offline_action, on_offline_action: on_sync,
+                    skip_settings: (mode == ListMode::Scheduled).then(|| rsx! {
+                        SkipSettings {
+                            settings: skip_settings(&state.bundle.load.repetition_skip_sources, &|ms| timezone.read().offset_at(ms)),
+                            read_only: true, blocked: true,
+                        }
+                    }),
+                }
             }
             if let Some(label) = date_basis {
                 p { class: "list-date-basis", "{label}" }
