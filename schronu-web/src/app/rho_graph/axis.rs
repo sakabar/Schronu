@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 pub(super) enum Mark {
     Zero,
     One,
-    Peak,
     Trough,
 }
 
@@ -30,7 +29,7 @@ struct Trend {
 }
 
 impl Trend {
-    fn turn(&mut self, (time, from): (i64, f64), (elapsed, to): (i64, f64)) -> Option<(i64, Mark)> {
+    fn turn(&mut self, (time, from): (i64, f64), (elapsed, to): (i64, f64)) -> Option<i64> {
         if from != to {
             let rising = to > from;
             if *self.rising.get_or_insert(rising) == rising {
@@ -45,16 +44,12 @@ impl Trend {
             return None;
         }
         let was_rising = self.rising?;
-        let (mark, incoming) = if was_rising {
-            (Mark::Peak, pivot_ratio - self.start_ratio)
-        } else {
-            (Mark::Trough, self.start_ratio - pivot_ratio)
-        };
+        let incoming = self.start_ratio - pivot_ratio;
         self.start_ratio = pivot_ratio;
         self.rising = Some(!was_rising);
         self.pending_turn = None;
         // Account for subtraction rounding at the inclusive 0.1 threshold.
-        (incoming + f64::EPSILON >= MIN_TURN).then_some((pivot_time, mark))
+        (!was_rising && incoming + f64::EPSILON >= MIN_TURN).then_some(pivot_time)
     }
 }
 
@@ -102,9 +97,9 @@ impl MarkCollector {
                     })
                     .or_insert(source);
             };
-            if let Some((pivot_time, mark)) = trend.turn((time, from), point) {
+            if let Some(pivot_time) = trend.turn((time, from), point) {
                 if (1..duration).contains(&pivot_time) {
-                    record(pivot_time / 60, mark);
+                    record(pivot_time / 60, Mark::Trough);
                 }
             }
             if from == ratio {
@@ -129,7 +124,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 反転前の幅だけで山谷を選び小さな折り返しも次の起点にする() {
+    fn 反転前の幅だけで谷を選び小さな折り返しも次の起点にする() {
         let ratios = [
             // An exact 0.1 rise/fall followed by a tiny reversal.
             [0.6, 0.7],
@@ -145,15 +140,12 @@ mod tests {
         }
         assert_eq!(
             collector.marks,
-            AxisMarks::from([
-                ((1, Mark::Peak), Source::Overall),
-                ((1, Mark::Trough), Source::Single),
-            ])
+            AxisMarks::from([((1, Mark::Trough), Source::Single),])
         );
     }
 
     #[test]
-    fn 同じ分に異なる秒の山を統合し谷や途切れた区間は独立に扱う() {
+    fn 途切れた区間をまたぐ谷を除く() {
         let mut collector = MarkCollector::default();
         for (t, pair, new_path) in [
             (0, [0.5, 0.5], true),
@@ -171,10 +163,7 @@ mod tests {
         }
         assert_eq!(
             collector.marks,
-            AxisMarks::from([
-                ((2, Mark::Peak), Source::Both),
-                ((3, Mark::Trough), Source::Overall),
-            ])
+            AxisMarks::from([((3, Mark::Trough), Source::Overall),])
         );
     }
 
@@ -204,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn 山も谷も一分を待ち交点は即時に記録する() {
+    fn 谷は一分を待ち交点は即時に記録する() {
         let mut collector = MarkCollector::default();
         for (t, pair) in [
             (0, [0.8, 0.3]),
@@ -222,10 +211,6 @@ mod tests {
             ])
         );
         collector.observe(185, [0.9, 0.2], false, 185);
-        assert_eq!(
-            collector.marks.get(&(2, Mark::Peak)),
-            Some(&Source::Overall)
-        );
         assert_eq!(
             collector.marks.get(&(2, Mark::Trough)),
             Some(&Source::Single)

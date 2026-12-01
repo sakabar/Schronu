@@ -16,7 +16,6 @@ fn rho_axis_labels_use_event_text_colors_and_series_borders() {
         (".rho-crossing-0 span", "--green-dark"),
         (".rho-trough span", "--green-dark"),
         (".rho-crossing-1 span", "--red"),
-        (".rho-peak span", "--red"),
     ] {
         assert!(block_body(MAIN_CSS, selector).contains(&format!("color: var({color});")));
     }

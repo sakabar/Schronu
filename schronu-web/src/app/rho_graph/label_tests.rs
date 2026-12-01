@@ -78,7 +78,7 @@ fn グラフ下に交点時刻をしきい値ごとの色で時刻順に表示�
 }
 
 #[test]
-fn 実績から予測へ折り返す山と予測中の谷に全体の枠を付ける() {
+fn 予測中の谷に全体の枠を付ける() {
     let labels = render_labels(RhoHistory {
         end: 600,
         observed: 300,
@@ -93,10 +93,7 @@ fn 実績から予測へ折り返す山と予測中の谷に全体の枠を付�
         }],
         ..fixture()
     });
-    for (text, name, class) in [
-        ("∧06:05", "全体の山 06:05", "rho-peak rep"),
-        ("∨06:07", "全体の谷 06:07", "rho-trough rep"),
-    ] {
+    for (text, name, class) in [("∨06:07", "全体の谷 06:07", "rho-trough rep")] {
         assert!(
             labels
                 .iter()
@@ -104,30 +101,6 @@ fn 実績から予測へ折り返す山と予測中の谷に全体の枠を付�
             "{labels:?}"
         );
     }
-}
-
-#[test]
-fn 単発だけが反転幅に達した山に単発の枠を付ける() {
-    let labels = render_labels(RhoHistory {
-        end: 1200,
-        observed: 60,
-        one: 96,
-        repeat: 960,
-        free_minutes: vec![true; 20],
-        forecast: vec![schronu_shared::rho::RhoPlanSegment {
-            start: 60,
-            end: 120,
-            work: 96,
-            repetitive: false,
-        }],
-        ..fixture()
-    });
-    assert!(
-        labels.iter().any(|label| label.contains("rho-peak one")
-            && label.contains("単発の山 06:01")
-            && label.contains(">∧06:01</span>")),
-        "{labels:?}"
-    );
 }
 
 #[test]
@@ -165,34 +138,6 @@ fn 予測の空きが一分未満なら下降の値幅を引き継ぎ一分な�
 }
 
 #[test]
-fn 上限で横ばいの山は垂直落下の直前だけに付ける() {
-    let report = RhoHistory {
-        end: 600,
-        observed: 700,
-        today: false,
-        one: 0,
-        repeat: 0,
-        free_minutes: vec![true; 10],
-        completed: [(450, 30), (480, 420)]
-            .map(|(end, estimate)| RhoCompletion {
-                end,
-                actual: 0,
-                estimate,
-                repetitive: true,
-            })
-            .into(),
-        ..fixture()
-    };
-    let data = Series::build(&report, &[]);
-    let turns: Vec<_> = data
-        .marks
-        .into_iter()
-        .filter(|((_, kind), _)| matches!(kind, Mark::Peak | Mark::Trough))
-        .collect();
-    assert_eq!(turns, [((8, Mark::Peak), Source::Overall)]);
-}
-
-#[test]
 fn 交点の横位置を保って近いラベルを別の行へ置く() {
     let report = RhoHistory {
         end: 13 * 3600,
@@ -203,10 +148,9 @@ fn 交点の横位置を保って近いラベルを別の行へ置く() {
         (0, Mark::Zero),
         (1, Mark::One),
         (390, Mark::Trough),
-        (779, Mark::Peak),
+        (779, Mark::Trough),
         (780, Mark::Zero),
         (780, Mark::One),
-        (780, Mark::Peak),
         (780, Mark::Trough),
     ]
     .into_iter()
@@ -222,11 +166,10 @@ fn 交点の横位置を保って近いラベルを別の行へ置く() {
             (0, Mark::Zero, 0., 1),
             (1, Mark::One, data.x(60) / 10., 2),
             (390, Mark::Trough, 50., 3),
-            (779, Mark::Peak, data.x(779 * 60) / 10., 1),
+            (779, Mark::Trough, data.x(779 * 60) / 10., 1),
             (780, Mark::Zero, 100., 2),
             (780, Mark::One, 100., 4),
-            (780, Mark::Peak, 100., 5),
-            (780, Mark::Trough, 100., 6),
+            (780, Mark::Trough, 100., 5),
         ]
     );
 }

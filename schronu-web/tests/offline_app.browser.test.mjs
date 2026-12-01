@@ -1399,12 +1399,12 @@ test("mobile rho history supports date selection, chart inspection and cached da
             await until("historical day ending at 24:30 loaded", () =>
                 page.evaluate(`Number(${inputTime}?.max) === ${midnight + 1800}`));
             await page.setViewport(320);
-            await until("the zero crossing and peak fit near the right edge after the drop", () => page.evaluate(`(() => {
+            await until("the zero crossing fits near the right edge after the drop", () => page.evaluate(`(() => {
                 const plot = document.querySelector(".rho-plot").getBoundingClientRect();
                 const spans = [...document.querySelectorAll(".rho-times li span")]
                     .filter(span => span.textContent.endsWith("24:26"));
                 const labels = spans.map(span => span.textContent);
-                if (labels.join(" ") !== "⓪24:26 ∧24:26") return false;
+                if (labels.join(" ") !== "⓪24:26") return false;
                 const stroke = getComputedStyle(document.querySelector(".rho-line.rep")).stroke;
                 const boxes = spans.map(span => span.getBoundingClientRect());
                 return spans.every((span, i) => getComputedStyle(span).borderTopColor === stroke &&

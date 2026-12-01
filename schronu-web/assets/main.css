@@ -2366,8 +2366,7 @@ button.routine-load-day.is-at-capacity {
 }
 
 .load-metric-value.is-over,
-.rho-crossing-1 span,
-.rho-peak span {
+.rho-crossing-1 span {
     color: var(--red);
 }
 
