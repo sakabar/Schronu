@@ -2814,7 +2814,7 @@ body:has(.offline-shell) {
     content: "";
     position: absolute;
     top: 0;
-    left: var(--rho-crossing-x);
+    left: var(--rho-label-x);
     height: .25rem;
     border-left: 1px solid currentColor;
     transform: translateX(-50%);
@@ -2822,11 +2822,14 @@ body:has(.offline-shell) {
 .rho-times li span {
     position: absolute;
     top: .3rem;
-    left: clamp(0px, calc(var(--rho-crossing-x) - var(--rho-crossing-width) / 2), max(0px, 100% - var(--rho-crossing-width)));
-    width: min(100%, var(--rho-crossing-width));
+    left: clamp(0px, calc(var(--rho-label-x) - var(--rho-label-width) / 2), max(0px, 100% - var(--rho-label-width)));
+    width: min(100%, var(--rho-label-width));
     text-align: center;
     white-space: nowrap;
+    line-height: 1.15;
 }
+.rho-times .rep span { border: 1px solid var(--band-repetitive); }
+.rho-times .one span { border: 1px solid var(--band-single); }
 .rho-readout { display: block; container-type: inline-size; }
 .rho-readout-time { display: flex; align-items: flex-end; gap: .75rem; }
 .rho-readout-time > * { font-size: 1rem; line-height: 1.5; }

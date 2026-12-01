@@ -11,6 +11,21 @@ fn load_band_palette_distinguishes_adjacent_blue_and_green_segments() {
 }
 
 #[test]
+fn rho_axis_labels_use_event_text_colors_and_series_borders() {
+    for (selector, color) in [
+        (".rho-crossing-0 span", "--green-dark"),
+        (".rho-crossing-1 span", "--red"),
+    ] {
+        assert!(block_body(MAIN_CSS, selector).contains(&format!("color: var({color});")));
+    }
+    for (scope, color) in [("rep", "--band-repetitive"), ("one", "--band-single")] {
+        let rule = block_body(MAIN_CSS, &format!(".rho-times .{scope} span"));
+        assert!(rule.contains(&format!("border: 1px solid var({color});")));
+    }
+    assert!(!block_body(MAIN_CSS, ".rho-times li span").contains("border:"));
+}
+
+#[test]
 fn button_hover_styles_are_limited_to_hover_capable_fine_pointers() {
     let hover_block = block_body(MAIN_CSS, HOVER_MEDIA_QUERY);
     let media_start = MAIN_CSS

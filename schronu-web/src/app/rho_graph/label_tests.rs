@@ -1,0 +1,108 @@
+use super::tests::fixture;
+use super::*;
+use schronu_shared::rho::RhoCompletion;
+
+fn render_labels(report: RhoHistory) -> Vec<String> {
+    let mut dom =
+        VirtualDom::new_with_props(|report: RhoHistory| rsx! { RhoGraph { report } }, report);
+    dom.rebuild_in_place();
+    let html = dioxus::ssr::render(&dom);
+    let (_, axis) = html.split_once("class=\"rho-times\"").unwrap();
+    let (axis, _) = axis.split_once("</ul>").unwrap();
+    axis.split("<li ")
+        .skip(1)
+        .map(|row| row.split_once("</li>").unwrap().0.to_owned())
+        .collect()
+}
+
+#[test]
+fn グラフ下に交点時刻をしきい値ごとの色で時刻順に表示する() {
+    let mut free_minutes = vec![false; 90];
+    free_minutes[80..].fill(true);
+    let labels = render_labels(RhoHistory {
+        today: false,
+        observed: 90 * 60,
+        completed: vec![
+            RhoCompletion {
+                end: 427,
+                actual: 307,
+                estimate: 307,
+                repetitive: false,
+            },
+            RhoCompletion {
+                end: 475,
+                actual: 0,
+                estimate: 400,
+                repetitive: true,
+            },
+        ],
+        one: 0,
+        repeat: 0,
+        unfinished_count: 0,
+        free_minutes,
+        ..fixture()
+    });
+    assert_eq!(labels.len(), 2, "{labels:?}");
+    for (label, mark, position, name, class) in [
+        (
+            &labels[0],
+            "①06:03",
+            "3.333%",
+            "全体と単発のρ=1の交点 06:03",
+            "rho-crossing-1 both",
+        ),
+        (
+            &labels[1],
+            "⓪06:07",
+            "7.778%",
+            "全体と単発のρ=0の交点 06:07",
+            "rho-crossing-0 both",
+        ),
+    ] {
+        assert!(label.contains(name), "{label}");
+        assert!(label.contains(class), "{label}");
+        assert!(label.contains(position), "{label}");
+        assert!(label.contains(&format!(">{mark}</span>")), "{label}");
+    }
+    for fixed in ["06:00", "06:45", "07:30"] {
+        assert!(
+            labels.iter().all(|label| !label.contains(fixed)),
+            "{labels:?}"
+        );
+    }
+}
+
+#[test]
+fn 交点の横位置を保って近いラベルを別の行へ置く() {
+    let report = RhoHistory {
+        end: 13 * 3600,
+        ..fixture()
+    };
+    let mut data = Series::build(&report, &[]);
+    data.marks = [
+        (0, Mark::Zero),
+        (1, Mark::One),
+        (390, Mark::One),
+        (779, Mark::Zero),
+        (780, Mark::Zero),
+        (780, Mark::One),
+    ]
+    .into_iter()
+    .map(|key| (key, Source::Single))
+    .collect();
+    let positions: Vec<_> = axis_labels(&data, 200.)
+        .into_iter()
+        .map(|label| (label.minute, label.mark, label.x, label.row))
+        .collect();
+    assert_eq!(
+        positions,
+        [
+            (0, Mark::Zero, 0., 1),
+            (1, Mark::One, data.x(60) / 10., 2),
+            (390, Mark::One, 50., 3),
+            (779, Mark::Zero, data.x(779 * 60) / 10., 1),
+            (780, Mark::Zero, 100., 2),
+            (780, Mark::One, 100., 4),
+        ]
+    );
+}

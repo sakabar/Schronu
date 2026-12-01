@@ -1376,6 +1376,19 @@ test("mobile rho history supports date selection, chart inspection and cached da
             const midnight = Date.parse("2025-01-03T00:00:00+09:00") / 1000;
             await until("historical day ending at 24:30 loaded", () =>
                 page.evaluate(`Number(${inputTime}?.max) === ${midnight + 1800}`));
+            await page.setViewport(320);
+            await until("two framed marks fit at the same minute near the right edge", () => page.evaluate(`(() => {
+                const plot = document.querySelector(".rho-plot").getBoundingClientRect();
+                const spans = [...document.querySelectorAll(".rho-times .rep span")]
+                    .filter(span => span.textContent.endsWith("24:26"));
+                const labels = spans.map(span => span.textContent);
+                if (labels.join(" ") !== "⓪24:26 ①24:26") return false;
+                const stroke = getComputedStyle(document.querySelector(".rho-line.rep")).stroke;
+                const boxes = spans.map(span => span.getBoundingClientRect());
+                return spans.every((span, i) => getComputedStyle(span).borderTopColor === stroke &&
+                    boxes[i].left >= plot.left - 1 && boxes[i].right <= plot.right + 1 &&
+                    (i === 0 || boxes[i - 1].bottom <= boxes[i].top));
+            })()`));
             for (const [offset, time, rep] of [
                 [0, "24:00:00", "2.08"],
                 [1741, "24:29:01", "0.00"],

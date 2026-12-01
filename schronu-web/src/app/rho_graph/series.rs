@@ -1,9 +1,9 @@
+use super::axis::{AxisMarks, MarkCollector, CROSSINGS};
 use schronu_shared::rho::{RhoCompletion, RhoHistory, RhoPlanSegment, RhoTaskPlan};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 pub(super) const MAX_RATIO: f64 = 1.1;
-pub(super) const CROSSING_LEVELS: [f64; 2] = [0.0, 1.0];
 
 pub(super) fn plot_y(ratio: f64) -> f64 {
     130. - 116. * (ratio.min(MAX_RATIO) / MAX_RATIO)
@@ -48,7 +48,7 @@ pub(super) struct Series {
     pub(super) points: Vec<Point>,
     pub paths: [String; 2],
     pub forecast_paths: [String; 2],
-    pub crossing_minutes: [BTreeSet<i64>; 2],
+    pub marks: AxisMarks,
     pub forecast_from: Option<i64>,
     forecast: Option<Forecast>,
     pub start: i64,
@@ -149,7 +149,7 @@ fn refine_plot_interval(
         let left_y = plot_y(from);
         let chord_y = left_y + (plot_y(to) - left_y) * fraction;
         let crosses_cap = (from >= MAX_RATIO) != (to >= MAX_RATIO);
-        let misses_crossing = CROSSING_LEVELS.iter().any(|&level| {
+        let misses_crossing = CROSSINGS.iter().any(|&(_, level)| {
             (from < level && to < level && mid >= level)
                 || (from > level && to > level && mid <= level)
         });
@@ -280,28 +280,25 @@ impl Series {
             forecast,
             forecast_from,
             forecast_paths: Default::default(),
-            crossing_minutes: Default::default(),
+            marks: Default::default(),
             paths: Default::default(),
             start,
             end,
             cutoff,
         };
-        let mut crossing_minutes = Default::default();
+        let mut collector = MarkCollector::default();
         if !future {
-            result.paths = result.plot_paths(
-                &result.points[..history_length],
-                None,
-                &mut crossing_minutes,
-            );
+            result.paths =
+                result.plot_paths(&result.points[..history_length], None, &mut collector);
         }
         if result.forecast_from.is_some() {
             result.forecast_paths = result.plot_paths(
                 &result.points[history_length..],
                 result.forecast.as_ref(),
-                &mut crossing_minutes,
+                &mut collector,
             );
         }
-        result.crossing_minutes = crossing_minutes;
+        result.marks = collector.marks;
         result
     }
 
@@ -331,31 +328,17 @@ impl Series {
         &self,
         points: &[Point],
         forecast: Option<&Forecast>,
-        crossing_minutes: &mut [BTreeSet<i64>; CROSSING_LEVELS.len()],
+        collector: &mut MarkCollector,
     ) -> [String; 2] {
         let mut paths = [String::new(), String::new()];
-        let mut previous: [Option<(i64, f64)>; 2] = [None, None];
         let mut emit = |point: Point| {
-            for ((path, previous), ratio) in paths.iter_mut().zip(&mut previous).zip(point.ratios())
-            {
-                let ratio = ratio.min(MAX_RATIO);
-                if let Some((time, from)) = previous.filter(|&(_, from)| from != ratio) {
-                    // Intersect the same straight segments that are drawn, including vertical jumps.
-                    for (level, minutes) in
-                        CROSSING_LEVELS.into_iter().zip(crossing_minutes.iter_mut())
-                    {
-                        let fraction = (level - from) / (ratio - from);
-                        if (0.0..=1.0).contains(&fraction) {
-                            let elapsed =
-                                (time - self.start) as f64 + fraction * (point.time - time) as f64;
-                            minutes.insert((elapsed / 60.).floor() as i64);
-                        }
-                    }
-                }
-                *previous = Some((point.time, ratio));
+            let visible = point.ratios().map(|ratio| ratio.min(MAX_RATIO));
+            let first = paths[0].is_empty();
+            collector.observe(point.time - self.start, visible, first);
+            let x = self.x(point.time);
+            for (path, ratio) in paths.iter_mut().zip(visible) {
                 let y = plot_y(ratio);
-                let x = self.x(point.time);
-                if path.is_empty() {
+                if first {
                     write!(path, "M{x:.3},{y:.3}l0,0").unwrap();
                 } else {
                     write!(path, "L{x:.3},{y:.3}").unwrap();
