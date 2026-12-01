@@ -111,6 +111,9 @@ impl MarkCollector {
                 continue;
             }
             for (mark, level) in CROSSINGS {
+                if mark == Mark::One && (from >= level || ratio < level) {
+                    continue;
+                }
                 let fraction = (level - from) / (ratio - from);
                 if (0.0..=1.0).contains(&fraction) {
                     let seconds = time as f64 + fraction * (elapsed - time) as f64;
@@ -176,6 +179,31 @@ mod tests {
     }
 
     #[test]
+    fn 一の印は下から達した系列だけを表示分ごとにまとめる() {
+        let mut collector = MarkCollector::default();
+        for (t, pair) in [
+            (0, [0.98, 1.02]),
+            (60, [1.0, 1.0]),
+            (120, [1.0, 0.98]),
+            (180, [1.02, 0.98]),
+            (240, [0.98, 0.98]),
+            (270, [0.98, 1.02]),
+            (300, [0.98, 0.98]),
+            (360, [1.0, 1.0]),
+        ] {
+            collector.observe(t, pair, t == 0, 360);
+        }
+        assert_eq!(
+            collector.marks,
+            AxisMarks::from([
+                ((1, Mark::One), Source::Overall),
+                ((4, Mark::One), Source::Single),
+                ((6, Mark::One), Source::Both),
+            ])
+        );
+    }
+
+    #[test]
     fn 山も谷も一分を待ち交点は即時に記録する() {
         let mut collector = MarkCollector::default();
         for (t, pair) in [
@@ -190,7 +218,6 @@ mod tests {
             collector.marks,
             AxisMarks::from([
                 ((1, Mark::One), Source::Overall),
-                ((2, Mark::One), Source::Overall),
                 ((2, Mark::Zero), Source::Single),
             ])
         );

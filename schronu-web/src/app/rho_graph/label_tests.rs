@@ -18,6 +18,7 @@ fn render_labels(report: RhoHistory) -> Vec<String> {
 #[test]
 fn グラフ下に交点時刻をしきい値ごとの色で時刻順に表示する() {
     let mut free_minutes = vec![false; 90];
+    free_minutes[..3].fill(true);
     free_minutes[80..].fill(true);
     let labels = render_labels(RhoHistory {
         today: false,
@@ -42,17 +43,21 @@ fn グラフ下に交点時刻をしきい値ごとの色で時刻順に表示�
         free_minutes,
         ..fixture()
     });
-    assert_eq!(labels.len(), 2, "{labels:?}");
+    let crossings: Vec<_> = labels
+        .iter()
+        .filter(|label| label.contains("rho-crossing-"))
+        .collect();
+    assert_eq!(crossings.len(), 2, "{labels:?}");
     for (label, mark, position, name, class) in [
         (
-            &labels[0],
-            "①06:03",
-            "3.333%",
-            "全体と単発のρ=1の交点 06:03",
+            crossings[0],
+            "①06:01",
+            "1.111%",
+            "全体と単発のρ=1の交点 06:01",
             "rho-crossing-1 both",
         ),
         (
-            &labels[1],
+            crossings[1],
             "⓪06:07",
             "7.778%",
             "全体と単発のρ=0の交点 06:07",
