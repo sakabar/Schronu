@@ -40,12 +40,27 @@ pub enum StoredActiveList {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ViewState {
+    /// Selected date when no matching server response is cached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_logical_date: Option<String>,
     pub snapshot: ServerSnapshot,
     pub list_mode: ListMode,
     pub list: Option<StoredActiveList>,
     pub active_tab: ActiveTab,
     pub task_name_filter: String,
     pub date_input_text: String,
+}
+
+impl ViewState {
+    pub(crate) fn selected_date(&self) -> Option<&str> {
+        match &self.list {
+            Some(
+                StoredActiveList::Scheduled { logical_date, .. }
+                | StoredActiveList::Completed { logical_date, .. },
+            ) => Some(logical_date),
+            None => self.selected_logical_date.as_deref(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -117,6 +132,7 @@ pub fn load_view_state<S: KeyValueStorage>(storage: &S) -> LoadedViewState {
             .ok()
             .filter(|stored| stored.version == 2)
             .map(|stored| ViewState {
+                selected_logical_date: None,
                 snapshot: stored.snapshot,
                 list_mode: ListMode::Scheduled,
                 list: stored.list.map(|list| StoredActiveList::Scheduled {
@@ -178,6 +194,10 @@ fn loaded(state: Option<ViewState>, warning: Option<String>) -> LoadedViewState 
 
 fn valid_view_state(state: &ViewState) -> bool {
     valid_snapshot(&state.snapshot)
+        && state
+            .selected_logical_date
+            .as_deref()
+            .is_none_or(|date| valid_logical_date(date) && state.selected_date() == Some(date))
         && logical_date_buttons_for_mode(&state.snapshot.logical_date, state.list_mode).is_ok()
         && state.list.as_ref().is_none_or(|list| match list {
             StoredActiveList::Scheduled { logical_date, rows } => {

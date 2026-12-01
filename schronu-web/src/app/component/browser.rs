@@ -74,6 +74,25 @@ fn is_editing_target(event: &DomKeyboardEvent) -> bool {
         })
 }
 
+pub(in crate::app) fn use_tab_shortcuts(mut on_key: impl FnMut(&str) -> Option<()> + 'static) {
+    let on_tab_keydown = use_callback(move |event: DomKeyboardEvent| {
+        if event.default_prevented()
+            || event.is_composing()
+            || !event.ctrl_key()
+            || !event.shift_key()
+            || event.alt_key()
+            || event.meta_key()
+            || is_editing_target(&event)
+        {
+            return;
+        }
+        if on_key(&event.key()).is_some() {
+            event.prevent_default();
+        }
+    });
+    use_hook(move || TabKeyListener::attach(on_tab_keydown).map(Rc::new));
+}
+
 #[component]
 pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> Element {
     let mut completed_time_ascending = use_signal(|| false);
@@ -90,32 +109,16 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
     let long_press_scheduler =
         use_hook(|| LongPressSchedulerHandle::new(BrowserLongPressScheduler));
 
-    let on_tab_keydown = use_callback(move |event: DomKeyboardEvent| {
-        if event.default_prevented()
-            || event.is_composing()
-            || !event.ctrl_key()
-            || !event.shift_key()
-            || event.alt_key()
-            || event.meta_key()
-            || is_editing_target(&event)
-        {
-            return;
+    use_tab_shortcuts(move |key| {
+        let client_ref = client.peek();
+        if client_ref.server_effect_in_flight() {
+            return None;
         }
-        let target = {
-            let client = client.peek();
-            if client.server_effect_in_flight() {
-                return;
-            }
-            client
-                .state()
-                .and_then(|state| adjacent_tab(state.active_tab(), &event.key()))
-        };
-        if let Some(tab) = target {
-            event.prevent_default();
-            dispatch_action(client, ComponentAction::SwitchTab(tab));
-        }
+        let tab = adjacent_tab(client_ref.state()?.active_tab(), key, false)?;
+        drop(client_ref);
+        dispatch_action(client, ComponentAction::SwitchTab(tab));
+        Some(())
     });
-    use_hook(move || TabKeyListener::attach(on_tab_keydown).map(Rc::new));
 
     use_effect(move || {
         let effect = client
@@ -403,10 +406,7 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
                             super::super::timer_shortcut::browser_supports_timer_shortcut(),
                             browser_now_epoch_ms(),
                             browser_monotonic_now_ms(),
-                            |url| {
-                                let browser = web_sys::window().ok_or_else(|| "browserを利用できません。".to_owned())?;
-                                browser.location().assign(url).map_err(|_| "タイマーを開けませんでした。ブラウザの設定を確認して再試行してください。".to_owned())
-                            },
+                            super::super::timer_shortcut::launch_timer_url,
                         )
                     },
                 }

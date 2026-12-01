@@ -1,29 +1,33 @@
 use crate::app::rho_graph::RhoGraph;
 use crate::app::rho_view::RhoDateControls;
-use crate::client::local_time::jst_logical_date;
 use crate::client::offline::OfflineState;
 use chrono::NaiveDate;
 use dioxus::prelude::*;
 use std::rc::Rc;
 
 #[component]
-pub(super) fn SavedRhoView(state: Rc<OfflineState>, now_ms: ReadSignal<i64>) -> Element {
-    let mut selected = use_signal(|| None::<NaiveDate>);
-    let initial_day = use_hook(|| jst_logical_date(*now_ms.peek()));
+pub(super) fn SavedRhoView(
+    state: Rc<OfflineState>,
+    now_ms: ReadSignal<i64>,
+    day: NaiveDate,
+    on_select: EventHandler<NaiveDate>,
+) -> Element {
     let days = &state.bundle.rho_days;
     let Some(((&first, _), (&last, _))) = days.first_key_value().zip(days.last_key_value()) else {
-        return rsx! { p { role: "status", "この保存データにはρ推移がありません" } };
-    };
-    let day = selected()
-        .or(initial_day)
-        .unwrap_or(first)
-        .clamp(first, last);
-    let Some(report) = days.get(&day) else {
-        return rsx! { p { role: "status", "この日付のρ推移は保存されていません" } };
+        return rsx! { p { role: "status", "{day} この保存データにはρ推移がありません" } };
     };
     rsx! {
-        RhoDateControls { day, first_date: first, last_date: last, on_select: move |date| selected.set(Some(date)) }
-        {rsx! { RhoGraph { key: "{day}", report: report.history.clone(), offline_clock: (day, now_ms), completions: state.rho_completions(&report.tasks) } }}
+        RhoDateControls { day, first_date: first, last_date: last, on_select }
+        if let Some(report) = days.get(&day) {
+            RhoGraph { key: "{day}", report: report.history.clone(), offline_clock: (day, now_ms), completions: state.rho_completions(&report.tasks) }
+        } else {
+            p { role: "status", "この日のデータは保存されていません。" }
+            if day < first || day > last {
+                button { r#type: "button", onclick: move |_| on_select.call(day.clamp(first, last)),
+                    if day < first { "保存初日を表示" } else { "保存最終日を表示" }
+                }
+            }
+        }
     }
 }
 
@@ -56,7 +60,7 @@ mod tests {
             },
         );
         let mut dom = VirtualDom::new_with_props(
-            |state: Rc<OfflineState>| rsx! { SavedRhoView { state, now_ms: 0_i64 } },
+            |state: Rc<OfflineState>| rsx! { SavedRhoView { day: state.bundle.snapshot.logical_date.parse::<NaiveDate>().unwrap(), state, now_ms: 0_i64, on_select: |_| {} } },
             Rc::new(state),
         );
         dom.rebuild_in_place();
@@ -73,7 +77,7 @@ mod tests {
         json["bundle"].as_object_mut().unwrap().remove("rho_days");
         let state: OfflineState = serde_json::from_value(json).unwrap();
         let mut dom = VirtualDom::new_with_props(
-            |state: Rc<OfflineState>| rsx! { SavedRhoView { state, now_ms: 0_i64 } },
+            |state: Rc<OfflineState>| rsx! { SavedRhoView { day: state.bundle.snapshot.logical_date.parse::<NaiveDate>().unwrap(), state, now_ms: 0_i64, on_select: |_| {} } },
             Rc::new(state),
         );
         dom.rebuild_in_place();

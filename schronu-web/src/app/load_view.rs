@@ -365,11 +365,10 @@ fn BandDayRow(
     let failure_text = failure.map_or_else(|| "—".to_owned(), |value| format!("{value}%"));
     let failure_aria = failure.map_or("未算出", |_| failure_text.as_str());
     let date_hint = if schedule_unsaved {
-        "予定の明細は保存範囲外です。"
+        "予定の明細は保存範囲外です。押すとその日付の一覧を表示します。"
     } else {
         "押すと一覧を表示します。"
     };
-    let disabled = disabled || schedule_unsaved;
     let aria_label = format!(
         "{date_label}。利用不可{}、経過済み{}、繰返{}、単発{}、余差{}、空き{}、余差累{}、超過{}、繰返作業の失敗確率{failure_aria}。{remaining_aria}{date_hint}",
         format_duration(row.durations.unavailable_seconds),

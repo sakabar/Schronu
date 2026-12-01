@@ -939,3 +939,42 @@ fn completion_header_toggles_full_timestamps_and_preserves_filtered_totals() {
         dom.render_immediate_to_vec();
     }
 }
+
+#[test]
+fn オフラインの予実比は検索前の全行を用い見積欠落やゼロでは未定義になる() {
+    use crate::client::completed::{CompletionId, CompletionRow};
+    fn root(estimates: [Option<i64>; 2]) -> Element {
+        let rows = estimates
+            .into_iter()
+            .enumerate()
+            .map(|(index, estimate)| CompletionRow {
+                id: CompletionId::OfflineSplit(index.to_string()),
+                task_name: format!("対象{index}"),
+                project_name: None,
+                task_display_kind: None,
+                completed_at_epoch_ms: 0,
+                actual_work_seconds: Some(60),
+                estimated_work_seconds: estimate,
+            })
+            .collect::<Vec<_>>();
+        rsx! { CompletedListView {
+            dates: vec![], offline_rows: rows, filter_text: "対象0".to_owned(),
+            date_input_text: String::new(), on_select_date: |_| {},
+            on_date_input_change: |_| {}, on_submit_date_input: |_| {}, on_filter_change: |_| {},
+        } }
+    }
+    for (estimates, expected) in [
+        ([Some(30), Some(60)], "133%"),
+        ([Some(30), None], "--"),
+        ([Some(0), Some(0)], "--"),
+    ] {
+        let mut dom = VirtualDom::new_with_props(root, estimates);
+        dom.rebuild_in_place();
+        let html = dioxus::ssr::render(&dom);
+        assert!(html.contains("1件"), "{html}");
+        assert!(
+            html.contains(&format!("<dt>予実比</dt><dd>{expected}</dd>")),
+            "{html}"
+        );
+    }
+}

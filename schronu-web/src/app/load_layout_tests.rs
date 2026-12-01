@@ -174,7 +174,7 @@ fn fourteen_day_view(props: Props, offline_last_schedule_date: Option<String>) -
 }
 
 #[test]
-fn オフライン負荷は保存日から十四日を表示し七日分の予定だけを開く() {
+fn オフライン日別負荷は十四日すべての行から選択日を開く() {
     let selected = Arc::default();
     let mut dom = VirtualDom::new_with_props(
         |props| fourteen_day_view(props, Some("2026-12-01".to_owned())),
@@ -207,9 +207,9 @@ fn オフライン負荷は保存日から十四日を表示し七日分の予�
         dispatch_click(&dom, *id);
     }
     let dates = selected.lock().unwrap();
-    assert_eq!(dates.len(), 7);
+    assert_eq!(dates.len(), 14);
     assert_eq!(dates.first().unwrap(), "2026-11-25");
-    assert_eq!(dates.last().unwrap(), "2026-12-01");
+    assert_eq!(dates.last().unwrap(), "2026-12-08");
 }
 
 #[test]

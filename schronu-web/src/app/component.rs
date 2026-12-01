@@ -5,7 +5,9 @@ use dioxus::prelude::*;
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 mod browser;
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
-pub(super) use browser::{BrowserApp, DisplayTimezone, DisplayTimezoneSettings, OfflineMenuAction};
+pub(super) use browser::{
+    use_tab_shortcuts, BrowserApp, DisplayTimezone, DisplayTimezoneSettings, OfflineMenuAction,
+};
 
 pub fn app() -> Element {
     rsx! {
@@ -177,16 +179,23 @@ const NAVIGATION_TABS: [(ActiveTab, &str); 4] = [
 ];
 
 #[cfg(any(test, all(feature = "web", target_arch = "wasm32")))]
-fn adjacent_tab(active_tab: ActiveTab, key: &str) -> Option<ActiveTab> {
+pub(super) fn adjacent_tab(
+    active_tab: ActiveTab,
+    key: &str,
+    create_disabled: bool,
+) -> Option<ActiveTab> {
+    let tabs = if create_disabled {
+        &NAVIGATION_TABS[..3]
+    } else {
+        &NAVIGATION_TABS[..]
+    };
     let offset = match key {
-        "ArrowLeft" | "h" | "H" => NAVIGATION_TABS.len() - 1,
+        "ArrowLeft" | "h" | "H" => tabs.len() - 1,
         "ArrowRight" | "l" | "L" => 1,
         _ => return None,
     };
-    let current = NAVIGATION_TABS
-        .iter()
-        .position(|&(tab, _)| tab == active_tab)?;
-    Some(NAVIGATION_TABS[(current + offset) % NAVIGATION_TABS.len()].0)
+    let current = tabs.iter().position(|&(tab, _)| tab == active_tab)?;
+    Some(tabs[(current + offset) % tabs.len()].0)
 }
 
 #[cfg(test)]
@@ -194,6 +203,8 @@ fn adjacent_tab(active_tab: ActiveTab, key: &str) -> Option<ActiveTab> {
 fn tab_navigation_shortcuts_wrap_in_display_order() {
     use ActiveTab::{Create, List, Load, Session};
 
+    assert_eq!(adjacent_tab(Load, "ArrowRight", true), Some(Session));
+    assert_eq!(adjacent_tab(Session, "h", true), Some(Load));
     for (current, left, right) in [
         (Session, Create, List),
         (List, Session, Load),
@@ -202,19 +213,19 @@ fn tab_navigation_shortcuts_wrap_in_display_order() {
     ] {
         for key in ["ArrowLeft", "h", "H"] {
             assert_eq!(
-                adjacent_tab(current, key),
+                adjacent_tab(current, key, false),
                 Some(left),
                 "{current:?} + {key}"
             );
         }
         for key in ["ArrowRight", "l", "L"] {
             assert_eq!(
-                adjacent_tab(current, key),
+                adjacent_tab(current, key, false),
                 Some(right),
                 "{current:?} + {key}"
             );
         }
-        assert_eq!(adjacent_tab(current, "ArrowUp"), None);
+        assert_eq!(adjacent_tab(current, "ArrowUp", false), None);
     }
 }
 

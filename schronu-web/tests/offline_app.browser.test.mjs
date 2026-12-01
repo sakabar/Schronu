@@ -267,6 +267,12 @@ async function scheduleLayout(page, width) {
     return layout;
 }
 
+async function prepareOffline(page) {
+    await page.click("オフラインで使う");
+    // The debug WASM bundle is hashed before the offline shell can mount.
+    await until("offline preparation", () => page.evaluate("!!document.querySelector('.offline-shell')"), 90_000);
+}
+
 async function savedSchedule(page) {
     await until("saved date buttons", () => page.evaluate("Boolean(document.querySelector('.offline-shell .date-pill[title]:not(:disabled)'))"));
     assert.doesNotMatch(await page.evaluate("document.body.innerText"), /準備完了|準備が完了しました/);
@@ -306,7 +312,7 @@ async function assertCompletedTaskHidden(page, date) {
     await selectSavedDate(page, date);
 }
 
-async function assertCompletedRows(page, epoch, expected, offline = true) {
+async function assertCompletedRows(page, epoch, expected, offline = true, expectedRatio) {
     const date = jst(epoch - 6 * hour).slice(0, 10);
     if (!offline) {
         await until("online list ready", () => page.evaluate(`!document.querySelector('.offline-shell, main[inert]') &&
@@ -337,6 +343,8 @@ async function assertCompletedRows(page, epoch, expected, offline = true) {
             await page.click("完了時刻を新しい順にする");
         }
         const summary = await page.evaluate("document.querySelector('.completed-report-summary dd').textContent");
+        const ratio = () => page.evaluate("document.querySelector('.completed-report-summary-item:last-child dd').textContent");
+        if (expectedRatio !== undefined) assert.equal(await ratio(), expectedRatio);
         const seconds = expected.reduce((sum, [, time]) => sum + time.split(":").reduce((n, part) => 60 * n + Number(part), 0), 0);
         assert.equal(summary, new Date(seconds * 1000).toISOString().slice(11, 19));
         await page.evaluate(`{
@@ -347,10 +355,12 @@ async function assertCompletedRows(page, epoch, expected, offline = true) {
         await page.show("一致するタスクがありません");
         assert.equal(await page.evaluate("document.querySelector('.completed-report-count').textContent"), "0件");
         assert.equal(await page.evaluate("document.querySelector('.completed-report-summary dd').textContent"), summary);
+        if (expectedRatio !== undefined) assert.equal(await ratio(), expectedRatio);
         await page.click("検索文字列をクリア");
     }
     await page.click("予定");
-    await until("scheduled table", () => page.evaluate("Boolean(document.querySelector('.task-heading'))"));
+    await until("scheduled view for the same date", () => page.evaluate(
+        "Boolean(document.querySelector('.task-heading')) || document.body.innerText.includes('この日のデータは保存されていません')"));
 }
 
 async function sessionLayout(page, width) {
@@ -399,7 +409,7 @@ test("offline early completion releases the remaining work in the sleep panel", 
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
             await page.click("一覧");
             await page.click("設定");
-            await page.click("オフラインで使う");
+            await prepareOffline(page);
             await savedSchedule(page);
         });
         await server.stop();
@@ -425,6 +435,7 @@ test("offline early completion releases the remaining work in the sleep panel", 
             expected = before + 20 * 60;
             await page.click("記録して完了");
             await page.showPending(1);
+            await page.click("セッション");
             assert.equal(await sleepSeconds(page), expected);
         }, { offlineAtStartup: true });
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
@@ -462,7 +473,7 @@ for (const completion of ["記録して完了", "計測を破棄して完了"]) 
             await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
                 await page.click("一覧");
                 await page.click("設定");
-                await page.click("オフラインで使う");
+                await prepareOffline(page);
                 await savedSchedule(page);
             });
             await server.stop();
@@ -568,7 +579,7 @@ test("offline schedule, cold timer restoration and replay of a committed split",
             await page.click("計測を破棄して解除");
             await page.setViewport(412);
             await page.click("設定");
-            await page.click("オフラインで使う");
+            await prepareOffline(page);
             await savedSchedule(page);
             const toolbarTop = await page.evaluate("document.querySelector('.task-table').getBoundingClientRect().top");
             await page.openOfflineSettings();
@@ -582,7 +593,7 @@ test("offline schedule, cold timer restoration and replay of a committed split",
             await until("online background", () => page.evaluate("getComputedStyle(document.body).backgroundColor === 'rgb(245, 248, 246)'"));
             await page.click("一覧");
             await page.click("設定");
-            await page.click("オフラインで使う");
+            await prepareOffline(page);
             await savedSchedule(page);
             await page.click("負荷");
             await expectLoadTab(page, "ρ推移");
@@ -591,12 +602,17 @@ test("offline schedule, cold timer restoration and replay of a committed split",
             assert.equal(await page.evaluate("getComputedStyle(document.body).backgroundColor"), "rgb(240, 235, 247)");
             assert.equal(await page.evaluate("document.querySelector('.offline-sync')"), null);
             assert.equal(await page.evaluate("document.querySelectorAll('.load-day').length"), 14);
-            assert.equal(await page.evaluate("document.querySelectorAll('.load-day:disabled').length"), 7);
+            assert.equal(await page.evaluate("document.querySelectorAll('.load-day:disabled').length"), 0);
+            await page.evaluate("document.querySelectorAll('.load-day')[7].click()");
+            await page.show("この日のデータは保存されていません");
+            await page.click("負荷");
             await page.click("繰返負荷");
             await page.show("から28日の負荷");
         });
         await server.stop();
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await expectLoadTab(page, "ρ推移");
+            await page.click("一覧");
             await savedSchedule(page);
             selectedDate = await selectSavedTaskDate(page);
             assert.equal(await page.evaluate("getComputedStyle(document.body).backgroundColor"), "rgb(240, 235, 247)");
@@ -703,7 +719,7 @@ test("discarded measurement persists through offline restart and sync replay", {
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
             await page.click("一覧");
             await page.click("設定");
-            await page.click("オフラインで使う");
+            await prepareOffline(page);
             await savedSchedule(page);
         });
         await server.stop();
@@ -712,9 +728,12 @@ test("discarded measurement persists through offline restart and sync replay", {
             await savedSchedule(page);
             selectedDate = await selectSavedTaskDate(page);
             await page.clock(start);
+            await page.evaluate("Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true })");
             await page.click(taskName + ": セッションに追加");
             await page.show("開始時実績 30:00");
+            assert.equal(await page.evaluate("document.querySelector('.session-timer-shortcut')?.disabled"), false);
             await page.click("持ち歩きロック");
+            assert.equal(await page.evaluate("document.querySelector('.session-timer-shortcut').disabled"), true);
             assert.equal(await page.evaluate("document.querySelector('.session-action-complete-without-recording').disabled"), true);
             await page.click("通常モードへ戻す");
             await page.click("確認して解除");
@@ -724,7 +743,7 @@ test("discarded measurement persists through offline restart and sync replay", {
             await page.click("キャンセル");
             await page.showPending(0);
             await page.click("一覧");
-            await assertCompletedRows(page, confirmed, []);
+            await assertCompletedRows(page, confirmed, [], true, "--");
             await selectSavedDate(page, selectedDate);
             await page.show(taskName);
             assert.equal(await page.evaluate("document.querySelector('.task-heading').getAttribute('aria-label')"), "タスク 1件");
@@ -736,15 +755,17 @@ test("discarded measurement persists through offline restart and sync replay", {
             await page.click(taskName + ": 計測を破棄して完了を確定");
             await savedSchedule(page);
             await assertCompletedTaskHidden(page, selectedDate);
-            await assertCompletedRows(page, confirmed, [[taskName, "00:30:00"]]);
+            await assertCompletedRows(page, confirmed, [[taskName, "00:30:00"]], true, "50%");
             await page.click("セッション");
             await page.showPending(1);
             assert.doesNotMatch(await server.yaml(), /status: done/);
         }, { offlineAtStartup: true });
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await page.show("自動セッション");
+            await page.click("一覧");
             await savedSchedule(page);
             await assertCompletedTaskHidden(page, selectedDate);
-            await assertCompletedRows(page, confirmed, [[taskName, "00:30:00"]]);
+            await assertCompletedRows(page, confirmed, [[taskName, "00:30:00"]], true, "50%");
             await page.click("セッション");
             await page.showPending(1);
             await page.waitForSyncDisabled(false);
@@ -781,7 +802,7 @@ test("two splits in the same minute remain distinct across the logical day bound
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
             await page.click("一覧");
             await page.click("設定");
-            await page.click("オフラインで使う");
+            await prepareOffline(page);
             await savedSchedule(page);
             await page.setOffline(true);
             await server.stop();
@@ -972,7 +993,7 @@ test("offline all tasks shows only the saved week without requests", {
             await page.click("一覧");
             await until("online dates ready", () => page.evaluate("Boolean(document.querySelector('.date-pill[title]:not(:disabled)'))"));
             await page.click("設定");
-            await page.click("オフラインで使う");
+            await prepareOffline(page);
             await savedSchedule(page);
         });
         await server.stop();
@@ -1048,6 +1069,7 @@ test("offline all tasks shows only the saved week without requests", {
         }, { offlineAtStartup: true });
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
             await savedSchedule(page);
+            assert.equal(await page.evaluate("document.querySelector('.all-task-table')"), null);
             await page.click("全て");
             await until("offline all after restart", () => page.evaluate("document.querySelectorAll('.all-task-table .task-row').length >= 501"));
             await page.click("セッション");
@@ -1445,7 +1467,7 @@ test("offline rho shows the saved week without server reads", {
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
             await page.click("一覧");
             await page.click("設定");
-            await page.click("オフラインで使う");
+            await prepareOffline(page);
             await savedSchedule(page);
         });
         const expectedBeforeCompletion = "= (1.00 + 0.00) / (1.00 + 0.00 + 23 + 0/60) = 0.04, Lq = 0.0";
@@ -1455,7 +1477,7 @@ test("offline rho shows the saved week without server reads", {
         const openCompletedTomorrow = async page => {
             await page.click("負荷");
             await expectLoadTab(page, "ρ推移");
-            await page.click("翌日");
+            assert.equal(await page.evaluate("document.querySelector('.rho-date-controls input').value"), tomorrow);
             await expectSingleTaskEquations(page, "= (0.00 + 0.00) / (0.00 + 0.00 + 24 + 0/60) = 0.00, Lq = 0.0");
         };
         await server.stop();
@@ -1517,9 +1539,14 @@ test("offline rho shows the saved week without server reads", {
                 await expectSingleTaskEquations(page, expectedBeforeCompletion);
             }
             await page.click("一覧");
+            await until("list follows the graph date", () => page.evaluate(
+                `document.querySelector('.date-pill[aria-pressed=true]')?.title === "${tomorrow}"`));
+            await page.show(taskName);
+            assert.equal(await page.evaluate("document.querySelector('.date-jump-input').value"),
+                tomorrow.split("-").map(Number).join("/"));
             await page.click("負荷");
             await expectLoadTab(page, "ρ推移");
-            await until("reopening selects the current saved logical day", () => page.evaluate(
+            await until("reopening preserves the shared logical day", () => page.evaluate(
                 `${date}?.value === "${tomorrow}" && ${slider}?.valueAsNumber === ${start + 60}`));
             await page.click("前日");
             await until("past day selects the end of its graph", () => page.evaluate(
@@ -1542,6 +1569,8 @@ test("offline rho shows the saved week without server reads", {
             await page.show("対象タスクなし");
             assert.equal(await page.evaluate(date + ".value"), bounds[2]);
             await page.click("一覧");
+            await until("saved day with no tasks shows an empty table", () => page.evaluate(
+                "!!document.querySelector('.task-table') && !document.querySelector('.task-row') && !document.body.innerText.includes('この日のデータは保存されていません')"));
             await selectSavedDate(page, tomorrow);
             await page.click(taskName + ": セッションに追加");
             await page.click("計測を破棄して完了");
@@ -1570,6 +1599,127 @@ test("offline rho shows the saved week without server reads", {
             await page.click("手動で確認した記録を削除");
             await page.click("削除を確定");
             await expectSingleTaskEquations(page, "= (0.83 + 0.00) / (0.83 + 0.00 + 23 + 10/60) = 0.03, Lq = 0.0");
+        }, { offlineAtStartup: true });
+    } finally {
+        try { await server?.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }
+    }
+});
+
+test("shared dates, local controls and completion mode survive offline restart and sync", {
+    skip: !(chrome && serverBinary), timeout: 120_000,
+}, async () => {
+    const work = await mkdtemp(join(tmpdir(), "schronu-offline-view-"));
+    const profile = join(work, "profile");
+    const outside = "2025-01-04";
+    const dateField = ".date-jump-input";
+    const filterField = ".task-name-filter-input";
+    const graphDate = ".rho-date-controls input";
+    const fill = (page, selector, text) => page.evaluate(`{
+        const input = document.querySelector(${JSON.stringify(selector)});
+        input.value = ${JSON.stringify(text)};
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+    }`);
+    const shortcut = (page, key, target = "body", composing = false) => page.evaluate(`
+        document.querySelector(${JSON.stringify(target)}).dispatchEvent(new KeyboardEvent("keydown", {
+            key: ${JSON.stringify(key)}, ctrlKey: true, shiftKey: true, isComposing: ${composing},
+            bubbles: true, cancelable: true,
+        }))`);
+    const value = (page, selector) => page.evaluate(`document.querySelector(${JSON.stringify(selector)})?.value`);
+    let server;
+    let first;
+    let second;
+    try {
+        server = await isolatedServer(work);
+        await appendFile(join(work, "tasks/fixture/project.yaml"), [
+            "  repetition_interval_days: 7", "  repetition_anchor: deadline",
+            '  repetition_deadline_time: "18:00:00"', "  skipped_occurrence_deadlines:",
+            '    - "2025/01/01 18:00:00"', "",
+        ].join("\n"));
+        await server.start();
+        await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await page.click("一覧");
+            await until("online date buttons ready", () => page.evaluate(
+                "document.querySelectorAll('.date-pill[title]:not(:disabled)').length >= 2"));
+            [first, second] = await page.evaluate("Array.from(document.querySelectorAll('.date-pill[title]'), b => b.title)");
+            await page.click(second);
+            await until("second day selected", () => page.evaluate(
+                `document.querySelector('.date-pill[aria-pressed=true]')?.title === "${second}" && !document.querySelector('main[inert]')`));
+            await fill(page, filterField, "検索条件");
+            await page.click("設定");
+            await prepareOffline(page);
+            await savedSchedule(page);
+            assert.equal(await value(page, filterField), "検索条件");
+            await page.setOffline(true);
+            await server.stop();
+            const calls = page.apiRequestCount();
+            await page.click("設定");
+            await until("one saved skip setting", () => page.evaluate("document.querySelector('.skip-settings-toggle')?.textContent.includes('(1)')"));
+            await page.evaluate("document.querySelector('.skip-settings-toggle').click()");
+            await page.show("締切の回");
+            assert.equal(await page.evaluate("document.querySelector('.skip-setting button')"), null);
+            await page.click("設定");
+            await page.click("全て");
+            await page.evaluate("document.querySelector('.deviation-sort input').click()");
+            await page.click("負荷");
+            await expectLoadTab(page, "ρ推移");
+            assert.equal(await value(page, graphDate), second);
+            await page.click("前日");
+            await page.click("一覧");
+            await until("graph date clears all and restores the sorted daily list", () => page.evaluate(
+                `document.querySelector('.date-pill[aria-pressed=true]')?.title === "${first}" &&
+                !!document.querySelector('.deviation-heading[aria-sort=descending]') && !document.querySelector('.all-task-table')`));
+            assert.equal(await value(page, dateField), first.split("-").map(Number).join("/"));
+            await page.click(second);
+            assert.equal(await page.evaluate("document.querySelector('.date-jump-submit').disabled"), true);
+            await page.evaluate("document.querySelector('.date-jump-form').requestSubmit()");
+            assert.equal(await page.evaluate("document.querySelector('.date-input-error')"), null);
+            await page.click("全て");
+            await page.click("完了");
+            await until("all to completed selects today", () => page.evaluate(
+                `document.querySelector('.completed-list-view .date-pill[aria-pressed=true]')?.title === "${first}"`));
+            await fill(page, dateField, outside.replaceAll("-", "/"));
+            await page.click("入力した日付を表示");
+            await page.click("負荷");
+            await page.show("この日のデータは保存されていません");
+            assert.equal(await value(page, graphDate), outside);
+            await page.click("保存初日を表示");
+            assert.equal(await value(page, graphDate), first);
+            await page.evaluate(`{
+                const input = document.querySelector(".rho-date-controls input");
+                input.value = "${second}";
+                input.dispatchEvent(new Event("change", { bubbles: true }));
+            }`);
+            await until("graph date field selects the second day", async () => await value(page, graphDate) === second);
+            await shortcut(page, "L");
+            await page.show("自動セッション");
+            await shortcut(page, "H");
+            await expectLoadTab(page, "ρ推移");
+            await shortcut(page, "H");
+            await savedSchedule(page);
+            assert.equal(await value(page, dateField), second.split("-").map(Number).join("/"));
+            await shortcut(page, "L", filterField);
+            await shortcut(page, "L", "body", true);
+            assert.equal(await page.evaluate("document.querySelector('.tabs .is-selected').textContent"), "一覧");
+            await fill(page, dateField, outside.replaceAll("-", "/"));
+            await page.click("入力した日付を表示");
+            await page.show(outside + " この日のデータは保存されていません");
+            await page.click("完了");
+            await page.show("1月4日の完了");
+            assert.equal(page.apiRequestCount(), calls);
+        });
+        await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await page.show("1月4日の完了");
+            assert.equal(await value(page, dateField), "2025/1/4");
+            assert.equal(await value(page, filterField), "検索条件");
+            assert.equal(page.apiRequestCount(), 0);
+            await server.start();
+            await page.setOffline(false);
+            await page.sync();
+            await until("synced completed report refreshed from server", () => page.evaluate(
+                "!document.querySelector('.offline-shell') && !!document.querySelector('.completed-report-summary [class]') && document.querySelector('.completed-report h2')?.textContent === '1月4日の完了'"));
+            assert.equal(page.requestCount("/api/web_list_completed_tasks"), 1);
+            assert.equal(await value(page, dateField), "2025/1/4");
+            assert.equal(await value(page, filterField), "検索条件");
         }, { offlineAtStartup: true });
     } finally {
         try { await server?.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }

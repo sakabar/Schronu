@@ -97,8 +97,9 @@ pub(super) fn skip_settings(
 #[component]
 pub(super) fn SkipSettings(
     settings: Vec<SkipSettingViewModel>,
+    #[props(default)] read_only: bool,
     blocked: bool,
-    on_change: EventHandler<RepetitionSkipRequest>,
+    #[props(default)] on_change: EventHandler<RepetitionSkipRequest>,
 ) -> Element {
     let mut opened = use_signal(|| false);
     if settings.is_empty() {
@@ -116,10 +117,12 @@ pub(super) fn SkipSettings(
                         div { class: "skip-setting",
                             key: "{setting.request.source_task_id}:{setting.request.deadline_epoch_ms:?}",
                             div { span { "{setting.source_name}" } p { "{setting.description}" } }
-                            button { r#type: "button", disabled: blocked,
-                                aria_label: format!("{}: {}のスキップを取り消す", setting.source_name, setting.description),
-                                onclick: move |_| if !blocked { on_change.call(setting.request.clone()); },
-                                "取り消す"
+                            if !read_only {
+                                button { r#type: "button", disabled: blocked,
+                                    aria_label: format!("{}: {}のスキップを取り消す", setting.source_name, setting.description),
+                                    onclick: move |_| if !blocked { on_change.call(setting.request.clone()); },
+                                    "取り消す"
+                                }
                             }
                         }
                     }
