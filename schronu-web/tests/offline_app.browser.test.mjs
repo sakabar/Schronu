@@ -267,6 +267,12 @@ async function scheduleLayout(page, width) {
     return layout;
 }
 
+async function prepareOffline(page) {
+    await page.click("オフラインで使う");
+    // The debug WASM bundle is hashed before the offline shell can mount.
+    await until("offline preparation", () => page.evaluate("!!document.querySelector('.offline-shell')"), 90_000);
+}
+
 async function savedSchedule(page) {
     await until("saved date buttons", () => page.evaluate("Boolean(document.querySelector('.offline-shell .date-pill[title]:not(:disabled)'))"));
     assert.doesNotMatch(await page.evaluate("document.body.innerText"), /準備完了|準備が完了しました/);
@@ -399,7 +405,7 @@ test("offline early completion releases the remaining work in the sleep panel", 
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
             await page.click("一覧");
             await page.click("設定");
-            await page.click("オフラインで使う");
+            await prepareOffline(page);
             await savedSchedule(page);
         });
         await server.stop();
@@ -462,7 +468,7 @@ for (const completion of ["記録して完了", "計測を破棄して完了"]) 
             await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
                 await page.click("一覧");
                 await page.click("設定");
-                await page.click("オフラインで使う");
+                await prepareOffline(page);
                 await savedSchedule(page);
             });
             await server.stop();
@@ -568,7 +574,7 @@ test("offline schedule, cold timer restoration and replay of a committed split",
             await page.click("計測を破棄して解除");
             await page.setViewport(412);
             await page.click("設定");
-            await page.click("オフラインで使う");
+            await prepareOffline(page);
             await savedSchedule(page);
             const toolbarTop = await page.evaluate("document.querySelector('.task-table').getBoundingClientRect().top");
             await page.openOfflineSettings();
@@ -582,7 +588,7 @@ test("offline schedule, cold timer restoration and replay of a committed split",
             await until("online background", () => page.evaluate("getComputedStyle(document.body).backgroundColor === 'rgb(245, 248, 246)'"));
             await page.click("一覧");
             await page.click("設定");
-            await page.click("オフラインで使う");
+            await prepareOffline(page);
             await savedSchedule(page);
             await page.click("負荷");
             await expectLoadTab(page, "ρ推移");
@@ -703,7 +709,7 @@ test("discarded measurement persists through offline restart and sync replay", {
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
             await page.click("一覧");
             await page.click("設定");
-            await page.click("オフラインで使う");
+            await prepareOffline(page);
             await savedSchedule(page);
         });
         await server.stop();
@@ -781,7 +787,7 @@ test("two splits in the same minute remain distinct across the logical day bound
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
             await page.click("一覧");
             await page.click("設定");
-            await page.click("オフラインで使う");
+            await prepareOffline(page);
             await savedSchedule(page);
             await page.setOffline(true);
             await server.stop();
@@ -972,7 +978,7 @@ test("offline all tasks shows only the saved week without requests", {
             await page.click("一覧");
             await until("online dates ready", () => page.evaluate("Boolean(document.querySelector('.date-pill[title]:not(:disabled)'))"));
             await page.click("設定");
-            await page.click("オフラインで使う");
+            await prepareOffline(page);
             await savedSchedule(page);
         });
         await server.stop();
@@ -1432,7 +1438,7 @@ test("offline rho shows the saved week without server reads", {
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
             await page.click("一覧");
             await page.click("設定");
-            await page.click("オフラインで使う");
+            await prepareOffline(page);
             await savedSchedule(page);
         });
         const expectedBeforeCompletion = "= (1.00 + 0.00) / (1.00 + 0.00 + 23 + 0/60) = 0.04, Lq = 0.0";
