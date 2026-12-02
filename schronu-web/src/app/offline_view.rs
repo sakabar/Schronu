@@ -1,6 +1,7 @@
 use super::carry_lock_view::{CarryLockBar, CarryLockViewModel};
 use super::component::{BufferPanel, DisplayTimezone, NavigationTabs, OfflineMenuAction};
 use super::component_models::{browser_monotonic_now_ms, browser_now_epoch_ms};
+use super::component_runtime::load_date_input_text;
 use super::load_view::LoadView;
 use super::long_press_browser::BrowserLongPressScheduler;
 use super::long_press_controller::LongPressSchedulerHandle;
@@ -221,7 +222,11 @@ pub(super) fn OfflineView(
                         }
                     } },
                     on_refresh: move |_| {},
-                    on_select_date: move |date| { select_date.call((date, String::new())); switch_tab.call(ActiveTab::List); },
+                    on_select_date: move |date: String| {
+                        let input = load_date_input_text(&date, state.bundle.days.contains_key(&date));
+                        select_date.call((date, input));
+                        switch_tab.call(ActiveTab::List);
+                    },
                 }
             }
             NavigationTabs { active_tab, create_disabled: true,

@@ -1194,23 +1194,70 @@ fn 負荷取得は14日帯と28日繰返負荷を同時に置換する() {
 }
 
 #[test]
-fn 負荷日付は一覧tabへ移動して対象日を取得する() {
+fn 負荷日付は対象日の一覧を開きボタンの範囲外なら日付欄に表示する() {
     let storage = MemoryStorage::default();
-    let (mut state, _) = initialize_client(&storage, 1_000);
-    state.switch_tab(ActiveTab::Load);
-
-    let effect = reduce_component_action_at(
-        &mut state,
+    let mut orchestrator = ComponentOrchestrator::new();
+    let ClientEffect::Bootstrap { request_id } = orchestrator.mount(&storage, 1_000) else {
+        panic!("mount must request bootstrap");
+    };
+    orchestrator.apply_response(
         &storage,
-        1_000,
-        ComponentAction::SelectLoadDate("2026-09-29".to_owned()),
+        ClientResponse::Bootstrap {
+            request_id,
+            result: Ok(load_snapshot(1_000)),
+        },
     );
+    orchestrator.edit_task_name_filter(&storage, "検索条件".to_owned());
 
-    assert_eq!(state.active_tab(), ActiveTab::List);
-    assert!(matches!(
-        effect,
-        ClientEffect::ListTasks { request, .. } if request.logical_date == "2026-09-29"
-    ));
+    for (date, input, selected_button) in [
+        ("2026-10-05", "2026/10/5", None),
+        ("2026-10-04", "", Some("2026-10-04")),
+    ] {
+        orchestrator.action(&storage, 1_000, ComponentAction::SwitchTab(ActiveTab::Load));
+        let effect = orchestrator.action(
+            &storage,
+            1_000,
+            ComponentAction::SelectLoadDate(date.to_owned()),
+        );
+        let ClientEffect::ListTasks {
+            request_id,
+            request,
+        } = effect
+        else {
+            panic!("load date must request the scheduled list");
+        };
+        assert_eq!(request.logical_date, date);
+        assert_eq!(orchestrator.state().unwrap().active_tab(), ActiveTab::List);
+        assert_eq!(orchestrator.task_name_filter(), "検索条件");
+        assert_eq!(orchestrator.date_input().text(), input);
+        assert_eq!(
+            orchestrator
+                .date_button_models()
+                .iter()
+                .find(|button| button.selected)
+                .map(|button| button.logical_date.as_str()),
+            selected_button,
+        );
+
+        orchestrator.apply_response(
+            &storage,
+            ClientResponse::ListTasks {
+                request_id,
+                requested_date: request.logical_date,
+                result: Ok(WebSuccess {
+                    snapshot: load_snapshot(1_000),
+                    data: Vec::new(),
+                }),
+            },
+        );
+        let mut restored = ComponentOrchestrator::new();
+        restored.mount(&storage, 1_000);
+        assert_eq!(
+            restored.state().unwrap().selected_logical_date(),
+            Some(date)
+        );
+        assert_eq!(restored.date_input().text(), input);
+    }
 }
 
 #[test]

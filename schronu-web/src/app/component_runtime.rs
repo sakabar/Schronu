@@ -68,6 +68,16 @@ pub(crate) fn component_action_from_date_input(
         .map(ComponentAction::SelectDate)
 }
 
+pub(super) fn load_date_input_text(logical_date: &str, has_date_button: bool) -> String {
+    if has_date_button {
+        return String::new();
+    }
+    logical_date
+        .parse::<chrono::NaiveDate>()
+        .map(|day| day.format("%Y/%-m/%-d").to_string())
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 pub(crate) fn component_action_from_date_button(
     date_input: &mut DateInputState,
@@ -423,10 +433,19 @@ impl ComponentOrchestrator {
             self.date_input.edit(day.format("%Y/%-m/%-d").to_string());
         }
         let should_persist = !matches!(action, ComponentAction::Tick { .. });
+        let selecting_load_date = matches!(action, ComponentAction::SelectLoadDate(_));
         let Some(state) = self.state.as_mut() else {
             return ClientEffect::None;
         };
         let effect = reduce_component_action_at(state, storage, monotonic_now_ms, action);
+        if let (true, ClientEffect::ListTasks { request, .. }) = (selecting_load_date, &effect) {
+            let has_date_button = state
+                .date_buttons()
+                .iter()
+                .any(|button| button.logical_date == request.logical_date);
+            self.date_input
+                .edit(load_date_input_text(&request.logical_date, has_date_button));
+        }
         if matches!(
             &effect,
             ClientEffect::Bootstrap { .. }
