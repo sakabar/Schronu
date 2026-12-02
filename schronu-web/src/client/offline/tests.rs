@@ -200,13 +200,30 @@ fn リンク情報のない旧形式から計測と未送信記録を復元す�
         .bundle
         .task_links
         .insert(TASK.into(), "https://example.com/task".into());
+    state.bundle.obsidian_search_uris.insert(
+        TASK.into(),
+        format!("obsidian://search?vault=Work&query={TASK}"),
+    );
     let mut json = serde_json::to_value(&state).unwrap();
     let restored: OfflineState = serde_json::from_value(json.clone()).unwrap();
     assert_eq!(restored.bundle.task_links, state.bundle.task_links);
+    assert_eq!(
+        restored.bundle.obsidian_search_uris,
+        state.bundle.obsidian_search_uris
+    );
+
+    json["bundle"]
+        .as_object_mut()
+        .unwrap()
+        .remove("obsidian_search_uris");
+    let restored: OfflineState = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(restored.bundle.task_links, state.bundle.task_links);
+    assert!(restored.bundle.obsidian_search_uris.is_empty());
 
     json["bundle"].as_object_mut().unwrap().remove("task_links");
     let restored: OfflineState = serde_json::from_value(json).unwrap();
     assert!(restored.bundle.task_links.is_empty());
+    assert!(restored.bundle.obsidian_search_uris.is_empty());
     assert_eq!(restored.sessions, state.sessions);
     assert_eq!(restored.pending, state.pending);
 }
@@ -271,6 +288,7 @@ fn sample() -> OfflineState {
             splittable_task_ids: BTreeSet::from([TASK.into()]),
             project_names: BTreeMap::new(),
             task_links: BTreeMap::new(),
+            obsidian_search_uris: BTreeMap::new(),
             handoff_children: BTreeMap::new(),
         },
         vec![],

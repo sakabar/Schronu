@@ -1,5 +1,5 @@
 use super::component_runtime::{ComponentAction, ComponentOrchestrator};
-use super::obsidian::{open_obsidian, refresh_requests, supports_obsidian};
+use super::obsidian::{open_obsidian, open_offline_obsidian, refresh_requests, supports_obsidian};
 use super::session_links::SessionLinks;
 use super::session_view::{SessionAction, SessionView};
 use super::view_test_support::{dispatch_click, rebuild_with_click_listeners};
@@ -8,7 +8,7 @@ use crate::client::view_projection::project_session_cards;
 use crate::client::work_sessions::{KeyValueStorage, StorageError, WORK_SESSIONS_STORAGE_KEY};
 use dioxus::prelude::*;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 const START: i64 = 1_800_000_000_000;
@@ -45,6 +45,34 @@ fn storage() -> Storage {
             .to_string(),
         )])),
         ..Storage::default()
+    }
+}
+
+#[test]
+fn オフラインは対象セッションの保存済み検索uriだけを同期起動する() {
+    let state = load_client_state(&storage(), START).unwrap();
+    let uris = BTreeMap::from([(TASK.into(), URI.into())]);
+    let result = open_offline_obsidian(state.sessions(), &uris, true, false, TASK, |uri| {
+        assert_eq!(uri, URI);
+        Err("起動エラー".into())
+    });
+    assert_eq!(result, Some(Err("起動エラー".into())));
+
+    let empty = BTreeMap::new();
+    let invalid = BTreeMap::from([(TASK.into(), "https://example.com".into())]);
+    for (sessions, uris, supported, busy) in [
+        (state.sessions(), &uris, false, false),
+        (state.sessions(), &uris, true, true),
+        (&[][..], &uris, true, false),
+        (state.sessions(), &empty, true, false),
+        (state.sessions(), &invalid, true, false),
+    ] {
+        assert_eq!(
+            open_offline_obsidian(sessions, uris, supported, busy, TASK, |_| panic!(
+                "起動不可"
+            )),
+            None
+        );
     }
 }
 

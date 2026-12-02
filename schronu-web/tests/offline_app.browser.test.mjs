@@ -82,7 +82,7 @@ async function isolatedServer(work, actualSeconds = 0, estimatedSeconds = 3600, 
 }
 
 // Each call starts a completely new browser process against the same test-owned profile.
-async function withBrowser(profile, url, timezoneId, visit, { offlineAtStartup = false } = {}) {
+async function withBrowser(profile, url, timezoneId, visit, { offlineAtStartup = false, macTouchPoints } = {}) {
     const portFile = join(profile, "DevToolsActivePort");
     await rm(portFile, { force: true });
     const browser = spawn(chrome, [
@@ -227,6 +227,14 @@ async function withBrowser(profile, url, timezoneId, visit, { offlineAtStartup =
         await command("Network.enable");
         await command("Emulation.setTimezoneOverride", { timezoneId });
         await page.setViewport(412);
+        if (macTouchPoints !== undefined) {
+            await command("Page.addScriptToEvaluateOnNewDocument", {
+                source: `Object.defineProperties(navigator, {
+                    platform: { value: "MacIntel" },
+                    maxTouchPoints: { value: ${JSON.stringify(macTouchPoints)} },
+                });`,
+            });
+        }
         if (offlineAtStartup) await page.setOffline(true);
         await command("Page.navigate", { url });
         await visit(page);
@@ -446,6 +454,43 @@ test("offline session opens a saved URL while locked after a cold restart", {
             await page.showPending(0);
             assert.equal(page.apiRequestCount(), calls);
         }, { offlineAtStartup: true });
+    } finally {
+        try { await server?.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }
+    }
+});
+
+test("offline Obsidian shortcut survives restart on Mac and stays hidden on iPad", {
+    skip: !(chrome && serverBinary), timeout: 120_000,
+}, async () => {
+    const work = await mkdtemp(join(tmpdir(), "schronu-offline-obsidian-"));
+    const profile = join(work, "profile");
+    let server;
+    try {
+        server = await isolatedServer(work);
+        await server.start();
+        await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await page.click("一覧");
+            await page.click("設定");
+            await prepareOffline(page);
+        });
+        await server.stop();
+        await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await savedSchedule(page);
+            await selectSavedTaskDate(page);
+            await page.click(taskName + ": セッションに追加");
+            await page.show("記録して完了");
+            await page.click("持ち歩きロック");
+            await page.show("操作ロック中");
+            await until("saved Obsidian shortcut while locked", () => page.evaluate(
+                "Boolean(document.querySelector('.session-obsidian-shortcut:not(:disabled)'))"
+            ));
+            assert.equal(page.apiRequestCount(), 0);
+        }, { offlineAtStartup: true, macTouchPoints: 0 });
+        await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await page.show("操作ロック中");
+            assert.equal(await page.evaluate("document.querySelector('.session-obsidian-shortcut')"), null);
+            assert.equal(page.apiRequestCount(), 0);
+        }, { offlineAtStartup: true, macTouchPoints: 5 });
     } finally {
         try { await server?.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }
     }

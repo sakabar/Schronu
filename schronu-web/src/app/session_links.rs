@@ -1,5 +1,20 @@
 use schronu_shared::task_name::is_http_task_link;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use uuid::Uuid;
+
+pub(super) fn is_obsidian_search_uri(uri: &str) -> bool {
+    uri.starts_with("obsidian://search?vault=")
+}
+
+pub(super) fn saved_session_uri<'a>(
+    uris: &'a BTreeMap<String, String>,
+    id: &str,
+) -> Option<&'a str> {
+    let id = Uuid::parse_str(id).ok()?;
+    let mut buffer = Uuid::encode_buffer();
+    let key: &str = id.hyphenated().encode_lower(&mut buffer);
+    uris.get(key).map(String::as_str)
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum LinkStatus {
@@ -83,7 +98,7 @@ impl SessionLinks {
             Ok(Some(url))
                 if match self.target {
                     LinkTarget::Web => is_http_task_link(&url),
-                    LinkTarget::Obsidian => url.starts_with("obsidian://search?vault="),
+                    LinkTarget::Obsidian => is_obsidian_search_uri(&url),
                 } =>
             {
                 LinkStatus::Available(url)

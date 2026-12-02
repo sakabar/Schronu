@@ -12,6 +12,7 @@ use crate::adapter::gateway::task_repository::ReceiptStatus;
 use crate::adapter::gateway::task_repository::TaskRepository;
 use crate::application::daily_capacity::try_logical_date;
 use crate::application::interface::TaskRepositoryTrait;
+use crate::application::obsidian_search::make_obsidian_root_task_search_url_with_vault;
 use crate::application::schedule_use_case::{get_schedule, scheduled_logical_dates};
 use crate::application::task_link::resolve_task_link;
 use crate::application::task_use_case::AddActualWorkInput;
@@ -34,6 +35,7 @@ pub struct OfflineBundleDto {
     pub splittable_task_ids: BTreeSet<String>,
     pub project_names: BTreeMap<String, String>,
     pub task_links: BTreeMap<String, String>,
+    pub obsidian_search_uris: BTreeMap<String, String>,
     /// Saved parents that can receive a handoff, including their off-screen unfinished children.
     pub handoff_children: BTreeMap<String, BTreeSet<String>>,
 }
@@ -117,6 +119,7 @@ impl WebService {
         now: DateTime<Local>,
         active_task_ids: &[Uuid],
     ) -> Result<OfflineBundleDto, WebReadError> {
+        let vault_name = self.config.obsidian_vault_name.clone();
         self.run_at(now, |repository, free_time_manager, offset| {
             // A single schedule under the read lock backs both horizons and every date.
             let mut schedule = get_schedule(repository).map_err(WebReadCoreError::Application)?;
@@ -171,10 +174,11 @@ impl WebService {
                 splittable_task_ids: BTreeSet::new(),
                 project_names: BTreeMap::new(),
                 task_links: BTreeMap::new(),
+                obsidian_search_uris: BTreeMap::new(),
                 handoff_children: BTreeMap::new(),
             };
             bundle
-                .collect_task_metadata(repository, active_task_ids)
+                .collect_task_metadata(repository, active_task_ids, &vault_name)
                 .map_err(|error| {
                     WebReadCoreError::Application(ApplicationError::TaskTree(error))
                 })?;
@@ -228,6 +232,7 @@ impl OfflineBundleDto {
         &mut self,
         repository: &TaskRepository,
         active_task_ids: &[Uuid],
+        vault_name: &str,
     ) -> Result<(), TaskTreeError> {
         let saved_ids: BTreeSet<_> = self
             .days
@@ -251,6 +256,10 @@ impl OfflineBundleDto {
                 if let Some(url) = resolve_task_link(&task)?.filter(|url| is_http_task_link(url)) {
                     self.task_links.insert(id.clone(), url);
                 }
+                self.obsidian_search_uris.insert(
+                    id.clone(),
+                    make_obsidian_root_task_search_url_with_vault(&task, vault_name)?,
+                );
             }
             // Completing a child of a repetition template creates its next occurrence.
             if task.get_status()? != Status::Done && !task.is_repeating_task()? {

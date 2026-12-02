@@ -496,7 +496,8 @@ fn resolve_external_request(
                 )
                 .map(ResolvedExternalRequest::ObsidianUrl)
             })
-            .transpose(),
+            .transpose()
+            .map_err(ApplicationError::TaskTree),
     }
 }
 

@@ -381,10 +381,7 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
                             super::super::obsidian::browser_supports_obsidian(),
                             client.server_effect_in_flight(),
                             &task_id,
-                            |uri| {
-                                let browser = web_sys::window().ok_or_else(|| "browserを利用できません。".to_owned())?;
-                                browser.location().assign(uri).map_err(|_| "Obsidianを開けませんでした。ブラウザの設定を確認して再試行してください。".to_owned())
-                            },
+                            super::super::obsidian::launch_obsidian_uri,
                         )
                     },
                     timer_shortcut_supported: timer_shortcut_supported(),

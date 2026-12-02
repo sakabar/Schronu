@@ -109,6 +109,7 @@ impl<C: Clock> WebOperations for EnvironmentWebOperations<C> {
             splittable_task_ids: bundle.splittable_task_ids,
             project_names: bundle.project_names,
             task_links: bundle.task_links,
+            obsidian_search_uris: bundle.obsidian_search_uris,
             handoff_children: bundle.handoff_children,
         })
     }
@@ -824,6 +825,7 @@ mod tests {
             serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
         assert_eq!(restored.rho_days.len(), 7);
         assert_eq!(restored.rho_days, saved.rho_days);
+        assert_eq!(restored.obsidian_search_uris, saved.obsidian_search_uris);
         let request = OfflineOperation {
             operation_id: uuid::Uuid::new_v4().to_string(),
             task_id: task_id.clone(),
@@ -851,6 +853,10 @@ mod tests {
         assert_eq!(
             updated.task_links,
             BTreeMap::from([(active_id.to_string(), active_url.to_owned())])
+        );
+        assert_eq!(
+            updated.obsidian_search_uris[&active_id.to_string()],
+            format!("obsidian://search?vault=Obsidian-Work&query={active_id}")
         );
         let row = updated
             .days

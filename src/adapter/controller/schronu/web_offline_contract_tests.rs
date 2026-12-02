@@ -83,7 +83,9 @@ fn 保存した実タスクと計測中タスクのリンクをオンライン�
     }
     repository.save().unwrap();
 
-    let mut service = WebService::new(fixture.storage.clone(), fixture.config());
+    let mut config = fixture.config();
+    config.obsidian_vault_name = "検証 & Work=Notes".into();
+    let mut service = WebService::new(fixture.storage.clone(), config);
     let bundle = service
         .prepare_offline_at(now, &[active, active, Uuid::new_v4()])
         .unwrap();
@@ -104,6 +106,19 @@ fn 保存した実タスクと計測中タスクのリンクをオンライン�
             (child.to_string(), "https://example.com/parent".into()),
             (own_link.to_string(), "http://example.com/child".into()),
             (active.to_string(), "https://example.com/active".into()),
+        ])
+    );
+    let search_uri = |root| {
+        format!("obsidian://search?vault=%E6%A4%9C%E8%A8%BC%20%26%20Work%3DNotes&query={root}")
+    };
+    assert_eq!(
+        bundle.obsidian_search_uris,
+        std::collections::BTreeMap::from([
+            (parent.to_string(), search_uri(parent)),
+            (child.to_string(), search_uri(parent)),
+            (own_link.to_string(), search_uri(parent)),
+            (no_link.to_string(), search_uri(no_link)),
+            (active.to_string(), search_uri(active)),
         ])
     );
 }

@@ -341,6 +341,7 @@ mod tests {
             splittable_task_ids: BTreeSet::new(),
             project_names: BTreeMap::new(),
             task_links: BTreeMap::new(),
+            obsidian_search_uris: BTreeMap::new(),
             handoff_children: BTreeMap::new(),
             load: LoadData {
                 repetition_skip_sources: Vec::new(),
