@@ -25,7 +25,7 @@ clientはCLI command文字列を生成・submitせず、型付きserver function
 
 Webのタスク名・プロジェクト名・繰返名は、CLIの保存先directory名生成と共有する規則で、小文字の最初の`http`から行末までを表示時に除去する。除去した場合だけ末尾の空白を整え、空白だけになる場合は「(タスク名なし)」を表示する。確認文とARIA labelも同じ表示名を使う。保存名、入力値、検索・並び順、通信payload、リンク先は元の名前を保持する。
 
-session cardのtask名はURLを確認できた場合だけ読み取り専用の「開」操作とする。`resolve_task_link(task_id)`はworkerを通じてtaskと親をたどり、CLIと共有する抽出規則で最初のURLを`Option<String>`として返す。clientは表示中のsessionごとにURLの有無を確認し、確認中、URLなし、取得errorではtask名を通常の文字にして「↗」を出さない。取得errorは元画面へ表示し、session tabへの再進入時に全sessionのURLを再確認する。session削除後の遅延応答は破棄する。URL確認済みのtask名をclickしたら保持したHTTP(S) URLを新tabで直接開き、空tabを先に作らない。popup拒否は元画面へ表示し、session、snapshotを変更しない。持ち歩きロックはこの読み取り操作を遮断しない。
+session cardのtask名はURLを確認できた場合だけ読み取り専用の「開」操作とする。`resolve_task_link(task_id)`はworkerを通じてtaskと親をたどり、CLIと共有する抽出規則で最初のURLを`Option<String>`として返す。clientは表示中のsessionごとにURLの有無を確認し、確認中、URLなし、取得errorではtask名を通常の文字にして「↗」を出さない。取得errorは元画面へ表示し、session tabへの再進入時に全sessionのURLを再確認する。session削除後の遅延応答は破棄する。URL確認済みのtask名をclickしたら保持したHTTP(S) URLを新tabで直接開き、空tabを先に作らない。popup拒否は元画面へ表示し、session、snapshotを変更しない。持ち歩きロックはこの読み取り操作を遮断しない。オフラインでは`OfflineBundle.task_links`を参照し、同じ新規タブ起動処理とエラー表示を使う。旧形式でURLが省略されているときは空のmapとして読み込む。
 
 ## 3. Data contracts
 
@@ -892,6 +892,8 @@ SSR初期HTMLとbrowser側のhydration前表示は、同じ非blockingな復元s
 オフラインの余裕時間には、完了した実タスクについて、基準のbufferから差し引いた作業秒数から、そのタスクの反映済み計測秒数を引いた正の差分を加える。完了前の実績記録・分割による計測秒数も含める。完了状態と操作ごとの計測秒数を端末に保存し、送信確認後も予定の再取得までは補正を維持する。再取得時は新しい基準値と作業秒数を使い、未送信操作だけを反映する。競合の破棄では対象操作の補正を除く。基準の作業秒数を持たない旧データでは、再取得まで完了による差分を加えない。
 
 `prepare_offline` は1回のrepository lockと同一scheduleから、日本時間06:00区切りの連続7日の予定、日別14日・繰返28日の負荷、分割可能なタスクID、保存対象の親ごとの未完了の直接の子IDを返す。子は期間外も含めてツリーから取得し、完了時に次回を生成する繰返の親は引き継ぎ候補から除く。通常画面の「一覧」の設定から準備する。Service Workerは同一ビルドのHTMLとJS・WASM・CSSをCache Storageへ格納する。IndexedDBで準備済みcacheと作業状態を確定してからオフライン画面を表示する。
+
+`prepare_offline`の要求には計測中のタスクIDを任意で含める。同じread lock内で、7日分の実タスクと有効な計測中のタスクについて、タスク自身から親へ順に既存の規則でURLを解決する。HTTP(S) URLが得られたタスクだけを`task_links`に含め、準備時と同期後の再取得時にIndexedDBへ保存する。
 
 同じ応答の `buffer_work_seconds_by_task` は、基準のbufferで差し引いた論理日の作業秒数を実タスクIDごとに合算する。翌日以降の配賦と繰返の見込み回は含めない。
 

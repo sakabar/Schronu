@@ -16,10 +16,15 @@ use dioxus::fullstack::axum::Extension;
 pub type WebOperationResult<T> = Result<T, WebError>;
 
 #[server(endpoint = "web_prepare_offline")]
-pub async fn prepare_offline() -> Result<WebOperationResult<OfflineBundle>, ServerFnError> {
+pub async fn prepare_offline(
+    active_task_ids: Option<Vec<String>>,
+) -> Result<WebOperationResult<OfflineBundle>, ServerFnError> {
     #[cfg(feature = "server")]
     {
-        Ok(extract_worker().await?.prepare_offline().await)
+        Ok(extract_worker()
+            .await?
+            .prepare_offline(active_task_ids.unwrap_or_default())
+            .await)
     }
     #[cfg(not(feature = "server"))]
     unreachable!("server function body only runs on the server")

@@ -1,6 +1,6 @@
 use crate::application::interface::TaskRepositoryTrait;
 use crate::application::task_use_case::ApplicationError;
-use crate::entity::task::TaskHandle;
+use crate::entity::task::{TaskHandle, TaskTreeError};
 use percent_encoding::{percent_encode, AsciiSet, CONTROLS};
 use url::Url;
 use uuid::Uuid;
@@ -15,17 +15,17 @@ pub(crate) fn resolve_task_link_by_id(
         .get_by_id(task_id)
         .map_err(ApplicationError::TaskTree)?
         .ok_or(ApplicationError::TaskNotFound(task_id))?;
-    resolve_task_link(&task)
+    resolve_task_link(&task).map_err(ApplicationError::TaskTree)
 }
 
-pub(crate) fn resolve_task_link(task: &TaskHandle) -> Result<Option<String>, ApplicationError> {
+pub(crate) fn resolve_task_link(task: &TaskHandle) -> Result<Option<String>, TaskTreeError> {
     let mut task_opt = Some(task.clone());
     while let Some(task) = task_opt {
-        let name = task.get_name().map_err(ApplicationError::TaskTree)?;
+        let name = task.get_name()?;
         if let Some(url) = extract_url(&name) {
             return Ok(Some(url));
         }
-        task_opt = task.parent().map_err(ApplicationError::TaskTree)?;
+        task_opt = task.parent()?;
     }
     Ok(None)
 }

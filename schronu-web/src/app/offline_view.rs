@@ -4,6 +4,7 @@ use super::component_models::{browser_monotonic_now_ms, browser_now_epoch_ms};
 use super::load_view::LoadView;
 use super::long_press_browser::BrowserLongPressScheduler;
 use super::long_press_controller::LongPressSchedulerHandle;
+use super::session_links::open_session_link;
 use super::session_view::{OfflineSessionDetails, SessionAction, SessionActionKind, SessionView};
 use super::task_name::display_task_name;
 use super::timer_shortcut::{
@@ -20,8 +21,10 @@ use crate::client::work_sessions::BrowserLocalStorage;
 use crate::OfflineOperationKind;
 use chrono::NaiveDate;
 use dioxus::prelude::*;
-use std::collections::HashMap;
+use schronu_shared::task_name::is_http_task_link;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use uuid::Uuid;
 
 mod schedule;
 use schedule::Schedule;
@@ -244,13 +247,18 @@ fn Sessions(
     let epoch = now();
     let timer_supported = use_hook(browser_supports_timer_shortcut);
     let timer_state = state.clone();
+    let mut open_link_error = use_signal(|| None::<&'static str>);
     let date = &state.bundle.snapshot.logical_date;
     let mut details = HashMap::new();
+    let mut linkable_task_ids = HashSet::new();
     let cards = state
         .sessions
         .iter()
         .map(|session| {
             let id = &session.task_id;
+            if saved_task_link(&state, id).is_some() {
+                linkable_task_ids.insert(id.clone());
+            }
             let timing = session_timing(
                 session.started_at_epoch_ms,
                 session.estimated_work_seconds_at_start,
@@ -282,9 +290,18 @@ fn Sessions(
         format!("{date}の推定")
     };
     rsx! {
+        if let Some(error) = open_link_error() {
+            section { class: "error", role: "alert", p { "{error}" } }
+        }
         BufferPanel { value: Some(state.display_buffer_seconds(epoch)), estimate_basis: Some(estimate_basis) }
         SessionView {
             sessions: cards, offline_sessions: details, global_blocked: blocked, mutations_locked: blocked,
+            linkable_task_ids,
+            on_open_link: move |id: String| {
+                if let Some(url) = saved_task_link(&state, &id) {
+                    open_link_error.set(open_session_link(url).err());
+                }
+            },
             timer_shortcut_supported: timer_supported,
             on_open_timer: move |id: String| {
                 open_offline_timer(&timer_state, &id, browser_now_epoch_ms(), browser_supports_timer_shortcut(),
@@ -305,6 +322,18 @@ fn Sessions(
             },
         }
     }
+}
+
+fn saved_task_link<'a>(state: &'a OfflineState, id: &str) -> Option<&'a str> {
+    let id = Uuid::parse_str(id).ok()?;
+    let mut buffer = Uuid::encode_buffer();
+    let key: &str = id.hyphenated().encode_lower(&mut buffer);
+    state
+        .bundle
+        .task_links
+        .get(key)
+        .map(String::as_str)
+        .filter(|url| is_http_task_link(url))
 }
 
 #[component]

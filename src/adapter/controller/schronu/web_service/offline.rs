@@ -13,12 +13,14 @@ use crate::adapter::gateway::task_repository::TaskRepository;
 use crate::application::daily_capacity::try_logical_date;
 use crate::application::interface::TaskRepositoryTrait;
 use crate::application::schedule_use_case::{get_schedule, scheduled_logical_dates};
+use crate::application::task_link::resolve_task_link;
 use crate::application::task_use_case::AddActualWorkInput;
 use crate::application::task_use_case::{
     add_actual_work, get_task, ApplicationError, CompleteTaskInput, CompleteWorkSliceInput,
 };
 use crate::entity::task::{Status, TaskTreeError};
 use chrono::{DateTime, Local};
+use schronu_shared::task_name::is_http_task_link;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
@@ -31,6 +33,7 @@ pub struct OfflineBundleDto {
     pub rho_days: BTreeMap<chrono::NaiveDate, schronu_shared::rho::RhoHistory>,
     pub splittable_task_ids: BTreeSet<String>,
     pub project_names: BTreeMap<String, String>,
+    pub task_links: BTreeMap<String, String>,
     /// Saved parents that can receive a handoff, including their off-screen unfinished children.
     pub handoff_children: BTreeMap<String, BTreeSet<String>>,
 }
@@ -112,6 +115,7 @@ impl WebService {
     pub fn prepare_offline_at(
         &mut self,
         now: DateTime<Local>,
+        active_task_ids: &[Uuid],
     ) -> Result<OfflineBundleDto, WebReadError> {
         self.run_at(now, |repository, free_time_manager, offset| {
             // A single schedule under the read lock backs both horizons and every date.
@@ -166,11 +170,14 @@ impl WebService {
                 load,
                 splittable_task_ids: BTreeSet::new(),
                 project_names: BTreeMap::new(),
+                task_links: BTreeMap::new(),
                 handoff_children: BTreeMap::new(),
             };
-            bundle.collect_task_metadata(repository).map_err(|error| {
-                WebReadCoreError::Application(ApplicationError::TaskTree(error))
-            })?;
+            bundle
+                .collect_task_metadata(repository, active_task_ids)
+                .map_err(|error| {
+                    WebReadCoreError::Application(ApplicationError::TaskTree(error))
+                })?;
             Ok(bundle)
         })
     }
@@ -217,25 +224,37 @@ impl WebService {
 }
 
 impl OfflineBundleDto {
-    fn collect_task_metadata(&mut self, repository: &TaskRepository) -> Result<(), TaskTreeError> {
+    fn collect_task_metadata(
+        &mut self,
+        repository: &TaskRepository,
+        active_task_ids: &[Uuid],
+    ) -> Result<(), TaskTreeError> {
         let saved_ids: BTreeSet<_> = self
             .days
             .values()
             .flatten()
             .filter_map(|row| row.task.task_id.as_deref())
             .collect();
+        let active_ids: BTreeSet<_> = active_task_ids.iter().copied().collect();
         // Already running browser sessions may be outside the downloaded dates.
         let mut pending: Vec<_> = repository.get_all_projects().into_iter().cloned().collect();
         while let Some(task) = pending.pop() {
             let children = task.get_children()?;
-            let id = task.get_id()?.to_string();
-            if saved_ids.contains(id.as_str()) {
+            let task_id = task.get_id()?;
+            let id = task_id.to_string();
+            let saved = saved_ids.contains(id.as_str());
+            if saved {
                 self.project_names
                     .insert(id.clone(), task.root()?.get_name()?);
             }
+            if saved || active_ids.contains(&task_id) {
+                if let Some(url) = resolve_task_link(&task)?.filter(|url| is_http_task_link(url)) {
+                    self.task_links.insert(id.clone(), url);
+                }
+            }
             // Completing a child of a repetition template creates its next occurrence.
             if task.get_status()? != Status::Done && !task.is_repeating_task()? {
-                if saved_ids.contains(id.as_str()) {
+                if saved {
                     let mut unfinished = BTreeSet::new();
                     for child in &children {
                         if child.get_status()? != Status::Done {

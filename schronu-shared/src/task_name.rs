@@ -1,5 +1,9 @@
 use std::borrow::Cow;
 
+pub fn is_http_task_link(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
 /// Removes the first lowercase `http` and the rest of that line.
 ///
 /// Matches the historical CLI replacement of the first `http.*` match:

@@ -26,7 +26,7 @@ fn 保存範囲と分割可否は同じ時点のオンライン一覧と負荷�
     let now = Local.with_ymd_and_hms(2026, 9, 5, 5, 59, 59).unwrap();
     let (routine, occurrence) = fixture.seed_repetition_task(now);
     let mut service = WebService::new(fixture.storage.clone(), fixture.config());
-    let bundle = service.prepare_offline_at(now).unwrap();
+    let bundle = service.prepare_offline_at(now, &[]).unwrap();
     assert_eq!(bundle.snapshot.logical_date, "2026-09-04");
     assert_eq!(bundle.days.len(), 7);
     assert_eq!(bundle.days.last_key_value().unwrap().0, "2026-09-10");
@@ -53,12 +53,68 @@ fn 保存範囲と分割可否は同じ時点のオンライン一覧と負荷�
 }
 
 #[test]
+fn 保存した実タスクと計測中タスクのリンクをオンラインと同じ規則で解決する() {
+    let fixture = WebReadServiceFixture::new();
+    let now = Local.with_ymd_and_hms(2026, 9, 5, 12, 0, 0).unwrap();
+    let (parent, child, no_link) = fixture.seed_parent_child_and_pending_leaf(now);
+    let own_link = Uuid::new_v4();
+    let active = Uuid::new_v4();
+    let unrelated = Uuid::new_v4();
+    let mut repository = TaskRepository::new(fixture.storage.to_str().unwrap());
+    repository.reload_if_changed(now).unwrap();
+    let root = repository.get_by_id(parent).unwrap().unwrap();
+    root.set_name("親 https://example.com/parent").unwrap();
+    root.create_child(TaskAttr::with_identity(
+        "直接リンク http://example.com/child",
+        own_link,
+        now,
+    ))
+    .unwrap()
+    .set_estimated_work_seconds(600)
+    .unwrap();
+    for (id, name) in [
+        (active, "計測中 https://example.com/active"),
+        (unrelated, "期間外 https://example.com/unrelated"),
+    ] {
+        let task = TaskHandle::with_identity(name, id, now).unwrap();
+        task.set_estimated_work_seconds(600).unwrap();
+        task.set_start_time(now + Duration::days(10)).unwrap();
+        repository.start_new_project(task).unwrap();
+    }
+    repository.save().unwrap();
+
+    let mut service = WebService::new(fixture.storage.clone(), fixture.config());
+    let bundle = service
+        .prepare_offline_at(now, &[active, active, Uuid::new_v4()])
+        .unwrap();
+    let saved_ids: std::collections::BTreeSet<_> = bundle
+        .days
+        .values()
+        .flatten()
+        .filter_map(|row| row.task.task_id.as_deref())
+        .collect();
+    for id in [parent, child, own_link, no_link] {
+        assert!(saved_ids.contains(id.to_string().as_str()), "{id}");
+    }
+    assert!(!saved_ids.contains(active.to_string().as_str()));
+    assert_eq!(
+        bundle.task_links,
+        std::collections::BTreeMap::from([
+            (parent.to_string(), "https://example.com/parent".into()),
+            (child.to_string(), "https://example.com/parent".into()),
+            (own_link.to_string(), "http://example.com/child".into()),
+            (active.to_string(), "https://example.com/active".into()),
+        ])
+    );
+}
+
+#[test]
 fn 完了前の基準値に含まれる当日の作業秒数を保存する() {
     let fixture = WebReadServiceFixture::new();
     let now = Local.with_ymd_and_hms(2026, 9, 5, 8, 0, 0).unwrap();
     let task_id = fixture.seed_task_split_by_fixed_blocker(now);
     let mut service = WebService::new(fixture.storage.clone(), fixture.config());
-    let before = service.prepare_offline_at(now).unwrap();
+    let before = service.prepare_offline_at(now, &[]).unwrap();
     let id = task_id.to_string();
     assert_eq!(
         before.days[&before.snapshot.logical_date]
@@ -81,7 +137,7 @@ fn 完了前の基準値に含まれる当日の作業秒数を保存する() {
             ),
         )
         .unwrap();
-    let after = service.prepare_offline_at(now).unwrap();
+    let after = service.prepare_offline_at(now, &[]).unwrap();
     assert!(!after.buffer_work_seconds_by_task.contains_key(&id));
     assert_eq!(
         after.snapshot.buffer_seconds - before.snapshot.buffer_seconds,
@@ -104,7 +160,7 @@ fn rho予測は実体の反復残量と翌日の見込み回を区別する() {
         .unwrap();
     repository.save().unwrap();
     let mut service = WebService::new(fixture.storage.clone(), fixture.config());
-    let bundle = service.prepare_offline_at(now).unwrap();
+    let bundle = service.prepare_offline_at(now, &[]).unwrap();
     let today = &bundle.rho_days[&now.date_naive()];
     let task = &today.tasks[&occurrence.to_string()];
     assert!(task.repetitive);
@@ -137,7 +193,7 @@ fn 引き継ぎ候補には保存した親と未完了の直接の子だけが�
     done.set_orig_status(Status::Done).unwrap();
     repository.save().unwrap();
     let mut service = WebService::new(fixture.storage.clone(), fixture.config());
-    let bundle = service.prepare_offline_at(now).unwrap();
+    let bundle = service.prepare_offline_at(now, &[]).unwrap();
     let pending_id = pending.to_string();
     assert!(
         bundle.days[&(now + Duration::days(1)).date_naive().to_string()]

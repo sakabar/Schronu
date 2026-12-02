@@ -485,7 +485,8 @@ fn resolve_external_request(
             .as_ref()
             .map(resolve_task_link)
             .transpose()
-            .map(|url| url.flatten().map(ResolvedExternalRequest::BrowserUrl)),
+            .map(|url| url.flatten().map(ResolvedExternalRequest::BrowserUrl))
+            .map_err(ApplicationError::TaskTree),
         ExternalRequest::OpenObsidianRootSearch => focused_task_opt
             .as_ref()
             .map(|focused_task| {

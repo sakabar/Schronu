@@ -188,6 +188,29 @@ fn 親子情報のない旧形式から未送信記録を復元しても親を�
     assert!(restored.start(PARENT, 200_000).is_err());
 }
 
+#[test]
+fn リンク情報のない旧形式から計測と未送信記録を復元する() {
+    let mut state = sample();
+    state.start(TASK, 0).unwrap();
+    state
+        .finish(TASK, OfflineOperationKind::Record, 60_000, "record".into())
+        .unwrap();
+    state.start(TASK, 120_000).unwrap();
+    state
+        .bundle
+        .task_links
+        .insert(TASK.into(), "https://example.com/task".into());
+    let mut json = serde_json::to_value(&state).unwrap();
+    let restored: OfflineState = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(restored.bundle.task_links, state.bundle.task_links);
+
+    json["bundle"].as_object_mut().unwrap().remove("task_links");
+    let restored: OfflineState = serde_json::from_value(json).unwrap();
+    assert!(restored.bundle.task_links.is_empty());
+    assert_eq!(restored.sessions, state.sessions);
+    assert_eq!(restored.pending, state.pending);
+}
+
 fn sample() -> OfflineState {
     let first_ms = chrono::DateTime::parse_from_rfc3339("2026-11-18T04:00:00+09:00")
         .unwrap()
@@ -247,6 +270,7 @@ fn sample() -> OfflineState {
             load,
             splittable_task_ids: BTreeSet::from([TASK.into()]),
             project_names: BTreeMap::new(),
+            task_links: BTreeMap::new(),
             handoff_children: BTreeMap::new(),
         },
         vec![],
