@@ -13,7 +13,10 @@ use tokio::sync::oneshot;
 const WEB_WORKER_STACK_SIZE_BYTES: usize = 32 * 1024 * 1024;
 
 pub trait WebOperations: 'static {
-    fn prepare_offline(&mut self) -> Result<OfflineBundle, WebError> {
+    fn prepare_offline(
+        &mut self,
+        _active_task_ids: Vec<String>,
+    ) -> Result<OfflineBundle, WebError> {
         Err(unavailable_error())
     }
     fn sync_offline_operation(&mut self, _request: OfflineOperation) -> Result<(), WebError> {
@@ -84,6 +87,7 @@ pub struct WebWorkerHandle {
 
 enum WebWorkerCommand {
     PrepareOffline {
+        active_task_ids: Vec<String>,
         response: oneshot::Sender<Result<OfflineBundle, WebError>>,
     },
     SyncOffline {
@@ -151,10 +155,16 @@ enum WebWorkerCommand {
 }
 
 impl WebWorkerHandle {
-    pub async fn prepare_offline(&self) -> Result<OfflineBundle, WebError> {
+    pub async fn prepare_offline(
+        &self,
+        active_task_ids: Vec<String>,
+    ) -> Result<OfflineBundle, WebError> {
         let (response, receiver) = oneshot::channel();
         self.commands
-            .send(WebWorkerCommand::PrepareOffline { response })
+            .send(WebWorkerCommand::PrepareOffline {
+                active_task_ids,
+                response,
+            })
             .map_err(|_| unavailable_error())?;
         receiver.await.map_err(|_| unavailable_error())?
     }
@@ -338,8 +348,11 @@ impl WebWorkerHandle {
 fn run_worker<O: WebOperations>(mut operations: O, receiver: mpsc::Receiver<WebWorkerCommand>) {
     while let Ok(command) = receiver.recv() {
         match command {
-            WebWorkerCommand::PrepareOffline { response } => {
-                let _ = response.send(operations.prepare_offline());
+            WebWorkerCommand::PrepareOffline {
+                active_task_ids,
+                response,
+            } => {
+                let _ = response.send(operations.prepare_offline(active_task_ids));
             }
             WebWorkerCommand::SyncOffline { request, response } => {
                 let _ = response.send(operations.sync_offline_operation(request));

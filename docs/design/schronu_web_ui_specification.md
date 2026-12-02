@@ -25,7 +25,7 @@ clientはCLI command文字列を生成・submitせず、型付きserver function
 
 Webのタスク名・プロジェクト名・繰返名は、CLIの保存先directory名生成と共有する規則で、小文字の最初の`http`から行末までを表示時に除去する。除去した場合だけ末尾の空白を整え、空白だけになる場合は「(タスク名なし)」を表示する。確認文とARIA labelも同じ表示名を使う。保存名、入力値、検索・並び順、通信payload、リンク先は元の名前を保持する。
 
-session cardのtask名はURLを確認できた場合だけ読み取り専用の「開」操作とする。`resolve_task_link(task_id)`はworkerを通じてtaskと親をたどり、CLIと共有する抽出規則で最初のURLを`Option<String>`として返す。clientは表示中のsessionごとにURLの有無を確認し、確認中、URLなし、取得errorではtask名を通常の文字にして「↗」を出さない。取得errorは元画面へ表示し、session tabへの再進入時に全sessionのURLを再確認する。session削除後の遅延応答は破棄する。URL確認済みのtask名をclickしたら保持したHTTP(S) URLを新tabで直接開き、空tabを先に作らない。popup拒否は元画面へ表示し、session、snapshotを変更しない。持ち歩きロックはこの読み取り操作を遮断しない。
+session cardのtask名はURLを確認できた場合だけ読み取り専用の「開」操作とする。`resolve_task_link(task_id)`はworkerを通じてtaskと親をたどり、CLIと共有する抽出規則で最初のURLを`Option<String>`として返す。clientは表示中のsessionごとにURLの有無を確認し、確認中、URLなし、取得errorではtask名を通常の文字にして「↗」を出さない。取得errorは元画面へ表示し、session tabへの再進入時に全sessionのURLを再確認する。session削除後の遅延応答は破棄する。URL確認済みのtask名をclickしたら保持したHTTP(S) URLを新tabで直接開き、空tabを先に作らない。popup拒否は元画面へ表示し、session、snapshotを変更しない。持ち歩きロックはこの読み取り操作を遮断しない。オフラインでは`OfflineBundle.task_links`を参照し、同じ新規タブ起動処理とエラー表示を使う。旧形式でURLが省略されているときは空のmapとして読み込む。
 
 ## 3. Data contracts
 
@@ -770,10 +770,11 @@ SSR初期HTMLとbrowser側のhydration前表示は、同じ非blockingな復元s
 - 通常の起動要求では案内を追加せず、同期errorを取得できた場合だけcard内へ`role=alert`で理由を表示する。ブラウザ確認のキャンセル、未登録、実行結果は検知できない。再clickは許可し、再click・再開・削除時に一時表示を消去する。server APIと保存形式は変更せず、起動操作によるserver通信、localStorage保存、実績更新、Web計測の停止を行わない。reload時の再起動とWeb終了・解除・再開による端末タイマーの停止・更新も行わない。
 
 - Macの閲覧browserだけ時計iconの右隣へ18pxの黒曜石風Obsidian iconを持つ28px四方のbuttonを置き、「残り時間 → 時計 → Obsidian」の順に並べる。coarse pointerは44px四方とする。task名の見出しからは独立させ、iconは縮めず、進捗率と既存操作を維持する。tooltipは「Obsidianでルートタスクを検索」、ARIA labelはtask名と操作を含む。
-- 判定は`navigator.platform.startsWith("Mac") && navigator.maxTouchPoints <= 1`とし、Mac互換識別のiPad、判定不能・初期化前・Mac以外ではbuttonとlistenerを生成せず先行取得も行わない。server OSは使用せず端末情報は保存・送信しない。browser申告による推定の限界をREADMEへ記載する。
+- 判定は`navigator.platform.startsWith("Mac") && navigator.maxTouchPoints <= 1`とし、Mac互換識別のiPad、判定不能・初期化前・Mac以外ではbuttonとlistenerを生成せず、オンラインの個別取得も行わない。server OSは使用せず端末情報は保存・送信しない。browser申告による推定の限界をREADMEへ記載する。
 - `resolve_obsidian_search_uri(task_id: String)`は`WebOperationResult<String>`を返す読取endpointとし、workerとWebServiceを経てUUIDとtask存在を検証する。CLI「黒」とapplication層で共通化したroot UUID・percent encode規則を用い、設定`obsidian_vault_name`で`obsidian://search?vault=...&query=...`を返す。実repositoryの保存・current taskの変更は行わない。
-- Macでセッションtabへ進入した時とcard追加時だけ先行取得する。HTTP(S)と独立したmemory cacheを持ち、取得中・失敗時は無効化する。要求IDを照合し、削除時に破棄し、再進入で再取得する。取得失敗はcard内の`role=alert`で理由と「セッションタブを開き直してください。」を表示する。
-- click handlerもMac判定・通常通信・active tab・対象sessionの存在・取得済みURIを再確認し、同期的に`window.location.assign`を呼ぶ。持ち歩きロックと背景更新だけでは拒否しない。同期errorはcard内へ一時表示し、再click・再開・削除で消去する。成功通知は出さず、未導入・browser確認キャンセル・実行結果は検知できない。起動に伴うserver通信・localStorage保存・実績更新・計測停止を行わない。
+- オンラインのMacでセッションtabへ進入した時とcard追加時だけ先行取得する。HTTP(S)と独立したmemory cacheを持ち、取得中・失敗時は無効化する。要求IDを照合し、削除時に破棄し、再進入で再取得する。取得失敗はcard内の`role=alert`で理由と「セッションタブを開き直してください。」を表示する。
+- オフラインでは`OfflineBundle.obsidian_search_uris`のURIを使う。オフライン準備と同期後の再取得で、7日分の実タスクと計測中のタスクを対象に、同じroot UUIDと設定vaultから検索URIを生成し、端末情報を送らずに共通の保存データとして受け取る。旧データで項目が省略されていれば空のmapとして読み込み、Obsidianボタンを無効にする。
+- click handlerもMac判定・通常通信または処理中の同期・active tab・対象sessionの存在・取得済みURIを再確認し、同期的に`window.location.assign`を呼ぶ。持ち歩きロックと背景更新だけでは拒否しない。同期errorはcard内へ一時表示し、再click・再開・削除で消去する。成功通知は出さず、未導入・browser確認キャンセル・実行結果は検知できない。起動に伴うserver通信・localStorage保存・実績更新・計測停止を行わない。
 
 ### 7.3 一覧画面
 
@@ -892,6 +893,8 @@ SSR初期HTMLとbrowser側のhydration前表示は、同じ非blockingな復元s
 オフラインの余裕時間には、完了した実タスクについて、基準のbufferから差し引いた作業秒数から、そのタスクの反映済み計測秒数を引いた正の差分を加える。完了前の実績記録・分割による計測秒数も含める。完了状態と操作ごとの計測秒数を端末に保存し、送信確認後も予定の再取得までは補正を維持する。再取得時は新しい基準値と作業秒数を使い、未送信操作だけを反映する。競合の破棄では対象操作の補正を除く。基準の作業秒数を持たない旧データでは、再取得まで完了による差分を加えない。
 
 `prepare_offline` は1回のrepository lockと同一scheduleから、日本時間06:00区切りの連続7日の予定、日別14日・繰返28日の負荷、分割可能なタスクID、保存対象の親ごとの未完了の直接の子IDを返す。子は期間外も含めてツリーから取得し、完了時に次回を生成する繰返の親は引き継ぎ候補から除く。通常画面の「一覧」の設定から準備する。Service Workerは同一ビルドのHTMLとJS・WASM・CSSをCache Storageへ格納する。IndexedDBで準備済みcacheと作業状態を確定してからオフライン画面を表示する。
+
+`prepare_offline`の要求には計測中のタスクIDを任意で含める。同じread lock内で、7日分の実タスクと有効な計測中のタスクについて、タスク自身から親へ順に既存の規則でURLを解決する。HTTP(S) URLが得られたタスクだけを`task_links`に含め、準備時と同期後の再取得時にIndexedDBへ保存する。
 
 同じ応答の `buffer_work_seconds_by_task` は、基準のbufferで差し引いた論理日の作業秒数を実タスクIDごとに合算する。翌日以降の配賦と繰返の見込み回は含めない。
 
@@ -1052,9 +1055,10 @@ server操作ごとに`operation_now`は1回だけ取得し、経過秒算出、�
 
 ### 11.6 Obsidian操作の回帰検証
 
-- Macだけで表示・先行取得・起動し、Mac互換識別のiPad、iPhone、Windows、Linux、判定不能では全て行わないことを確認する。
+- Macだけで表示・オンラインの個別取得・起動を行い、Mac互換識別のiPad、iPhone、Windows、Linux、判定不能では各操作を行わないことを確認する。
 - endpointから実serviceまで、不正UUIDと不存在を区別し、root・子・孫で同じUUIDと設定vaultを使い、特殊文字をencodeし、保存しないことを確認する。
 - 取得中・失敗・再取得、削除後と旧要求の遅延応答、ロック中・背景更新中の起動、通常通信中の拒否、同期errorの消去を製品handlerとcardのclick経路で確認する。
+- オフラインのMacでは保存範囲のカードのボタンが再読み込み後と持ち歩きロック中も使え、非対応端末では非表示になることを確認する。保存済みURIは共通の起動処理へ同期的に渡す。
 - 320px幅、390×844px、desktop、長いtask名、複数sessionで非重複と既存6操作の表示を確認する。実Macで外部起動と復帰後の計測継続を確認する。
 
 

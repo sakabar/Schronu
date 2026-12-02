@@ -27,14 +27,14 @@ async function until(description, attempt, timeout = 30_000) {
     throw Error("Timed out waiting for " + description);
 }
 
-async function isolatedServer(work, actualSeconds = 0, estimatedSeconds = 3600) {
+async function isolatedServer(work, actualSeconds = 0, estimatedSeconds = 3600, name = taskName) {
     const storage = join(work, "tasks");
     const project = join(storage, "fixture");
     const yaml = join(project, "project.yaml");
     const config = join(work, "config.yaml");
     await mkdir(project, { recursive: true });
     await writeFile(yaml, `project:
-  name: ${taskName}
+  name: ${name}
   id: ${taskId}
   estimated_work_seconds: ${estimatedSeconds}
   actual_work_seconds: ${actualSeconds}
@@ -82,7 +82,7 @@ async function isolatedServer(work, actualSeconds = 0, estimatedSeconds = 3600) 
 }
 
 // Each call starts a completely new browser process against the same test-owned profile.
-async function withBrowser(profile, url, timezoneId, visit, { offlineAtStartup = false } = {}) {
+async function withBrowser(profile, url, timezoneId, visit, { offlineAtStartup = false, macTouchPoints } = {}) {
     const portFile = join(profile, "DevToolsActivePort");
     await rm(portFile, { force: true });
     const browser = spawn(chrome, [
@@ -107,11 +107,13 @@ async function withBrowser(profile, url, timezoneId, visit, { offlineAtStartup =
         let nextId = 0;
         const replies = new Map();
         const requestUrls = [];
+        const openedWindows = [];
         let onPaused;
         socket.addEventListener("message", ({ data }) => {
             const packet = JSON.parse(data);
             if (packet.method === "Fetch.requestPaused") onPaused?.(packet.params);
             if (packet.method === "Network.requestWillBeSent") requestUrls.push(packet.params.request.url);
+            if (packet.method === "Page.windowOpen") openedWindows.push(packet.params);
             const reply = replies.get(packet.id);
             if (reply) {
                 replies.delete(packet.id);
@@ -130,15 +132,20 @@ async function withBrowser(profile, url, timezoneId, visit, { offlineAtStartup =
             socket.send(JSON.stringify({ id, method, params }));
             return reply.promise;
         }
-        async function evaluate(expression) {
+        async function evaluate(expression, userGesture = false) {
             const { result, exceptionDetails } = await command("Runtime.evaluate", {
-                expression, returnByValue: true,
+                expression, returnByValue: true, userGesture,
             });
             if (exceptionDetails) throw Error(exceptionDetails.exception?.description || exceptionDetails.text);
             return result.value;
         }
         const page = {
             evaluate,
+            openedWindows,
+            async tabCount() {
+                const { targetInfos } = await command("Target.getTargets");
+                return targetInfos.filter(target => target.type === "page").length;
+            },
             requestCount: path => requestUrls.filter(url => new URL(url).pathname === path).length,
             apiRequestCount: () => requestUrls.filter(url => new URL(url).pathname.startsWith("/api/")).length,
             setOffline: offline => command("Network.overrideNetworkState", {
@@ -220,6 +227,14 @@ async function withBrowser(profile, url, timezoneId, visit, { offlineAtStartup =
         await command("Network.enable");
         await command("Emulation.setTimezoneOverride", { timezoneId });
         await page.setViewport(412);
+        if (macTouchPoints !== undefined) {
+            await command("Page.addScriptToEvaluateOnNewDocument", {
+                source: `Object.defineProperties(navigator, {
+                    platform: { value: "MacIntel" },
+                    maxTouchPoints: { value: ${JSON.stringify(macTouchPoints)} },
+                });`,
+            });
+        }
         if (offlineAtStartup) await page.setOffline(true);
         await command("Page.navigate", { url });
         await visit(page);
@@ -396,6 +411,90 @@ async function sessionLayout(page, width) {
     assert.equal(layout.buttons.length, 6);
     return layout;
 }
+
+test("offline session opens a saved URL while locked after a cold restart", {
+    skip: !(chrome && serverBinary), timeout: 120_000,
+}, async () => {
+    const work = await mkdtemp(join(tmpdir(), "schronu-offline-link-"));
+    const profile = join(work, "profile");
+    const link = "http://127.0.0.1:65535/offline-task-link";
+    let server;
+    try {
+        server = await isolatedServer(work, 0, 1800, `${taskName} ${link}`);
+        await server.start();
+        await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await page.click("一覧");
+            await page.click("設定");
+            await prepareOffline(page);
+        });
+        await server.stop();
+        await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await savedSchedule(page);
+            await selectSavedTaskDate(page);
+            await page.click(taskName + ": セッションに追加");
+            await page.show("記録して完了");
+            await page.click("持ち歩きロック");
+            await page.show("操作ロック中");
+        }, { offlineAtStartup: true });
+        await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await page.show("操作ロック中");
+            const selector = ".offline-shell button.session-task-link:not(:disabled)";
+            await until("saved session link", () => page.evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`));
+            const calls = page.apiRequestCount();
+            const tabs = await page.tabCount();
+            await page.evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`, true);
+            const opened = await until("the saved URL is opened", () => page.openedWindows[0]);
+            assert.equal(opened.url, link);
+            await until("a new browser tab", async () => (await page.tabCount()) === tabs + 1);
+
+            await page.evaluate("window.open = () => null; true");
+            await page.click(taskName + ": 開");
+            await page.show("新しいタブを開けませんでした。ポップアップの設定を確認してください。");
+            await page.show("操作ロック中");
+            await page.showPending(0);
+            assert.equal(page.apiRequestCount(), calls);
+        }, { offlineAtStartup: true });
+    } finally {
+        try { await server?.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }
+    }
+});
+
+test("offline Obsidian shortcut survives restart on Mac and stays hidden on iPad", {
+    skip: !(chrome && serverBinary), timeout: 120_000,
+}, async () => {
+    const work = await mkdtemp(join(tmpdir(), "schronu-offline-obsidian-"));
+    const profile = join(work, "profile");
+    let server;
+    try {
+        server = await isolatedServer(work);
+        await server.start();
+        await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await page.click("一覧");
+            await page.click("設定");
+            await prepareOffline(page);
+        });
+        await server.stop();
+        await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await savedSchedule(page);
+            await selectSavedTaskDate(page);
+            await page.click(taskName + ": セッションに追加");
+            await page.show("記録して完了");
+            await page.click("持ち歩きロック");
+            await page.show("操作ロック中");
+            await until("saved Obsidian shortcut while locked", () => page.evaluate(
+                "Boolean(document.querySelector('.session-obsidian-shortcut:not(:disabled)'))"
+            ));
+            assert.equal(page.apiRequestCount(), 0);
+        }, { offlineAtStartup: true, macTouchPoints: 0 });
+        await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await page.show("操作ロック中");
+            assert.equal(await page.evaluate("document.querySelector('.session-obsidian-shortcut')"), null);
+            assert.equal(page.apiRequestCount(), 0);
+        }, { offlineAtStartup: true, macTouchPoints: 5 });
+    } finally {
+        try { await server?.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }
+    }
+});
 
 test("offline early completion releases the remaining work in the sleep panel", {
     skip: !(chrome && serverBinary), timeout: 120_000,

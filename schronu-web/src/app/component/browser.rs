@@ -14,7 +14,7 @@ use super::super::load_view::LoadView;
 use super::super::long_press_browser::BrowserLongPressScheduler;
 use super::super::long_press_controller::LongPressSchedulerHandle;
 use super::super::repetition_skip_view::SkipSettings;
-use super::super::session_links::SessionLinks;
+use super::super::session_links::{open_session_link, SessionLinks};
 use super::super::session_view::SessionView;
 use super::{
     adjacent_tab, BackgroundRefreshStatus, BufferPanel, InteractiveShell, LoadingOverlay,
@@ -27,7 +27,7 @@ pub(in crate::app) use display_timezone::{
     DisplayTimezone, DisplayTimezoneSettings, OfflineMenuAction,
 };
 use std::rc::Rc;
-use wasm_bindgen::{closure::Closure, JsCast, JsValue};
+use wasm_bindgen::{closure::Closure, JsCast};
 use web_sys::{Element as DomElement, HtmlElement, KeyboardEvent as DomKeyboardEvent, Window};
 
 const TICK_MILLIS: u32 = 1_000;
@@ -100,7 +100,7 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
     let mut client = use_signal(ComponentOrchestrator::new);
     let display_timezone = use_signal(DisplayTimezone::restore);
     let display_offset = use_callback(move |epoch_ms| display_timezone.read().offset_at(epoch_ms));
-    let open_link_error = use_signal(|| None::<String>);
+    let mut open_link_error = use_signal(|| None::<&'static str>);
     let mut session_links = use_signal(SessionLinks::default);
     let mut session_obsidian = use_signal(SessionLinks::obsidian);
     let obsidian_supported = use_signal(super::super::obsidian::browser_supports_obsidian);
@@ -350,7 +350,7 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
             if let Some(error) = display_error {
                 section { class: "error", role: "alert", p { "{error}" } }
             }
-            if let Some(error) = open_link_error.read().as_deref() {
+            if let Some(error) = open_link_error() {
                 section { class: "error", role: "alert", p { "{error}" } }
             }
             if active_tab == ActiveTab::Session {
@@ -381,10 +381,7 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
                             super::super::obsidian::browser_supports_obsidian(),
                             client.server_effect_in_flight(),
                             &task_id,
-                            |uri| {
-                                let browser = web_sys::window().ok_or_else(|| "browserを利用できません。".to_owned())?;
-                                browser.location().assign(uri).map_err(|_| "Obsidianを開けませんでした。ブラウザの設定を確認して再試行してください。".to_owned())
-                            },
+                            super::super::obsidian::launch_obsidian_uri,
                         )
                     },
                     timer_shortcut_supported: timer_shortcut_supported(),
@@ -397,8 +394,14 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
                         dispatch_action(client, action);
                     },
                     on_action: move |action| dispatch_session_action(client, action),
-                    on_open_link: move |task_id| {
-                        open_session_link(client, open_link_error, session_links, task_id);
+                    on_open_link: move |task_id: String| {
+                        let client = client.read();
+                        if client.server_actions_blocked() || client.server_effect_in_flight() {
+                            return;
+                        }
+                        if let Some(url) = session_links.read().url_for(&task_id) {
+                            open_link_error.set(open_session_link(url).err());
+                        }
                     },
                     on_open_timer: move |task_id: String| {
                         client.write().open_timer_shortcut(
@@ -568,43 +571,5 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
         if server_effect_in_flight {
             LoadingOverlay {}
         }
-    }
-}
-
-fn open_session_link(
-    client: Signal<ComponentOrchestrator>,
-    mut open_link_error: Signal<Option<String>>,
-    session_links: Signal<SessionLinks>,
-    task_id: String,
-) {
-    if client.read().server_actions_blocked() || client.read().server_effect_in_flight() {
-        return;
-    }
-    let Some(url) = session_links.read().url_for(&task_id).map(str::to_owned) else {
-        return;
-    };
-    open_link_error.set(None);
-    let Some(browser) = web_sys::window() else {
-        open_link_error.set(Some("browserを利用できません。".to_owned()));
-        return;
-    };
-    let new_tab = match browser.open_with_url_and_target(&url, "_blank") {
-        Ok(Some(tab)) => tab,
-        _ => {
-            open_link_error.set(Some(
-                "新しいタブを開けませんでした。ポップアップの設定を確認してください。".to_owned(),
-            ));
-            return;
-        }
-    };
-    if js_sys::Reflect::set(
-        new_tab.as_ref(),
-        &JsValue::from_str("opener"),
-        &JsValue::NULL,
-    )
-    .is_err()
-    {
-        let _ = new_tab.close();
-        open_link_error.set(Some("新しいタブを安全に開けませんでした。".to_owned()));
     }
 }

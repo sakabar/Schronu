@@ -4,6 +4,10 @@ use super::component_models::{browser_monotonic_now_ms, browser_now_epoch_ms};
 use super::load_view::LoadView;
 use super::long_press_browser::BrowserLongPressScheduler;
 use super::long_press_controller::LongPressSchedulerHandle;
+use super::obsidian::{
+    browser_supports_obsidian, launch_obsidian_uri, offline_obsidian_uri, open_offline_obsidian,
+};
+use super::session_links::{open_session_link, saved_session_uri};
 use super::session_view::{OfflineSessionDetails, SessionAction, SessionActionKind, SessionView};
 use super::task_name::display_task_name;
 use super::timer_shortcut::{
@@ -20,7 +24,8 @@ use crate::client::work_sessions::BrowserLocalStorage;
 use crate::OfflineOperationKind;
 use chrono::NaiveDate;
 use dioxus::prelude::*;
-use std::collections::HashMap;
+use schronu_shared::task_name::is_http_task_link;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 mod schedule;
@@ -197,7 +202,7 @@ pub(super) fn OfflineView(
                     on_relock: move |_| lock.write().relock(),
                     on_disable: move |_| lock.write().disable(&BrowserLocalStorage),
                 }
-                Sessions { state: state.clone(), offset_at, blocked, authorize, on_action }
+                Sessions { state: state.clone(), offset_at, blocked, busy, authorize, on_action }
             } else if active_tab == ActiveTab::List {
                 Schedule { state: state.clone(), date: selected_date.clone(), view, list_selection, date_error, deviation_order, completed_ascending, timezone, today: today(), blocked, on_action,
                     on_select: select_date,
@@ -232,6 +237,7 @@ fn Sessions(
     offset_at: Callback<i64, Option<i32>>,
     authorize: Callback<(), bool>,
     blocked: bool,
+    busy: bool,
     on_action: EventHandler<Action>,
 ) -> Element {
     let mut now = use_signal(browser_now_epoch_ms);
@@ -243,14 +249,27 @@ fn Sessions(
     });
     let epoch = now();
     let timer_supported = use_hook(browser_supports_timer_shortcut);
+    let obsidian_supported = use_hook(browser_supports_obsidian);
     let timer_state = state.clone();
+    let obsidian_state = state.clone();
+    let mut open_link_error = use_signal(|| None::<&'static str>);
     let date = &state.bundle.snapshot.logical_date;
     let mut details = HashMap::new();
+    let mut linkable_task_ids = HashSet::new();
+    let mut obsidian_ready_task_ids = HashSet::new();
     let cards = state
         .sessions
         .iter()
         .map(|session| {
             let id = &session.task_id;
+            if saved_task_link(&state, id).is_some() {
+                linkable_task_ids.insert(id.clone());
+            }
+            if obsidian_supported
+                && offline_obsidian_uri(&state.bundle.obsidian_search_uris, id).is_some()
+            {
+                obsidian_ready_task_ids.insert(id.clone());
+            }
             let timing = session_timing(
                 session.started_at_epoch_ms,
                 session.estimated_work_seconds_at_start,
@@ -282,9 +301,27 @@ fn Sessions(
         format!("{date}の推定")
     };
     rsx! {
+        if let Some(error) = open_link_error() {
+            section { class: "error", role: "alert", p { "{error}" } }
+        }
         BufferPanel { value: Some(state.display_buffer_seconds(epoch)), estimate_basis: Some(estimate_basis) }
         SessionView {
             sessions: cards, offline_sessions: details, global_blocked: blocked, mutations_locked: blocked,
+            linkable_task_ids,
+            on_open_link: move |id: String| {
+                if let Some(url) = saved_task_link(&state, &id) {
+                    open_link_error.set(open_session_link(url).err());
+                }
+            },
+            obsidian_supported,
+            obsidian_ready_task_ids,
+            obsidian_server_busy: busy,
+            on_open_obsidian: move |id: String| {
+                open_offline_obsidian(
+                    &obsidian_state.sessions, &obsidian_state.bundle.obsidian_search_uris,
+                    browser_supports_obsidian(), busy, &id, launch_obsidian_uri,
+                )
+            },
             timer_shortcut_supported: timer_supported,
             on_open_timer: move |id: String| {
                 open_offline_timer(&timer_state, &id, browser_now_epoch_ms(), browser_supports_timer_shortcut(),
@@ -305,6 +342,10 @@ fn Sessions(
             },
         }
     }
+}
+
+fn saved_task_link<'a>(state: &'a OfflineState, id: &str) -> Option<&'a str> {
+    saved_session_uri(&state.bundle.task_links, id).filter(|url| is_http_task_link(url))
 }
 
 #[component]

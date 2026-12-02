@@ -70,7 +70,7 @@ Schronu-webを、1日の余力と複数taskの作業状況を同時に把握で�
 
 - **REQ-CARD-001**: 各cardにtask名を表示すること。
 - **REQ-CARD-001B**: セッション開始時の`start_time`が現在のlogical dateより後の日に属する場合、開始日の`YYYY/MM/DD 開始可能`をtask名の直下へ括弧なしで表示すること。開始日が今日以前または情報なしで、`pending_until`が今日より後なら、保留期限日の`YYYY/MM/DD 着手予定`を表示すること。どちらの表示でもcardを淡い注意色と左の注意色線で示すこと。両方未来なら「開始可能」を優先すること。日付表示と比較はbrowser local timeの06:00境界のlogical dateを使い、`2027/01/01 01:00`は`2026/12/31`とすること。既存tickで開始日になれば「着手予定」への切り替えまたは注意表示の解除を行い、「着手予定」は保留期限日になれば注意表示を解除すること。両方今日以前または両方情報なしの場合は通常表示とすること。旧sessionの開始時刻を自動補完せず、親への自動移行、計測、操作可否、taskのPending状態は変更しないこと。
-- **REQ-CARD-001A**: 各cardのtask名は、選択したsessionのtaskから親へ順にCLI「開」と同じ規則でHTTP(S) URLを確認できた場合だけ「開」操作として表示すること。確認中、URLなし、取得失敗時は通常の文字とし、リンク装飾と「↗」を表示しないこと。URLありのtask名は確認済みURLを選択時に新しいbrowser tabで直接開き、空tabを先に作らないこと。取得失敗とpopup拒否は元画面に理由を表示し、sessionとtaskを変更しないこと。持ち歩きロック中もURLありの操作を利用できること。
+- **REQ-CARD-001A**: 各cardのtask名は、選択したsessionのtaskから親へ順にCLI「開」と同じ規則でHTTP(S) URLを確認できた場合だけ「開」操作として表示すること。確認中、URLなし、取得失敗時は通常の文字とし、リンク装飾と「↗」を表示しないこと。URLありのtask名は確認済みURLを選択時に新しいbrowser tabで直接開き、空tabを先に作らないこと。取得失敗とpopup拒否は元画面に理由を表示し、sessionとtaskを変更しないこと。持ち歩きロック中もURLありの操作を利用できること。オフラインでは、準備時または同期後の再取得時に保存したURLで同じ操作を利用できること。保存対象は7日分の実タスクと計測中のタスクとし、リンク先を開く操作は端末内で完結すること。
 - **REQ-CARD-002**: セッション開始時刻をlocal timeの`HH:MM`で表示し、完了予定時刻および開始時実績と同じ補助情報領域へ置くこと。
 - **REQ-CARD-003**: 完了予定時刻をlocal timeの`HH:MM`で開始時刻の右に表示し、算出不能時は`--:--`とすること。開始時刻と完了予定時刻はsemanticな`time`要素を維持し、assistive technologyが両者を識別できるlabelを持つこと。
 - **REQ-CARD-004**: 完了予定時刻は開始時刻へ共通の残作業秒を加えて算出すること。残作業秒は通常`見積秒 - 開始時実績秒`、開始時実績が見積を超えた場合は`2 × 見積秒 - 開始時実績秒`とし、負値を0秒にすること。自動追加と一覧からの追加に同じ規則を使うこと。
@@ -89,8 +89,9 @@ Schronu-webを、1日の余力と複数taskの作業状況を同時に把握で�
 - **REQ-CARD-016**: 時計click時は現在のセッションとclick時刻から共通の残り時間計算で正の整数秒を求め、固定の`TimerForSchronu`を`shortcuts://run-shortcut?name=TimerForSchronu&input=text&text={seconds}`で同期的に開くこと。残り0秒・超過、持ち歩きロック、通常通信、対象の終了処理・競合・手動確認待ちではbuttonとhandlerの双方で拒否し、端末判定も再確認すること。背景更新中は利用可能とすること。
 - **REQ-CARD-017**: 通常の起動要求では案内を表示せず、取得できた同期errorだけを対象card内へ一時表示し、再clickを許可すること。再click・セッション再開・削除時に表示を消去すること。Webの計測は継続し、server通信・localStorage保存・実績更新、reload時の自動起動、Web操作による端末タイマーの停止・更新を行わないこと。
 
-- **REQ-CARD-018**: 閲覧browserが`navigator.platform.startsWith("Mac") && navigator.maxTouchPoints <= 1`を満たす場合だけ時計iconの右隣へObsidianの黒曜石風icon buttonを生成し、「残り時間 → 時計 → Obsidian」の順に並べること。取得不能・初期化前・Mac以外とMac互換識別のiPadではbutton・click listener・検索先取得を行わないこと。server OSを使わず端末情報を保存・送信しないこと。iconは18px、操作領域は通常28px、coarse pointerで44pxとし、tooltipは「Obsidianでルートタスクを検索」、ARIA名はtask名を含めること。既存の名前リンク、進捗、時計、6操作を維持すること。
-- **REQ-CARD-019**: Macではセッションtabへの進入・card追加時にCLI「黒」と共通のroot UUIDと設定vaultから検索URIを先行取得し、取得中・失敗時はbuttonを無効化すること。HTTP(S)リンクとは独立した一時stateで要求IDを照合し、削除済み・旧要求の応答を無視すること。失敗はcard内に理由とtab再進入による再試行方法を示すこと。
+- **REQ-CARD-018**: 閲覧browserが`navigator.platform.startsWith("Mac") && navigator.maxTouchPoints <= 1`を満たす場合だけ時計iconの右隣へObsidianの黒曜石風icon buttonを生成し、「残り時間 → 時計 → Obsidian」の順に並べること。取得不能・初期化前・Mac以外とMac互換識別のiPadではbuttonとclick listenerを生成せず、オンラインでの個別の検索先取得も行わないこと。server OSを使わず端末情報を保存・送信しないこと。iconは18px、操作領域は通常28px、coarse pointerで44pxとし、tooltipは「Obsidianでルートタスクを検索」、ARIA名はtask名を含めること。既存の名前リンク、進捗、時計、6操作を維持すること。
+- **REQ-CARD-019**: オンラインのMacではセッションtabへの進入・card追加時にCLI「黒」と共通のroot UUIDと設定vaultから検索URIを先行取得し、取得中・失敗時はbuttonを無効化すること。HTTP(S)リンクとは独立した一時stateで要求IDを照合し、削除済み・旧要求の応答を無視すること。失敗はcard内に理由とtab再進入による再試行方法を示すこと。
+- **REQ-CARD-019A**: オフラインのMacでは、準備時または同期後の再取得時に保存した検索URIを使用すること。対象は7日分の実タスクと計測中のタスクとし、URIのない旧データはアイコンを無効にすること。
 - **REQ-CARD-020**: Obsidian click時にも端末・通常通信・対象sessionの存在・取得済みURIを確認し、同期的に閲覧端末でURIを開くこと。持ち歩きロック中・背景更新中も許可すること。同期起動errorだけをcard内へ表示し、再click・再開・削除で消去すること。起動時のserver通信・localStorage保存・実績更新・計測停止、ノート作成・存在確認、起動成功通知を行わないこと。
 
 - **REQ-CARD-021**: 繰返の今回タスク本体で保存済み実績が2件以上なら、残り時間の下に「見積もりを超過してしまう確率」と整数%を表示する。セッション開始時に固定し、再読み込みでも維持する。表示した超過確率は負荷画面と同じ配色とし、50%未満を緑、50%以上を赤とする。

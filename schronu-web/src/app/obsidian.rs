@@ -1,7 +1,11 @@
 #[cfg(any(test, all(feature = "web", target_arch = "wasm32")))]
-use super::session_links::SessionLinks;
+use super::session_links::{is_obsidian_search_uri, saved_session_uri, SessionLinks};
 #[cfg(any(test, all(feature = "web", target_arch = "wasm32")))]
 use crate::client::state::{ActiveTab, ClientState};
+#[cfg(any(test, all(feature = "web", target_arch = "wasm32")))]
+use crate::client::work_sessions::WorkSession;
+#[cfg(any(test, all(feature = "web", target_arch = "wasm32")))]
+use std::collections::BTreeMap;
 
 #[cfg_attr(
     not(any(test, all(feature = "web", target_arch = "wasm32"))),
@@ -48,6 +52,37 @@ pub(super) fn open_obsidian(
         return None;
     }
     Some(open(links.url_for(task_id)?))
+}
+
+#[cfg(any(test, all(feature = "web", target_arch = "wasm32")))]
+pub(super) fn offline_obsidian_uri<'a>(
+    uris: &'a BTreeMap<String, String>,
+    task_id: &str,
+) -> Option<&'a str> {
+    saved_session_uri(uris, task_id).filter(|uri| is_obsidian_search_uri(uri))
+}
+
+#[cfg(any(test, all(feature = "web", target_arch = "wasm32")))]
+pub(super) fn open_offline_obsidian(
+    sessions: &[WorkSession],
+    uris: &BTreeMap<String, String>,
+    supported: bool,
+    busy: bool,
+    task_id: &str,
+    open: impl FnOnce(&str) -> Result<(), String>,
+) -> Option<Result<(), String>> {
+    if !supported || busy || !sessions.iter().any(|session| session.task_id == task_id) {
+        return None;
+    }
+    Some(open(offline_obsidian_uri(uris, task_id)?))
+}
+
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+pub(super) fn launch_obsidian_uri(uri: &str) -> Result<(), String> {
+    let browser = web_sys::window().ok_or_else(|| "browserを利用できません。".to_owned())?;
+    browser.location().assign(uri).map_err(|_| {
+        "Obsidianを開けませんでした。ブラウザの設定を確認して再試行してください。".to_owned()
+    })
 }
 
 #[cfg(any(test, all(feature = "web", target_arch = "wasm32")))]

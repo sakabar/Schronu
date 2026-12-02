@@ -2386,7 +2386,7 @@ fn rho_historyは固定予約の作業量を論理日境界で配賦する() {
     assert_eq!(future.forecast[0].start, future.start);
     assert_eq!(future.forecast[0].end - future.forecast[0].start, 1800);
     assert_eq!(future.forecast[0].work, 600);
-    let saved = service.prepare_offline_at(now).unwrap();
+    let saved = service.prepare_offline_at(now, &[]).unwrap();
     for (date, expected) in [
         (now.date_naive(), current),
         (now.date_naive().succ_opt().unwrap(), future),

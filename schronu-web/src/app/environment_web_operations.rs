@@ -89,9 +89,13 @@ impl<C: Clock> EnvironmentWebOperations<C> {
 }
 
 impl<C: Clock> WebOperations for EnvironmentWebOperations<C> {
-    fn prepare_offline(&mut self) -> Result<OfflineBundle, WebError> {
+    fn prepare_offline(&mut self, active_task_ids: Vec<String>) -> Result<OfflineBundle, WebError> {
         let now = self.clock.now();
-        let bundle = self.service()?.prepare_offline_at(now)?;
+        let active_task_ids: Vec<_> = active_task_ids
+            .iter()
+            .filter_map(|id| Uuid::parse_str(id).ok())
+            .collect();
+        let bundle = self.service()?.prepare_offline_at(now, &active_task_ids)?;
         Ok(OfflineBundle {
             rho_days: bundle.rho_days,
             snapshot: bundle.snapshot.into(),
@@ -104,6 +108,8 @@ impl<C: Clock> WebOperations for EnvironmentWebOperations<C> {
             load: bundle.load.convert(),
             splittable_task_ids: bundle.splittable_task_ids,
             project_names: bundle.project_names,
+            task_links: bundle.task_links,
+            obsidian_search_uris: bundle.obsidian_search_uris,
             handoff_children: bundle.handoff_children,
         })
     }
@@ -780,6 +786,18 @@ mod tests {
         let fixture = Fixture::new();
         let now = Local.with_ymd_and_hms(2026, 9, 5, 19, 0, 59).unwrap();
         let task_id = fixture.seed_task(now).to_string();
+        let active_id = uuid::Uuid::new_v4();
+        let active_url = "https://example.com/active";
+        let active =
+            TaskHandle::with_identity(&format!("期間外 {active_url}"), active_id, now).unwrap();
+        active.set_estimated_work_seconds(600).unwrap();
+        active
+            .set_start_time(now + chrono::Duration::days(10))
+            .unwrap();
+        let mut repository = TaskRepository::new(fixture.storage.to_str().unwrap());
+        repository.reload_if_changed(now).unwrap();
+        repository.start_new_project(active).unwrap();
+        repository.save().unwrap();
         let config = fixture.config.clone();
         let storage = fixture.storage.clone();
         let worker = crate::WebWorkerHandle::spawn(move || {
@@ -795,17 +813,19 @@ mod tests {
         let mut http_request = Request::builder().body(()).unwrap();
         http_request.extensions_mut().insert(worker);
         let context = FullstackContext::new(http_request.into_parts().0);
-        let saved = block_on(context.clone().scope(prepare_offline()))
+        let saved = block_on(context.clone().scope(prepare_offline(None)))
             .unwrap()
             .unwrap();
         assert_eq!(saved.days.len(), 7);
         assert_eq!(saved.load.band_days.len(), 14);
         assert_eq!(saved.load.routine_load.horizon_day_count, 28);
         assert!(saved.splittable_task_ids.contains(&task_id));
+        assert!(saved.task_links.is_empty());
         let restored: OfflineBundle =
             serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
         assert_eq!(restored.rho_days.len(), 7);
         assert_eq!(restored.rho_days, saved.rho_days);
+        assert_eq!(restored.obsidian_search_uris, saved.obsidian_search_uris);
         let request = OfflineOperation {
             operation_id: uuid::Uuid::new_v4().to_string(),
             task_id: task_id.clone(),
@@ -824,7 +844,20 @@ mod tests {
             .unwrap()
             .unwrap();
         }
-        let updated = block_on(context.scope(prepare_offline())).unwrap().unwrap();
+        let updated = block_on(context.scope(prepare_offline(Some(vec![
+            active_id.simple().to_string(),
+            "invalid".into(),
+        ]))))
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            updated.task_links,
+            BTreeMap::from([(active_id.to_string(), active_url.to_owned())])
+        );
+        assert_eq!(
+            updated.obsidian_search_uris[&active_id.to_string()],
+            format!("obsidian://search?vault=Obsidian-Work&query={active_id}")
+        );
         let row = updated
             .days
             .values()

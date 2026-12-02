@@ -1,4 +1,20 @@
-use std::collections::{HashMap, HashSet};
+use schronu_shared::task_name::is_http_task_link;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use uuid::Uuid;
+
+pub(super) fn is_obsidian_search_uri(uri: &str) -> bool {
+    uri.starts_with("obsidian://search?vault=")
+}
+
+pub(super) fn saved_session_uri<'a>(
+    uris: &'a BTreeMap<String, String>,
+    id: &str,
+) -> Option<&'a str> {
+    let id = Uuid::parse_str(id).ok()?;
+    let mut buffer = Uuid::encode_buffer();
+    let key: &str = id.hyphenated().encode_lower(&mut buffer);
+    uris.get(key).map(String::as_str)
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum LinkStatus {
@@ -81,8 +97,8 @@ impl SessionLinks {
         let status = match result {
             Ok(Some(url))
                 if match self.target {
-                    LinkTarget::Web => url.starts_with("https://") || url.starts_with("http://"),
-                    LinkTarget::Obsidian => url.starts_with("obsidian://search?vault="),
+                    LinkTarget::Web => is_http_task_link(&url),
+                    LinkTarget::Obsidian => is_obsidian_search_uri(&url),
                 } =>
             {
                 LinkStatus::Available(url)
@@ -120,6 +136,30 @@ impl SessionLinks {
             })
             .collect()
     }
+}
+
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+pub(super) fn open_session_link(url: &str) -> Result<(), &'static str> {
+    use wasm_bindgen::JsValue;
+
+    let browser = web_sys::window().ok_or("browserを利用できません。")?;
+    let new_tab = browser
+        .open_with_url_and_target(url, "_blank")
+        .ok()
+        .flatten()
+        .ok_or("新しいタブを開けませんでした。ポップアップの設定を確認してください。")?;
+    if !matches!(
+        js_sys::Reflect::set(
+            new_tab.as_ref(),
+            &JsValue::from_str("opener"),
+            &JsValue::NULL
+        ),
+        Ok(true)
+    ) {
+        let _ = new_tab.close();
+        return Err("新しいタブを安全に開けませんでした。");
+    }
+    Ok(())
 }
 
 #[cfg(test)]

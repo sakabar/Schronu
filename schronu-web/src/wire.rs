@@ -103,6 +103,10 @@ pub struct OfflineBundle {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_names: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub task_links: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub obsidian_search_uris: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub handoff_children: BTreeMap<String, std::collections::BTreeSet<String>>,
 }
 

@@ -53,8 +53,12 @@ pub(super) fn notify_mode(mode: &str) {
     let _ = BrowserLocalStorage.set(MODE_NOTICE, mode);
 }
 
-async fn fetch_bundle() -> Result<OfflineBundle, String> {
-    web_endpoint::prepare_offline()
+async fn fetch_bundle(sessions: &[WorkSession]) -> Result<OfflineBundle, String> {
+    let active_task_ids = sessions
+        .iter()
+        .map(|session| session.task_id.clone())
+        .collect();
+    web_endpoint::prepare_offline(Some(active_task_ids))
         .await
         .map_err(|_| UNREACHABLE.to_owned())?
         .map_err(|error| error.message)
@@ -77,7 +81,7 @@ fn online_sessions() -> Result<Vec<WorkSession>, String> {
 }
 
 pub(super) async fn prepare(sessions: Vec<WorkSession>) -> Result<Saved, String> {
-    let bundle = fetch_bundle().await?;
+    let bundle = fetch_bundle(&sessions).await?;
     offline_storage::prepare_shell().await?;
     let data = Document {
         initial_sessions: sessions.clone(),
@@ -116,7 +120,7 @@ impl Saved {
         let count = offline_sync::send_pending(&mut state, self).await?;
         // A successful final read both checks connectivity for an empty queue and
         // refreshes all seven dates and both load reports at the same observation time.
-        let bundle = fetch_bundle().await?;
+        let bundle = fetch_bundle(&state.sessions).await?;
         state.rebase(bundle);
         self.data.state = state;
         if self.data.state.pending.is_empty() && self.data.state.conflicts.is_empty() {
