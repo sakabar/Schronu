@@ -7,7 +7,7 @@ use regex::Regex;
 use std::path::PathBuf;
 use uuid::Uuid;
 
-use super::cli_syntax::{tokenize, tokenize_with_prefix};
+use super::cli_syntax::{is_defer_day_unit, split_amount_and_unit, tokenize, tokenize_with_prefix};
 
 pub(super) const DEADLINE_USAGE: &str = "〆 <日付または時刻> [時刻または日付]";
 
@@ -638,17 +638,32 @@ pub(super) fn parse_command_tokens(
             snapshot_directory: PathBuf::from(&arguments[0]),
             destination_directory: PathBuf::from(&arguments[1]),
         }),
-        CommandKind::Defer if arguments.len() == 2 => Ok(Command::Defer {
-            amount: parse_i64(
-                &arguments[0],
-                definition,
-                "amount",
-                "整数で指定してください",
-            )?,
-            unit: arguments[1].to_lowercase(),
-        }),
+        CommandKind::Defer => parse_defer(definition, arguments),
         _ => parse_action(definition, arguments),
     }
+}
+
+fn parse_defer(
+    definition: CommandDefinition,
+    arguments: &[String],
+) -> Result<Command, CommandParseError> {
+    let (amount, unit) = match arguments {
+        [amount, unit] => (amount.as_str(), unit.to_lowercase()),
+        [value] => {
+            let unsigned = value.strip_prefix(['+', '-']).unwrap_or(value);
+            let (digits, suffix) = split_amount_and_unit(unsigned);
+            let unit = suffix.to_lowercase();
+            if digits.is_empty() || !is_defer_day_unit(&unit) {
+                return parse_action(definition, arguments);
+            }
+            (&value[..value.len() - suffix.len()], unit)
+        }
+        _ => unreachable!("defer argument count was validated"),
+    };
+    Ok(Command::Defer {
+        amount: parse_i64(amount, definition, "amount", "整数で指定してください")?,
+        unit,
+    })
 }
 
 pub(super) fn parse_non_interactive_command_tokens(

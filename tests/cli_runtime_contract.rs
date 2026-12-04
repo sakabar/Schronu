@@ -1,7 +1,8 @@
-use chrono::{Local, Timelike};
+use chrono::{Days, Local, Timelike};
 use schronu::adapter::gateway::task_repository::TaskRepository;
+use schronu::application::daily_capacity::try_logical_date;
 use schronu::application::interface::TaskRepositoryTrait;
-use schronu::entity::task::TaskHandle;
+use schronu::entity::task::{Status, TaskHandle};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,7 +30,7 @@ impl CliFixture {
         fs::create_dir_all(&storage).unwrap();
 
         let busy_time_slots = root.join("busy_time_slots.yaml");
-        fs::write(&busy_time_slots, valid_busy_time_slots_yaml()).unwrap();
+        fs::write(&busy_time_slots, busy_time_slots_yaml("13:00", 60)).unwrap();
         let config = root.join("schronu.yaml");
         fs::write(
             &config,
@@ -115,11 +116,74 @@ fn cli_processの余分なargumentはcanonical診断と終了code1で永続data�
     );
 }
 
-fn valid_busy_time_slots_yaml() -> String {
+#[test]
+fn cli_process_deferの日数指定は固定予定を避けた時刻を保存する() {
+    for args in [
+        &["後", "3日"][..],
+        &["後", "3", "日"],
+        &["defer", "3", "days"],
+    ] {
+        let fixture = CliFixture::seeded();
+        fs::write(
+            fixture.root.join("busy_time_slots.yaml"),
+            busy_time_slots_yaml("05:30", 120),
+        )
+        .unwrap();
+
+        let before = Local::now();
+        let output = fixture.run(args);
+        let after = Local::now();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        let mut repository = TaskRepository::new(fixture.storage.to_str().unwrap());
+        repository.reload_if_changed(after).unwrap();
+        let task = repository.get_all_projects()[0];
+        let expected = [before, after].map(|time| {
+            try_logical_date(time)
+                .unwrap()
+                .checked_add_days(Days::new(3))
+                .unwrap()
+                .and_hms_opt(7, 30, 0)
+                .unwrap()
+        });
+
+        assert_eq!(task.get_orig_status().unwrap(), Status::Pending, "{args:?}");
+        let pending_until = task.get_pending_until().unwrap().naive_local();
+        assert!(
+            expected.contains(&pending_until),
+            "{args:?}: {pending_until}"
+        );
+    }
+}
+
+#[test]
+fn cli_process_deferは7論理日に空きがなければ保存しない() {
+    let fixture = CliFixture::seeded();
+    fs::write(
+        fixture.root.join("busy_time_slots.yaml"),
+        busy_time_slots_yaml("06:00", 720),
+    )
+    .unwrap();
+    fs::write(
+        &fixture.config,
+        "busy_time_slots_yaml_path: busy_time_slots.yaml\nend_of_day_offset_minutes: -360\n",
+    )
+    .unwrap();
+    let before = fixture.persistent_storage_bytes_excluding_process_lock();
+
+    let output = fixture.run(&["後", "3日"]);
+
+    assert!(String::from_utf8_lossy(&output.stdout).contains("7論理日に空き時間がありません"));
+    assert_eq!(
+        fixture.persistent_storage_bytes_excluding_process_lock(),
+        before
+    );
+}
+
+fn busy_time_slots_yaml(start: &str, minutes: i64) -> String {
     let mut yaml = String::from("days_of_week:\n");
     for day_of_week in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] {
         yaml.push_str(&format!(
-            "  - day_of_week: {day_of_week}\n    busy_time_slots:\n      - start_time: '13:00'\n        duration_minutes: 60\n        name: recurring-unavailable-time\n"
+            "  - day_of_week: {day_of_week}\n    busy_time_slots:\n      - start_time: '{start}'\n        duration_minutes: {minutes}\n        name: recurring-unavailable-time\n"
         ));
     }
     yaml

@@ -6,6 +6,7 @@ use chrono::{DateTime, Local, NaiveDate, NaiveTime, TimeZone};
 pub const RHO_GOAL: f64 = 0.7;
 pub const END_OF_DAY_OFFSET_MINUTES: i64 = DEFAULT_END_OF_DAY_OFFSET_MINUTES;
 pub const BAND_SECONDS_PER_DAY: i64 = 24 * 60 * 60;
+const DAYS_PER_WEEK: u8 = 7;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DailyBandDurations {
@@ -268,6 +269,24 @@ pub fn try_logical_date_end(
                 end_of_day_offset_minutes,
             })?;
     resolve_local_datetime(naive, policy.logical_date_end(date))
+}
+
+pub(crate) fn find_first_defer_time(
+    first_logical_date_start: DateTime<Local>,
+    free_time_manager: &mut dyn FreeTimeManagerTrait,
+    end_of_day_offset_minutes: i64,
+) -> Result<Option<DateTime<Local>>, ApplicationError> {
+    let mut start = first_logical_date_start;
+    for _ in 0..DAYS_PER_WEEK {
+        let next_start = try_next_logical_date_start(start)?;
+        let end =
+            try_logical_date_end(start.date_naive(), end_of_day_offset_minutes)?.min(next_start);
+        if let Some(available_at) = free_time_manager.first_free_minute(start, end) {
+            return Ok(Some(available_at));
+        }
+        start = next_start;
+    }
+    Ok(None)
 }
 
 #[cfg(test)]
