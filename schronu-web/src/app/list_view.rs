@@ -32,6 +32,24 @@ pub struct DateButtonViewModel {
     pub selected: bool,
 }
 
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+struct ListEntryFocus {
+    blocked: ReadSignal<bool>,
+    pending: Signal<bool>,
+}
+
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+#[component]
+pub(super) fn ListScreen(focus_blocked: ReadSignal<bool>, children: Element) -> Element {
+    let pending = use_signal(|| true);
+    use_context_provider(|| ListEntryFocus {
+        blocked: focus_blocked,
+        pending,
+    });
+    rsx! { section { class: "list-screen", {children} } }
+}
+
 #[component]
 pub(super) fn DeviationSortHeading(
     class: &'static str,
@@ -341,7 +359,6 @@ fn ListControls(
     on_submit_date_input: EventHandler<()>,
     on_filter_change: EventHandler<String>,
 ) -> Element {
-    let mut filter_input = use_signal(|| None::<Rc<MountedData>>);
     rsx! {
         div { class: "list-controls",
             form {
@@ -377,34 +394,60 @@ fn ListControls(
                 }
             }
             if search_available {
-                div { class: "task-name-filter", role: "search",
-                    input {
-                        class: "task-name-filter-input",
-                        r#type: "text",
-                        value: filter_text.clone(),
-                        aria_label: "タスク名を検索",
-                        placeholder: "タスク名を検索",
-                        onmounted: move |element| filter_input.set(Some(element.data())),
-                        oninput: move |event| on_filter_change.call(event.value()),
-                    }
-                    if !filter_text.is_empty() {
-                        button {
-                            class: "task-name-filter-clear",
-                            r#type: "button",
-                            aria_label: "検索文字列をクリア",
-                            onclick: move |_| async move {
-                                on_filter_change.call(String::new());
-                                if let Some(input) = filter_input.cloned() {
-                                    let _ = input.set_focus(true).await;
-                                }
-                            },
-                            "×"
-                        }
-                    }
-                }
+                TaskNameFilter { filter_text, on_filter_change }
             }
             if let Some(ref error) = date_input_error {
                 p { id: "date-input-error", class: "date-input-error", role: "alert", "{error}" }
+            }
+        }
+    }
+}
+
+#[component]
+fn TaskNameFilter(filter_text: String, on_filter_change: EventHandler<String>) -> Element {
+    let mut filter_input = use_signal(|| None::<Rc<MountedData>>);
+    #[cfg(all(feature = "web", target_arch = "wasm32"))]
+    {
+        let entry_focus = try_use_context::<ListEntryFocus>();
+        use_effect(move || {
+            let Some(mut entry_focus) = entry_focus else {
+                return;
+            };
+            if !*entry_focus.pending.peek() || (entry_focus.blocked)() {
+                return;
+            }
+            if let Some(input) = filter_input.cloned() {
+                entry_focus.pending.set(false);
+                spawn(async move {
+                    let _ = input.set_focus(true).await;
+                });
+            }
+        });
+    }
+    rsx! {
+        div { class: "task-name-filter", role: "search",
+            input {
+                class: "task-name-filter-input",
+                r#type: "text",
+                value: filter_text.clone(),
+                aria_label: "タスク名を検索",
+                placeholder: "タスク名を検索",
+                onmounted: move |element| filter_input.set(Some(element.data())),
+                oninput: move |event| on_filter_change.call(event.value()),
+            }
+            if !filter_text.is_empty() {
+                button {
+                    class: "task-name-filter-clear",
+                    r#type: "button",
+                    aria_label: "検索文字列をクリア",
+                    onclick: move |_| async move {
+                        on_filter_change.call(String::new());
+                        if let Some(input) = filter_input.cloned() {
+                            let _ = input.set_focus(true).await;
+                        }
+                    },
+                    "×"
+                }
             }
         }
     }

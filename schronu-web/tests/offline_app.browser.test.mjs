@@ -198,6 +198,20 @@ async function withBrowser(profile, url, timezoneId, visit, { offlineAtStartup =
                     return Boolean(button);
                 })()`));
             },
+            async whileResponseHeld(path, start, check) {
+                let reply;
+                onPaused = event => { reply = event; };
+                await command("Fetch.enable", { patterns: [{ urlPattern: "*" + path, requestStage: "Response" }] });
+                try {
+                    await start();
+                    const { requestId } = await until("held reply for " + path, () => reply);
+                    await check();
+                    await command("Fetch.continueRequest", { requestId });
+                } finally {
+                    onPaused = undefined;
+                    await command("Fetch.disable");
+                }
+            },
             async dropSyncReply() {
                 const interrupted = Promise.withResolvers();
                 onPaused = async ({ requestId, responseStatusCode }) => {
@@ -1729,6 +1743,56 @@ test("offline rho shows the saved week without server reads", {
     }
 });
 
+const taskSearchIsFocused = page => page.evaluate(
+    "document.activeElement?.matches('.task-name-filter-input') === true");
+
+function expectTaskSearchFocus(page) {
+    return until("task name search focus", () => taskSearchIsFocused(page));
+}
+
+test("online task name search takes focus once per list entry", {
+    skip: !(chrome && serverBinary), timeout: 90_000,
+}, async () => {
+    const work = await mkdtemp(join(tmpdir(), "schronu-list-focus-"));
+    const profile = join(work, "profile");
+    const server = await isolatedServer(work);
+    try {
+        await server.start();
+        await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await page.click("一覧");
+            await expectTaskSearchFocus(page);
+            const nextDate = await until("online list ready", () => page.evaluate(`
+                !document.querySelector('.background-refresh-status, main[inert]') &&
+                document.querySelector('.date-pill[title][aria-pressed=false]:not(:disabled)')?.title`));
+
+            await page.evaluate("document.querySelector('.date-jump-input').focus()");
+            await page.click("一覧");
+            assert.equal(await page.evaluate("document.activeElement?.matches('.date-jump-input')"), true);
+            const listRequests = page.requestCount("/api/web_list_tasks");
+            await page.click(nextDate);
+            await until("another date selected", () => page.requestCount("/api/web_list_tasks") > listRequests &&
+                page.evaluate(`!document.querySelector('main[inert]') &&
+                    document.querySelector('.date-pill[aria-pressed=true]')?.title === ${JSON.stringify(nextDate)}`));
+            assert.equal(await taskSearchIsFocused(page), false);
+
+            await page.click("完了");
+            await until("completed list ready", () => page.evaluate(
+                "!document.querySelector('main[inert]') && Boolean(document.querySelector('.completed-report-summary'))"));
+            assert.equal(await taskSearchIsFocused(page), false);
+            await page.click("セッション");
+            await page.whileResponseHeld("/api/web_list_tasks", () => page.click("一覧"), async () => {
+                await until("scheduled list behind the overlay", () => page.evaluate(
+                    "Boolean(document.querySelector('main[inert] .task-name-filter-input'))"));
+                assert.equal(await taskSearchIsFocused(page), false);
+            });
+            await expectTaskSearchFocus(page);
+        });
+        await withBrowser(profile, server.url, "Asia/Tokyo", expectTaskSearchFocus);
+    } finally {
+        try { await server.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }
+    }
+});
+
 test("shared dates, local controls and completion mode survive offline restart and sync", {
     skip: !(chrome && serverBinary), timeout: 120_000,
 }, async () => {
@@ -1792,6 +1856,7 @@ test("shared dates, local controls and completion mode survive offline restart a
             await until("graph date clears all and restores the sorted daily list", () => page.evaluate(
                 `document.querySelector('.date-pill[aria-pressed=true]')?.title === "${first}" &&
                 !!document.querySelector('.deviation-heading[aria-sort=descending]') && !document.querySelector('.all-task-table')`));
+            await expectTaskSearchFocus(page);
             assert.equal(await value(page, dateField), first.split("-").map(Number).join("/"));
             await page.click(second);
             assert.equal(await page.evaluate("document.querySelector('.date-jump-submit').disabled"), true);
@@ -1820,6 +1885,7 @@ test("shared dates, local controls and completion mode survive offline restart a
             await expectLoadTab(page, "ρ推移");
             await shortcut(page, "H");
             await savedSchedule(page);
+            await expectTaskSearchFocus(page);
             assert.equal(await value(page, dateField), second.split("-").map(Number).join("/"));
             await shortcut(page, "L", filterField);
             await shortcut(page, "L", "body", true);
@@ -1833,6 +1899,7 @@ test("shared dates, local controls and completion mode survive offline restart a
         });
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
             await page.show("1月4日の完了");
+            await expectTaskSearchFocus(page);
             assert.equal(await value(page, dateField), "2025/1/4");
             assert.equal(await value(page, filterField), "検索条件");
             assert.equal(page.apiRequestCount(), 0);

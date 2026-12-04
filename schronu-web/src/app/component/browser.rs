@@ -9,7 +9,9 @@ use super::super::component_models::{
 };
 use super::super::component_runtime::{ComponentAction, ComponentOrchestrator};
 use super::super::create_task_view::CreateTaskView;
-use super::super::list_view::{AllTasksViewStatus, CompletedListView, ListModeControl, ListView};
+use super::super::list_view::{
+    AllTasksViewStatus, CompletedListView, ListModeControl, ListScreen, ListView,
+};
 use super::super::load_view::LoadView;
 use super::super::long_press_browser::BrowserLongPressScheduler;
 use super::super::long_press_controller::LongPressSchedulerHandle;
@@ -94,7 +96,10 @@ pub(in crate::app) fn use_tab_shortcuts(mut on_key: impl FnMut(&str) -> Option<(
 }
 
 #[component]
-pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> Element {
+pub(in crate::app) fn BrowserApp(
+    host_inert: bool,
+    on_prepare: EventHandler<Vec<WorkSession>>,
+) -> Element {
     let mut completed_time_ascending = use_signal(|| false);
     let mut deviation_order = use_signal(|| false);
     let mut client = use_signal(ComponentOrchestrator::new);
@@ -414,7 +419,7 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
                     },
                 }
             } else if active_tab == ActiveTab::List {
-                section { class: "list-screen",
+                ListScreen { focus_blocked: host_inert || server_effect_in_flight,
                     div { class: "list-toolbar",
                         ListModeControl {
                             selected_mode: list_mode,
