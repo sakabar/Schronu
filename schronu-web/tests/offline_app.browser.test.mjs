@@ -694,6 +694,7 @@ test("offline schedule, cold timer restoration and replay of a committed split",
             await page.click("設定");
             await prepareOffline(page);
             await savedSchedule(page);
+            const calls = page.apiRequestCount();
             await page.click("負荷");
             await expectLoadTab(page, "ρ推移");
             await page.click("日別負荷");
@@ -702,8 +703,23 @@ test("offline schedule, cold timer restoration and replay of a committed split",
             assert.equal(await page.evaluate("document.querySelector('.offline-sync')"), null);
             assert.equal(await page.evaluate("document.querySelectorAll('.load-day').length"), 14);
             assert.equal(await page.evaluate("document.querySelectorAll('.load-day:disabled').length"), 0);
+            await page.evaluate("document.querySelectorAll('.load-day')[6].click()");
+            const lastSavedDate = await until("scheduled dates after load date selection", () => page.evaluate(
+                "[...document.querySelectorAll('.task-list-view .date-pill[title]')].at(-1)?.title"));
+            assert.equal(await page.evaluate("document.querySelector('.date-pill[title][aria-pressed=true]')?.title"), lastSavedDate);
+            assert.equal(await page.evaluate("document.querySelector('.date-jump-input').value"), "");
+            const nextDay = new Date(lastSavedDate + "T00:00:00Z");
+            nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+            const firstUnsavedDate = nextDay.toISOString().slice(0, 10);
+            await page.click("負荷");
+            await page.click("日別負荷");
+            await page.show("から14日の負荷");
             await page.evaluate("document.querySelectorAll('.load-day')[7].click()");
-            await page.show("この日のデータは保存されていません");
+            await page.show(firstUnsavedDate + " この日のデータは保存されていません");
+            assert.equal(await page.evaluate("document.querySelector('.date-jump-input').value"),
+                firstUnsavedDate.split("-").map(Number).join("/"));
+            assert.equal(await page.evaluate("document.querySelector('.date-pill[title][aria-pressed=true]')"), null);
+            assert.equal(page.apiRequestCount(), calls);
             await page.click("負荷");
             await page.click("繰返負荷");
             await page.show("から28日の負荷");
