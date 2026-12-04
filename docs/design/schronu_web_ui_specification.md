@@ -410,7 +410,7 @@ cursorなしでrepositoryを読むcommandでは`operation_now`を1回だけ取�
 
 clientは一覧rowの`defer_plan.mode`だけで操作を分岐する。`Normal`は最初のclickで送信し、`DeadlineLimited`は実効延期日時、`RoutinePeriod`は反復日数を行内表示して確定まで送信しない。確認表示とキャンセルでは通信しない。
 
-入力は`DeferTaskRequest { task_id: UUID, selected_logical_date: YYYY-MM-DD, expected_plan: DeferPlan }`とする。applicationは希望延期先を`max(selected logical date, current logical date) + 1日`の06:00として算出する。希望延期先が既存の`deadline - 見積時間 - 5分`以前なら`Normal`、それより後で直接の親に反復日数があれば`RoutinePeriod`、それ以外は`DeadlineLimited`とする。同時刻は`Normal`に含める。serverはtransaction内でplanを再計算し、mode、希望日時、実効日時、反復日数を含む`expected_plan`全体と異なる場合は`defer_plan_changed`を返して保存しない。clientはmutation safetyを解除して選択日の一覧を再取得する。一致時は`Normal`を希望時刻、`DeadlineLimited`を期限上限までPendingにし、`RoutinePeriod`をCLI `W`と同じ次周期へ移動して1回だけ保存する。current taskとWeb sessionは変更しない。
+入力は`DeferTaskRequest { task_id: UUID, selected_logical_date: YYYY-MM-DD, expected_plan: DeferPlan }`とする。applicationは `max(selected logical date, current logical date) + 1日` から、各日の06:00を含み、設定の日次終端と翌日06:00の早い方を含まない範囲で、毎週固定の `busy_time_slot` を除いた最初の空き分を探す。日付別一覧では表示日ごとに希望時刻を1回計算して各実taskのplanに使う。対象日を含む7 logical datesに空きがなければ `defer_plan` を省いて一覧を返す。希望延期先が既存の`deadline - 見積時間 - 5分`以前なら`Normal`、それより後で直接の親に反復日数があれば`RoutinePeriod`、それ以外は`DeadlineLimited`とする。同時刻は`Normal`に含める。serverはtransaction内で最新の固定予定を読み込み、planを再計算する。候補がなくなった場合や、mode、希望日時、実効日時、反復日数を含む `expected_plan` 全体と異なる場合は `defer_plan_changed` を返して保存しない。clientはmutation safetyを解除して選択日の一覧を再取得する。一致時は`Normal`を希望時刻、`DeadlineLimited`を期限上限までPendingにし、`RoutinePeriod`をCLI `W`と同じ次周期へ移動して1回だけ保存する。current taskとWeb sessionは変更しない。
 
 ### 4.7 `record_session`
 
@@ -815,7 +815,7 @@ SSR初期HTMLとbrowser側のhydration前表示は、同じ非blockingな復元s
 - 予定一覧の標準偏差は繰返回本体・予測回に表示し、子工程と単発は `—` とする。見出しで降順と予定順を切り替える。降順は秒で比較し、同値は予定順、欠落は末尾とする。検索後、表示上限より前に整列し、降順では時系列の区切りを表示しない。
 
 - 全件一覧は`all-task-table` modifierを付け、幅460px超では`44px 8.25rem 60px minmax(0, 1fr)`の4列gridにする。幅460px以下の全件一覧は予定列を7.125remとする。
-- rowは全幅で32px以上の1行とし、row間を罫線だけで区切る。cellの上下paddingは`0.125rem`とし、card用の行間、角丸、影は使用しない。操作cellはrank 0の実taskで幅44px・高さ32pxの「＋/✓」と「→」を並べる。日付別のrank非0の実taskでは左44pxを空け、右に先送りplanがあれば「→」を置く。全件のrank非0と予測行は空cellとする。
+- rowは全幅で32px以上の1行とし、row間を罫線だけで区切る。cellの上下paddingは`0.125rem`とし、card用の行間、角丸、影は使用しない。操作cellはrank 0の実taskで幅44px・高さ32pxの「＋/✓」を置き、先送りplanがあれば「→」を並べる。日付別のrank非0の実taskでは左44pxを空け、右に先送りplanがあれば「→」を置く。全件のrank非0と予測行は空cellとする。
 - 空き時間行は4列を結合した32px以上の非操作rowとし、muted背景と中央寄せ文言だけを持たせる。task操作、予定、標準偏差、task名、event listenerは生成しない。
 - 予定と標準偏差は小さい等幅数字の固定列として折り返さず、日付別予定の3桁を超える分数と全件一覧の日付を省略しない。締切超過・当日締切・将来締切は予定列の時刻または日付をそれぞれ濃い赤・黄・緑の太字と淡い同系色の背景で表示する。締切なしは同じ余白と角丸で白い背景を付け、通常の文字色と太さを使う。日付別の開始時刻は通常ウェイトの5chに左右の余白を加えた固定幅とし、後続の予定分数の横位置を揃える。予定セルのaccessible labelに締切の状態と日時を加える。task名だけを`min-width: 0`、`white-space: nowrap`、`overflow-x: auto`、`overflow-y: hidden`としてcell内で横スクロール可能にし、縦scrollbarを生成せず全文をDOMへ保持する。task名のscroll領域はkeyboard focusとfocus-visible表示を持ち、横panがpage全体の横移動へ伝播しないようにする。
 
@@ -863,7 +863,7 @@ SSR初期HTMLとbrowser側のhydration前表示は、同じ非blockingな復元s
 | 全件検索 | なし | なし | 検索編集でview stateを保存 | client内で検索に一致する全行を表示 | なし |
 | 自動セッション | `auto_session`。読込終了後に`load_band` | なし | session追加 | なし | なし |
 | 一覧の「セッション」 | なし | なし | session追加 | 追加成功後にセッションtabへ切替 | なし |
-| 一覧の「先送り」 | `Normal`は即時、`DeadlineLimited`と`RoutinePeriod`は行内確認後に表示日・期待plan全体付きで`safety marker`を保存して`defer_task`。成功または`defer_plan_changed`後に`list_tasks`。読込終了後に`load_band` | 表示日と現在日の遅い方の翌日06:00を希望先とし、期限余裕に応じて通常延期、期限上限への短縮、次周期移動を選択 | 確認表示とキャンセルは一時UI stateだけを変更。送信前marker設定、確定応答後marker解除 | 成功応答時に同一taskの全segmentを除去して保存し、選択日の一覧を再取得。plan変更時は除去せず再取得。検索と日付入力を維持 | なし |
+| 一覧の「先送り」 | `Normal`は即時、`DeadlineLimited`と`RoutinePeriod`は行内確認後に表示日・期待plan全体付きで`safety marker`を保存して`defer_task`。成功または`defer_plan_changed`後に`list_tasks`。読込終了後に`load_band` | 表示日と現在日の遅い方の翌日から最初の空き時刻を探し、期限余裕に応じて通常延期、期限上限への短縮、次周期移動を選択 | 確認表示とキャンセルは一時UI stateだけを変更。送信前marker設定、確定応答後marker解除 | 成功応答時に同一taskの全segmentを除去して保存し、選択日の一覧を再取得。plan変更時は除去せず再取得。検索と日付入力を維持 | なし |
 | 計測を破棄して再開 | なし | なし | sessionの開始時刻だけをclick時刻へ置換 | なし | なし |
 | 計測を破棄して解除 | session削除成功後にactive mode一覧取得、終了後に`load_band` | なし | session削除。成功後にbuffer再計算 | 一覧再取得responseで置換 | なし |
 | 記録して解除 | click時刻付きでsafety marker保存後に`record_session`。成功後にactive mode一覧取得、終了後に`load_band` | clickまでの実績保存1回 | 送信前marker設定とtimer停止。確定応答後marker解除。成功後session削除 | 一覧再取得responseで置換 | なし |
@@ -965,6 +965,7 @@ server操作ごとに`operation_now`は1回だけ取得し、経過秒算出、�
 - 時間表示: `Sleep`ではbuffer `+01:01:01`で`08:01:01`の通常色、`-00:01:00`で`06:59:00`の赤色、`-07:00:00`で`00:00:00`の赤色、`-07:00:01`で`-00:00:01`の赤色になることをcomponent testで検証する。 `Buffer`の符号・赤色・ARIA label、両表示の未取得、`Hidden`で取得状態にかかわらずパネルがないこと、および製品経路の定数接続も検証する。
 - buffer segment集計: 単一segment、同一taskの複数segment、複数task、進行中segment全量、同一logical date内の過去segment、`scheduled_work_seconds`合計overflowを検証する。
 - buffer更新: 実績変更後のschedule再生成と、日次終端の前後を問わず補正後の完了予定前のセッションが1件以上存在する間はbufferを停止し、セッション0件または全セッションが時間超過した間は実時間と同速で減算することを検証する。
+- 先送りは、固定予定を避けた候補時刻、空きのない日の繰り越し、7日とも空きがない一覧、候補時刻による締切判定、固定予定変更後の保存拒否を実repository経路で検証する。
 - read model: 指定日、開始時刻順、複数segment、schedule rank 0判定(task tree上の子の有無に非依存)、締切、候補なしの自動選定。
 - 共有segment metadata: `get_schedule`の対応順を保つlogical date、06:00境界、`rank == 0`だけを葉とする判定を固定し、CLI「全」、日付別Web、全件Webが共通helperを使用することを検証する。
 - 全件read model: 全表示対象task/occurrence segmentとの1対1対応、順序、連続index、同一occurrenceの複数segment、親子、Pending葉、締切label・超過、500/501境界を実repository経路で検証する。
@@ -1020,7 +1021,7 @@ server操作ごとに`operation_now`は1回だけ取得し、経過秒算出、�
 - 通常比の追加検証: 正負・zero・分未満・100時間以上、今回task自身と未完了の子孫の実績から独立した計算、今回task自身と未完了の子孫の見積と完了済みの子孫の実績の合計、完了済みの実績0秒、別の繰返親の除外、複数segment・複数日、複数回と予測の混在、加算・減算overflow、DTOとwireの追加mapの保持と欠落時補完、全表示範囲と旧payload fallbackの6列・列位置、正負の色と0の通常色、320pxから1024pxの幅を検証する。
 - 負荷tabの初回進入・再進入・再選択だけでは通信せず、初回表示・全tabからのreload・背景再試行・自動セッション・予定/完了/全件一覧の取得終了後に日別・繰返負荷を1回取得し、その終了後に表示tabにかかわらず共有日のρ推移を1回取得することをcomponentの製品応答経路で検証する。元の取得失敗・候補なしでも連動し、bootstrapと一覧の連続取得や全件の複数pageでは重複させず、古い・無効化済み・重複応答は無視する。背景通信のoverlay非表示、元のerrorと再試行状態、負荷取得失敗時の直前表示・手動再試行も確認する。
 - 各tabで選択中の画面だけがDOMへ存在し、タイトルは存在せず、持ち歩きロックbarとbufferはセッションtabだけに存在することを確認する。barを隠した一覧・作成・負荷でも持ち歩きロックのmutation guardが有効であることを確認する。
-- rank 0の一覧rowだけにセッションbuttonとclick listenerがあり、rank非0にはセッションbuttonとそのclick listenerがないことを確認する。日付別の親taskには先送りbuttonとclick listenerがあり、通常は即時、期限制限・次周期移動は確認後だけ送信することを確認する。
+- rank 0の一覧rowだけにセッションbuttonとclick listenerがあり、rank非0にはセッションbuttonとそのclick listenerがないことを確認する。日付別で先送りplanを持つ親taskには先送りbuttonとclick listenerがあり、通常は即時、期限制限・次周期移動は確認後だけ送信することを確認する。
 - 日付parserは同日、未来、過去、年境界、完全日付、前後空白、不正形式、不正calendar日付、範囲overflowをcontract testで確認する。component testでは日付入力と検索のDOM順、入力・submit callback、正規化値の保持、曜日buttonでのclear、inline errorとARIA関連付けを確認する。
 - 完了modeの日付buttonが今日から7日前までの8件であること、年省略入力の直近過去日・閏年・Chrono下限、明示年の将来日を確認する。mode切替、日付操作、mutation後再取得がactive endpointを1回だけ選び、異なるmodeとstale responseを無視することを確認する。
 - 完了表の4列、見積列の非表示、task名とProject名の上下順、行見出し、件数、空結果、localの分精度完了時刻、100時間以上、正・負・zeroの符号付き差と赤・青・muted色、task名だけの検索、read-only DOM、Project/task全文、320pxでの表全体の収まりと最終cell内scrollをcomponent/CSS contract testで確認する。集計はapplicationとserviceのtestで、現在logical dateの開始・現在時刻・日次終端、過去日の全日、現在時刻以前の`busy_time_slot`控除、利用可能時間0秒を確認する。

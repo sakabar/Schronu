@@ -203,16 +203,20 @@ mod tests {
 
     #[test]
     fn 先送りplan変更は一覧再取得可能なerrorへ分類する() {
-        let mapped = crate::WebError::from(WebReadError::Application(
-            ApplicationError::DeferPlanChanged {
-                expected: schronu::application::task_use_case::DeferMode::Normal,
-                actual: schronu::application::task_use_case::DeferMode::RoutinePeriod,
-            },
-        ));
+        use schronu::application::task_use_case::DeferMode;
 
-        assert_eq!(mapped.code, web_error_codes::DEFER_PLAN_CHANGED);
-        assert_eq!(mapped.retry_advice, RetryAdvice::Retry);
-        assert_eq!(mapped.current_actual_work_seconds, None);
+        for actual in [Some(DeferMode::RoutinePeriod), None] {
+            let mapped = crate::WebError::from(WebReadError::Application(
+                ApplicationError::DeferPlanChanged {
+                    expected: DeferMode::Normal,
+                    actual,
+                },
+            ));
+
+            assert_eq!(mapped.code, web_error_codes::DEFER_PLAN_CHANGED);
+            assert_eq!(mapped.retry_advice, RetryAdvice::Retry);
+            assert_eq!(mapped.current_actual_work_seconds, None);
+        }
     }
 
     #[test]

@@ -50,9 +50,10 @@ use crate::application::schedule_use_case::{get_schedule, ScheduledTaskView};
 use crate::application::task_link::resolve_task_link_by_id;
 use crate::application::task_use_case::{
     add_actual_work, complete_task_with_sample_exclusion, complete_work_slice, create_task,
-    estimated_work_seconds_from_minutes, execute_defer_task_plan, get_task, set_estimate,
-    validate_task_name, ApplicationError, CompleteTaskInput, CompleteTaskOutput,
-    CompleteWorkSliceInput, CreateTaskInput, TaskCreationDay, TaskFactory,
+    estimated_work_seconds_from_minutes, execute_defer_task_plan,
+    find_defer_time_for_selected_date, get_task, set_estimate, validate_task_name,
+    ApplicationError, CompleteTaskInput, CompleteTaskOutput, CompleteWorkSliceInput,
+    CreateTaskInput, TaskCreationDay, TaskFactory,
 };
 use all_tasks::AllTaskSnapshots;
 use chrono::{DateTime, Local, NaiveDate};
@@ -325,9 +326,11 @@ impl WebService {
             let schedule = get_schedule(repository).map_err(WebReadCoreError::Application)?;
             let data = build_scheduled_task_rows(
                 repository,
+                free_time_manager,
                 &schedule,
                 logical_date,
                 repository.get_last_synced_time(),
+                offset,
             )?;
             let snapshot = build_server_snapshot_from_schedule(
                 repository,
@@ -467,10 +470,17 @@ impl WebService {
     ) -> Result<ServerSnapshot, WebReadError> {
         let input = prepare_defer_task_input(request).map_err(WebReadError::InvalidInput)?;
         self.run_mutation_at(operation_now, |repository, free_time_manager, offset| {
+            let requested_pending_until = find_defer_time_for_selected_date(
+                repository.get_last_synced_time(),
+                input.selected_logical_date,
+                free_time_manager,
+                offset,
+            )
+            .map_err(WebReadCoreError::Application)?;
             execute_defer_task_plan(
                 repository,
                 input.task_id,
-                input.selected_logical_date,
+                requested_pending_until,
                 &input.expected_plan,
             )
             .map_err(WebReadCoreError::Application)?;

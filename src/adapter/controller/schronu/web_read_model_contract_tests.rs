@@ -1,13 +1,32 @@
 use super::web_service::{
     build_all_task_rows, build_auto_session_dto, build_band_days, build_scheduled_task_rows,
-    DeadlineDisplayKind, DeferModeDto, TaskDisplayKind,
+    DeadlineDisplayKind, DeferModeDto, ScheduledTaskRowDto, TaskDisplayKind,
 };
+use crate::adapter::gateway::free_time_manager::FreeTimeManager;
+use crate::application::daily_capacity::END_OF_DAY_OFFSET_MINUTES;
 use crate::application::schedule_use_case::{ScheduleOccurrenceKey, ScheduledTaskView};
 use crate::application::task_use_case::get_task;
 use crate::entity::task::{Status, TaskAttr, TaskHandle};
 use crate::test_support::{TestFreeTimeManager, TestTaskRepository};
-use chrono::{Duration, Local, NaiveDate, TimeZone};
+use chrono::{DateTime, Duration, Local, NaiveDate, TimeZone};
 use uuid::Uuid;
+
+fn scheduled_task_rows(
+    repository: &TestTaskRepository,
+    schedule: &[ScheduledTaskView],
+    logical_date: NaiveDate,
+    now: DateTime<Local>,
+) -> Vec<ScheduledTaskRowDto> {
+    build_scheduled_task_rows(
+        repository,
+        &mut FreeTimeManager::new(),
+        schedule,
+        logical_date,
+        now,
+        END_OF_DAY_OFFSET_MINUTES,
+    )
+    .unwrap()
+}
 
 #[test]
 fn daily_and_all_rows_preserve_original_pending_until_for_session_start() {
@@ -21,13 +40,12 @@ fn daily_and_all_rows_preserve_original_pending_until_for_session_start() {
     task.set_pending_until(until).unwrap();
     let repository = TestTaskRepository::new(vec![task], now);
     let schedule = get_schedule(&repository).unwrap();
-    let daily = build_scheduled_task_rows(
+    let daily = scheduled_task_rows(
         &repository,
         &schedule,
         NaiveDate::from_ymd_opt(2026, 12, 31).unwrap(),
         now,
-    )
-    .unwrap();
+    );
     let all = build_all_task_rows(&repository, &schedule, now).unwrap();
     assert!(!daily.is_empty());
     assert!(!all.is_empty());
@@ -69,8 +87,7 @@ fn cli_and_web_place_zero_work_tasks_after_preceding_work() {
         .collect::<Vec<_>>();
     let mut repository = TestTaskRepository::new(tasks, now);
     let schedule = get_schedule(&repository).unwrap();
-    let web_rows =
-        build_scheduled_task_rows(&repository, &schedule, now.date_naive(), now).unwrap();
+    let web_rows = scheduled_task_rows(&repository, &schedule, now.date_naive(), now);
     let mut free_time = TestFreeTimeManager::new(600);
     let cli = build_show_all_tasks_display_with_config(
         &mut None,
@@ -141,8 +158,7 @@ fn projected_occurrenceはread_onlyの一覧rowを構築する() {
         rank: 0,
     }];
 
-    let scheduled_rows =
-        build_scheduled_task_rows(&repository, &schedule, start.date_naive(), start).unwrap();
+    let scheduled_rows = scheduled_task_rows(&repository, &schedule, start.date_naive(), start);
     let all_rows = build_all_task_rows(&repository, &schedule, start).unwrap();
 
     assert_eq!(scheduled_rows.len(), 1);
@@ -229,7 +245,7 @@ fn listは指定logical_dateだけを開始時刻のstable昇順でsegment単位
         },
     ];
 
-    let rows = build_scheduled_task_rows(&repository, &schedule, date, day_start).unwrap();
+    let rows = scheduled_task_rows(&repository, &schedule, date, day_start);
     let all_rows = build_all_task_rows(&repository, &schedule, day_start).unwrap();
 
     for row in &rows {
@@ -297,7 +313,7 @@ fn listのdtoはtask値とdeadlineとleaf判定を情報を落とさず返す() 
     let task = get_task(&repository, task_id).unwrap().unwrap();
     let deadline = task.deadline_time.unwrap();
 
-    let rows = build_scheduled_task_rows(
+    let rows = scheduled_task_rows(
         &repository,
         &[ScheduledTaskView {
             occurrence: ScheduleOccurrenceKey::Actual { task_id },
@@ -311,8 +327,7 @@ fn listのdtoはtask値とdeadlineとleaf判定を情報を落とさず返す() 
         }],
         date,
         start,
-    )
-    .unwrap();
+    );
 
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].task.task_id, Some(task_id.hyphenated().to_string()));
@@ -405,7 +420,7 @@ fn listのdtoは予定終了が締切を過ぎる場合だけmisses_deadlineに�
         })
         .collect::<Vec<_>>();
 
-    let rows = build_scheduled_task_rows(&repository, &schedule, date, start).unwrap();
+    let rows = scheduled_task_rows(&repository, &schedule, date, start);
 
     for (row, (_, expected_label, expected_miss)) in rows.iter().zip(cases) {
         assert_eq!(row.deadline_label, expected_label);
@@ -447,7 +462,7 @@ fn listは固定・祖先から継承した繰返・単発を分類する() {
         })
         .collect::<Vec<_>>();
 
-    let rows = build_scheduled_task_rows(&repository, &schedule, date, start).unwrap();
+    let rows = scheduled_task_rows(&repository, &schedule, date, start);
 
     assert_eq!(rows[0].task_display_kind, TaskDisplayKind::Fixed);
     assert_eq!(rows[1].task_display_kind, TaskDisplayKind::Repetitive);
@@ -500,7 +515,7 @@ fn listは締切なし・超過・当日・将来をlogical_date境界で分類�
         })
         .collect::<Vec<_>>();
 
-    let rows = build_scheduled_task_rows(&repository, &schedule, date, start).unwrap();
+    let rows = scheduled_task_rows(&repository, &schedule, date, start);
 
     assert_eq!(rows[0].deadline_display_kind, DeadlineDisplayKind::None);
     assert_eq!(rows[1].deadline_display_kind, DeadlineDisplayKind::Overrun);
@@ -530,7 +545,7 @@ fn listのleaf判定はtask_treeの子ではなくschedule_rank_0だけを採用
     assert!(!rank_zero_task.child_ids.is_empty());
     assert!(rank_one_task.child_ids.is_empty());
 
-    let rows = build_scheduled_task_rows(
+    let rows = scheduled_task_rows(
         &repository,
         &[
             ScheduledTaskView {
@@ -560,8 +575,7 @@ fn listのleaf判定はtask_treeの子ではなくschedule_rank_0だけを採用
         ],
         date,
         start,
-    )
-    .unwrap();
+    );
 
     assert!(rows[0].is_leaf);
     assert!(!rows[1].is_leaf);
@@ -831,7 +845,7 @@ fn 一覧の前倒し日数は保留解除と予測回の論理日差を使う()
         };
         let schedule = [segment];
         let date = schedule[0].scheduled_start.date_naive();
-        let daily = build_scheduled_task_rows(&repository, &schedule, date, now).unwrap();
+        let daily = scheduled_task_rows(&repository, &schedule, date, now);
         let all = build_all_task_rows(&repository, &schedule, now).unwrap();
         for value in [
             serde_json::to_value(&daily[0]).unwrap(),
@@ -860,13 +874,12 @@ fn 一覧の前倒し日数は午前6時を日付境界にする() {
             rank: 0,
         };
         let schedule = [segment];
-        let daily = build_scheduled_task_rows(
+        let daily = scheduled_task_rows(
             &repository,
             &schedule,
             schedule[0].scheduled_start.date_naive(),
             now,
-        )
-        .unwrap();
+        );
         let all = build_all_task_rows(&repository, &schedule, now).unwrap();
         assert_eq!(daily[0].advanceable_days, expected);
         assert_eq!(all[0].advanceable_days, expected);

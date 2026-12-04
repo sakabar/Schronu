@@ -1,6 +1,6 @@
 use super::*;
 use crate::application::interface::ProjectRegistrationError;
-use crate::test_support::TestTaskRepository;
+use crate::test_support::{TestFreeTimeManager, TestTaskRepository};
 use chrono::TimeZone;
 use std::cell::Cell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -1096,33 +1096,25 @@ fn defer_task_by_policy_通常taskは指定時刻までpendingにする() {
 }
 
 #[test]
-fn plan_defer_taskは表示日と現在日の遅い方の翌日06時を希望延期先にする() {
-    let task = crate::test_support::new_task_handle("表示日基準の延期").unwrap();
-    let task_id = task.get_id().unwrap();
-    let repository = TestTaskRepository::new(vec![task], fixed_now());
-
-    let future = plan_defer_task(
-        &repository,
-        task_id,
-        NaiveDate::from_ymd_opt(2026, 8, 15).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(future.mode, DeferMode::Normal);
-    assert_eq!(
-        future.requested_pending_until,
-        Local.with_ymd_and_hms(2026, 8, 16, 6, 0, 0).unwrap()
-    );
-
-    let past = plan_defer_task(
-        &repository,
-        task_id,
-        NaiveDate::from_ymd_opt(2026, 8, 10).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(
-        past.requested_pending_until,
-        Local.with_ymd_and_hms(2026, 8, 12, 6, 0, 0).unwrap()
-    );
+fn find_defer_timeは表示日と現在日の遅い方の翌日から探す() {
+    let mut free_time = TestFreeTimeManager::new(24 * 60);
+    for (selected_day, expected_day) in [(15, 16), (10, 12)] {
+        let candidate = find_defer_time_for_selected_date(
+            fixed_now(),
+            NaiveDate::from_ymd_opt(2026, 8, selected_day).unwrap(),
+            &mut free_time,
+            DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        )
+        .unwrap();
+        assert_eq!(
+            candidate,
+            Some(
+                Local
+                    .with_ymd_and_hms(2026, 8, expected_day, 6, 0, 0)
+                    .unwrap()
+            )
+        );
+    }
 }
 
 #[test]
@@ -1147,22 +1139,22 @@ fn plan_defer_taskは期限余裕とルーチン性でmodeを分類する() {
     );
     routine.set_estimated_work_seconds(15 * 60).unwrap();
 
-    let selected = NaiveDate::from_ymd_opt(2026, 8, 11).unwrap();
+    let requested = Local.with_ymd_and_hms(2026, 8, 12, 6, 0, 0).unwrap();
     let repository = TestTaskRepository::new(vec![normal.clone(), limited.clone()], fixed_now());
     assert_eq!(
-        plan_defer_task(&repository, normal.get_id().unwrap(), selected)
+        plan_defer_task(&repository, normal.get_id().unwrap(), requested)
             .unwrap()
             .mode,
         DeferMode::Normal
     );
-    let limited_plan = plan_defer_task(&repository, limited.get_id().unwrap(), selected).unwrap();
+    let limited_plan = plan_defer_task(&repository, limited.get_id().unwrap(), requested).unwrap();
     assert_eq!(limited_plan.mode, DeferMode::DeadlineLimited);
     assert_eq!(
         limited_plan.effective_pending_until,
         Some(Local.with_ymd_and_hms(2026, 8, 12, 5, 59, 59).unwrap())
     );
     let routine_plan =
-        plan_defer_task(&routine_repository, routine.get_id().unwrap(), selected).unwrap();
+        plan_defer_task(&routine_repository, routine.get_id().unwrap(), requested).unwrap();
     assert_eq!(routine_plan.mode, DeferMode::RoutinePeriod);
     assert_eq!(routine_plan.repetition_interval_days, Some(7));
 }
@@ -1189,12 +1181,12 @@ fn execute_defer_task_planはmode変更時にtaskを変更しない() {
         execute_defer_task_plan(
             &mut repository,
             task_id,
-            NaiveDate::from_ymd_opt(2026, 8, 11).unwrap(),
+            Some(expected_plan.requested_pending_until),
             &expected_plan,
         ),
         Err(ApplicationError::DeferPlanChanged {
             expected: DeferMode::Normal,
-            actual: DeferMode::DeadlineLimited,
+            actual: Some(DeferMode::DeadlineLimited),
         })
     );
     assert_eq!(task.get_orig_status().unwrap(), Status::Todo);
@@ -1218,12 +1210,12 @@ fn execute_defer_task_planは同じmodeでも延期先変更時にtaskを変更�
         execute_defer_task_plan(
             &mut repository,
             task_id,
-            NaiveDate::from_ymd_opt(2026, 8, 11).unwrap(),
+            Some(Local.with_ymd_and_hms(2026, 8, 12, 6, 0, 0).unwrap()),
             &stale_plan,
         ),
         Err(ApplicationError::DeferPlanChanged {
             expected: DeferMode::Normal,
-            actual: DeferMode::Normal,
+            actual: Some(DeferMode::Normal),
         })
     );
     assert_eq!(task.get_orig_status().unwrap(), Status::Todo);
@@ -1236,16 +1228,12 @@ fn execute_defer_task_planは余裕不足のルーチンを次周期へ送る() 
     let (task, mut repository) = routine_task_for_defer_policy(fixed_now(), original_deadline);
     task.set_estimated_work_seconds(15 * 60).unwrap();
 
-    let expected_plan = plan_defer_task(
-        &repository,
-        task.get_id().unwrap(),
-        NaiveDate::from_ymd_opt(2026, 8, 11).unwrap(),
-    )
-    .unwrap();
+    let requested = Local.with_ymd_and_hms(2026, 8, 12, 6, 0, 0).unwrap();
+    let expected_plan = plan_defer_task(&repository, task.get_id().unwrap(), requested).unwrap();
     execute_defer_task_plan(
         &mut repository,
         task.get_id().unwrap(),
-        NaiveDate::from_ymd_opt(2026, 8, 11).unwrap(),
+        Some(requested),
         &expected_plan,
     )
     .unwrap();

@@ -22,7 +22,8 @@ use crate::application::schedule_use_case::{
     select_scheduled_task_within_minutes, ScheduledTaskView,
 };
 use crate::application::task_use_case::{
-    get_focus, get_task, plan_defer_task, ApplicationError, DeferMode, DeferTaskPlan, TaskView,
+    find_defer_time_for_selected_date, get_focus, get_task, plan_defer_task, ApplicationError,
+    DeferMode, DeferTaskPlan, TaskView,
 };
 use crate::entity::task::TaskHandle;
 use chrono::{DateTime, Days, Local, NaiveDate};
@@ -339,9 +340,11 @@ where
 
 pub(in crate::adapter::controller) fn build_scheduled_task_rows(
     repository: &dyn TaskRepositoryTrait,
+    free_time_manager: &mut dyn FreeTimeManagerTrait,
     schedule: &[ScheduledTaskView],
     logical_date: NaiveDate,
     last_synced_time: DateTime<Local>,
+    end_of_day_offset_minutes: i64,
 ) -> Result<Vec<ScheduledTaskRowDto>, WebReadCoreError> {
     let segment_logical_dates =
         scheduled_logical_dates(schedule).map_err(WebReadCoreError::Application)?;
@@ -351,6 +354,20 @@ pub(in crate::adapter::controller) fn build_scheduled_task_rows(
         .collect::<Vec<_>>();
     dated_segments.retain(|(date, _)| *date == logical_date);
     dated_segments.sort_by_key(|(_, segment)| segment.scheduled_start);
+    let requested_pending_until = if dated_segments
+        .iter()
+        .any(|(_, segment)| segment.actual_task_id().is_some())
+    {
+        find_defer_time_for_selected_date(
+            last_synced_time,
+            logical_date,
+            free_time_manager,
+            end_of_day_offset_minutes,
+        )
+        .map_err(WebReadCoreError::Application)?
+    } else {
+        None
+    };
 
     let mut metadata_cache = HashMap::new();
     dated_segments
@@ -387,8 +404,9 @@ pub(in crate::adapter::controller) fn build_scheduled_task_rows(
                 is_leaf: segment.is_leaf(),
                 defer_plan: segment
                     .actual_task_id()
-                    .map(|task_id| {
-                        plan_defer_task(repository, task_id, logical_date)
+                    .zip(requested_pending_until)
+                    .map(|(task_id, pending_until)| {
+                        plan_defer_task(repository, task_id, pending_until)
                             .map(defer_plan_dto)
                             .map_err(WebReadCoreError::Application)
                     })

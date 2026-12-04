@@ -152,7 +152,14 @@ impl WebService {
             let mut days = BTreeMap::new();
             let mut rho_days = BTreeMap::new();
             for day in load.band_days.iter().take(7) {
-                let rows = build_scheduled_task_rows(repository, &schedule, day.logical_date, now)?;
+                let rows = build_scheduled_task_rows(
+                    repository,
+                    free_time_manager,
+                    &schedule,
+                    day.logical_date,
+                    now,
+                    offset,
+                )?;
                 days.insert(day.logical_date.to_string(), rows);
                 let history = super::rho_history::build_history(
                     repository,
