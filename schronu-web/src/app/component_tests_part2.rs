@@ -392,7 +392,7 @@ fn local画面変更はview_stateへ保存して次のmountで復元する() {
     orchestrator.edit_task_name_filter(&storage, "実装".to_owned());
     orchestrator.edit_date_input(&storage, "9/20".to_owned());
     assert!(matches!(
-        orchestrator.submit_date_input(&storage),
+        orchestrator.submit_date_input(&storage, crate::client::state::ListMode::Scheduled),
         Some(ComponentAction::SelectDate(ref date)) if date == "2026-09-20"
     ));
     orchestrator.clear_date_input(&storage);

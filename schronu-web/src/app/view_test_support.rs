@@ -116,3 +116,83 @@ pub fn rebuild_with_click_listener_for_label(dom: &mut VirtualDom, label: &str) 
     assert!(edits.iter().any(|edit| matches!(edit, Mutation::NewEventListener { name, id: listener } if name == "click" && *listener == id)));
     id
 }
+
+#[cfg(feature = "server")]
+pub fn event_listener_for_control(
+    dom: &VirtualDom,
+    event: &str,
+    control: Control<'_>,
+) -> ElementId {
+    use dioxus::dioxus_core::{DynamicNode, TemplateAttribute, TemplateNode, VNode};
+
+    fn find(
+        dom: &VirtualDom,
+        vnode: &VNode,
+        nodes: &[TemplateNode],
+        event: &str,
+        control: Control<'_>,
+    ) -> Option<ElementId> {
+        nodes.iter().find_map(|node| match node {
+            TemplateNode::Element { tag, attrs, children, .. } => {
+                let matches = match control {
+                    Control::Attribute(name, expected) => attrs.iter().any(|attr| match attr {
+                        TemplateAttribute::Static { name: key, value, .. } => {
+                            *key == name && *value == expected
+                        }
+                        TemplateAttribute::Dynamic { id } => vnode.dynamic_attrs[*id].iter().any(
+                            |attr| {
+                                attr.name == name
+                                    && matches!(&attr.value, AttributeValue::Text(value) if value == expected)
+                            },
+                        ),
+                    }),
+                    Control::ButtonText(expected) => {
+                        *tag == "button" && children.iter().any(
+                            |child| matches!(child, TemplateNode::Text { text } if *text == expected),
+                        )
+                    }
+                };
+                if matches {
+                    for attr in *attrs {
+                        if let TemplateAttribute::Dynamic { id } = attr {
+                            if vnode.dynamic_attrs[*id].iter().any(|attr| {
+                                attr.name == event && matches!(attr.value, AttributeValue::Listener(_))
+                            }) {
+                                return vnode.mounted_dynamic_attribute(*id, dom);
+                            }
+                        }
+                    }
+                }
+                find(dom, vnode, children, event, control)
+            }
+            TemplateNode::Dynamic { id } => match &vnode.dynamic_nodes[*id] {
+                DynamicNode::Component(component) => {
+                    let child = component.mounted_scope(*id, vnode, dom)?.try_root_node()?;
+                    find(dom, child, child.template.roots, event, control)
+                }
+                DynamicNode::Fragment(children) => children.iter().find_map(|child| {
+                    find(dom, child, child.template.roots, event, control)
+                }),
+                _ => None,
+            },
+            TemplateNode::Text { .. } => None,
+        })
+    }
+
+    let root = dom.base_scope().root_node();
+    find(
+        dom,
+        root,
+        root.template.roots,
+        &format!("on{event}"),
+        control,
+    )
+    .unwrap_or_else(|| panic!("missing {event} listener for {control:?}"))
+}
+
+#[cfg(feature = "server")]
+#[derive(Clone, Copy, Debug)]
+pub enum Control<'a> {
+    Attribute(&'a str, &'a str),
+    ButtonText(&'a str),
+}

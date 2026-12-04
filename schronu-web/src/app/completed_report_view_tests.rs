@@ -1,6 +1,7 @@
 #![cfg(feature = "server")]
 
-use super::list_view::{CompletedListView, DateButtonViewModel, ListModeControl};
+use super::date_navigation::DateButtonViewModel;
+use super::list_view::{CompletedListView, ListModeControl};
 use crate::client::state::ListMode;
 use crate::{CompletedTaskReport, CompletedTaskRow};
 use chrono::{Local, TimeZone};
@@ -8,7 +9,8 @@ use dioxus::prelude::*;
 use std::{cell::RefCell, rc::Rc};
 
 use super::view_test_support::{
-    dispatch_click, dispatch_platform_event, rebuild_with_named_event_listeners,
+    dispatch_click, dispatch_platform_event, event_listener_for_control,
+    rebuild_with_named_event_listeners, Control,
 };
 use dioxus::html::SerializedFormData;
 
@@ -60,13 +62,14 @@ fn 完了一覧は日付送信と検索を分離して共通操作領域を表�
         );
         assert_eq!(html.contains("disabled=true"), blocked);
 
-        let inputs = listeners
-            .iter()
-            .filter(|(name, _)| name == "input")
-            .map(|(_, id)| *id)
-            .collect::<Vec<_>>();
-        assert_eq!(inputs.len(), 2);
-        for (id, value) in inputs.into_iter().zip(["11/7", "確認"]) {
+        assert_eq!(
+            listeners.iter().filter(|(name, _)| name == "input").count(),
+            2
+        );
+        for (label, value) in [("表示する日付", "11/7"), ("タスク名を検索", "確認")]
+        {
+            let id =
+                event_listener_for_control(&dom, "input", Control::Attribute("aria-label", label));
             dispatch_platform_event(
                 &dom,
                 "input",

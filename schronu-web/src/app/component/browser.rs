@@ -9,6 +9,7 @@ use super::super::component_models::{
 };
 use super::super::component_runtime::{ComponentAction, ComponentOrchestrator};
 use super::super::create_task_view::CreateTaskView;
+use super::super::date_navigation::{project_date_buttons, DateNavigation, DateSteps};
 use super::super::list_view::{AllTasksViewStatus, CompletedListView, ListModeControl, ListView};
 use super::super::load_view::LoadView;
 use super::super::long_press_browser::BrowserLongPressScheduler;
@@ -20,6 +21,7 @@ use super::{
     adjacent_tab, BackgroundRefreshStatus, BufferPanel, InteractiveShell, LoadingOverlay,
     NavigationTabs, RestoringShell, SessionChrome, TIME_DISPLAY_MODE,
 };
+use crate::client::date_buttons::logical_date_buttons;
 use crate::client::state::{ActiveTab, AllTasksStatus, ClientState, ListMode, ListSelection};
 use crate::client::work_sessions::{BrowserLocalStorage, WorkSession};
 use dioxus::prelude::*;
@@ -308,6 +310,52 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
             })
     };
 
+    let on_select_date = move |date| {
+        client.write().clear_date_input(&BrowserLocalStorage);
+        dispatch_action(client, ComponentAction::SelectDate(date));
+    };
+    let on_date_input_change = move |text| {
+        client.write().edit_date_input(&BrowserLocalStorage, text);
+    };
+    let mut submit_date_input = move |input_mode| {
+        let action = client
+            .write()
+            .submit_date_input(&BrowserLocalStorage, input_mode);
+        if let Some(action) = action {
+            dispatch_action(client, action);
+        }
+    };
+    let rho = if active_tab == ActiveTab::Load {
+        client.read().state().and_then(|state| {
+            let rho = state.rho_view()?;
+            let dates = logical_date_buttons(&state.snapshot()?.logical_date).unwrap_or_default();
+            let dates = project_date_buttons(dates, Some(&rho.day.to_string()));
+            let steps = DateSteps {
+                day: rho.day,
+                first_date: None,
+                last_date: rho.last_date,
+                on_select: EventHandler::new(move |date| {
+                    dispatch_action(client, ComponentAction::SelectRhoDate(date));
+                }),
+            };
+            let navigation = rsx! {
+                DateNavigation {
+                    dates,
+                    date_input_text: date_input_text.clone(),
+                    date_input_error: date_input_error.clone(),
+                    blocked: server_actions_blocked,
+                    steps,
+                    on_select_date,
+                    on_date_input_change,
+                    on_submit_date_input: move |_| submit_date_input(ListMode::Scheduled),
+                }
+            };
+            Some((rho, navigation))
+        })
+    } else {
+        None
+    };
+
     rsx! {
         InteractiveShell {
             blocked: server_effect_in_flight,
@@ -456,19 +504,9 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
                             date_input_error,
                             filter_text,
                             server_actions_blocked,
-                            on_select_date: move |date| {
-                                client.write().clear_date_input(&BrowserLocalStorage);
-                                dispatch_action(client, ComponentAction::SelectDate(date));
-                            },
-                            on_date_input_change: move |text| {
-                                client.write().edit_date_input(&BrowserLocalStorage, text);
-                            },
-                            on_submit_date_input: move |_| {
-                                let action = client.write().submit_date_input(&BrowserLocalStorage);
-                                if let Some(action) = action {
-                                    dispatch_action(client, action);
-                                }
-                            },
+                            on_select_date,
+                            on_date_input_change,
+                            on_submit_date_input: move |_| submit_date_input(list_mode),
                             on_filter_change: move |filter| {
                                 client.write().edit_task_name_filter(&BrowserLocalStorage, filter);
                             },
@@ -491,25 +529,15 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
                         mutations_locked,
                         mutation_globally_blocked: global_blocked,
                         server_actions_blocked,
-                        on_select_date: move |date| {
-                            client.write().clear_date_input(&BrowserLocalStorage);
-                            dispatch_action(client, ComponentAction::SelectDate(date));
-                        },
+                        on_select_date,
                         on_select_all_tasks: move |_| {
                         dispatch_action(client, ComponentAction::SelectAllTasks);
                         },
                         on_retry_all_tasks: move |_| {
                         dispatch_action(client, ComponentAction::RetryAllTasks);
                         },
-                        on_date_input_change: move |text| {
-                        client.write().edit_date_input(&BrowserLocalStorage, text);
-                        },
-                        on_submit_date_input: move |_| {
-                        let action = client.write().submit_date_input(&BrowserLocalStorage);
-                        if let Some(action) = action {
-                            dispatch_action(client, action);
-                        }
-                        },
+                        on_date_input_change,
+                        on_submit_date_input: move |_| submit_date_input(list_mode),
                         on_start_session: move |(task, is_leaf)| {
                         let effect = client.write().start_session_from_list(
                             &BrowserLocalStorage,
@@ -552,8 +580,7 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
                 }
             } else if active_tab == ActiveTab::Load {
                 LoadView {
-                    rho_state: client.read().state().and_then(ClientState::rho_view),
-                    on_select_rho_date: move |date| dispatch_action(client, ComponentAction::SelectRhoDate(date)),
+                    rho,
                     rows: band_rows,
                     routine_load_report,
                     observed_at_epoch_ms: band_observed_at_epoch_ms,

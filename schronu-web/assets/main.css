@@ -1043,9 +1043,17 @@ button:disabled {
     }
 }
 
+.date-navigation {
+    --date-jump-width: 154px;
+    --date-control-size: 36px;
+    display: grid;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
 .list-controls {
     display: grid;
-    grid-template-columns: 154px minmax(0, 1fr);
+    grid-template-columns: var(--date-jump-width) minmax(0, 1fr);
     align-items: start;
     gap: 0.5rem;
     min-width: 0;
@@ -1058,9 +1066,9 @@ button:disabled {
 
 .date-jump-controls {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 36px;
+    grid-template-columns: minmax(0, 1fr) var(--date-control-size);
     min-width: 0;
-    height: 36px;
+    height: var(--date-control-size);
     border: 1px solid var(--line);
     border-radius: 0.65rem;
     background: var(--surface);
@@ -1068,8 +1076,8 @@ button:disabled {
 
 .date-jump-input,
 .date-jump-submit {
-    height: 36px;
-    min-height: 36px;
+    height: var(--date-control-size);
+    min-height: var(--date-control-size);
     margin-block: -1px;
 }
 
@@ -1098,7 +1106,7 @@ button:disabled {
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 36px;
+    width: var(--date-control-size);
     padding: 0;
     border: 0;
     border-left: 1px solid var(--line);
@@ -1114,6 +1122,42 @@ button:disabled {
     color: var(--red);
     font-size: 0.8rem;
     line-height: 1.35;
+}
+
+.rho-date-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.date-stepper {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    max-width: 100%;
+}
+
+.date-stepper .date-jump-form {
+    width: var(--date-jump-width);
+}
+
+.date-stepper > button {
+    flex: none;
+    min-width: 44px;
+    min-height: var(--date-control-size);
+    padding: 0.25rem 0.5rem;
+    white-space: nowrap;
+}
+
+.rho-selected-date {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.rho-date-controls .date-input-error {
+    flex-basis: 100%;
 }
 
 .task-name-filter {
@@ -1160,23 +1204,9 @@ button:disabled {
 }
 
 @media (pointer: coarse) {
-    .list-controls {
-        grid-template-columns: 162px minmax(0, 1fr);
-    }
-
-    .date-jump-controls {
-        grid-template-columns: minmax(0, 1fr) 44px;
-        height: 44px;
-    }
-
-    .date-jump-submit {
-        width: 44px;
-    }
-
-    .date-jump-input,
-    .date-jump-submit {
-        height: 44px;
-        min-height: 44px;
+    .date-navigation {
+        --date-jump-width: 162px;
+        --date-control-size: 44px;
     }
 
     .date-jump-input,
@@ -2853,24 +2883,6 @@ body:has(.offline-shell) {
 }
 .rho-time-picker { display: flex; align-items: center; gap: .6rem; }
 .rho-time-picker input { flex: 1; min-width: 0; min-height: 44px; }
-
-.rho-date-controls {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.35rem;
-}
-.rho-date-controls input, .rho-date-controls button {
-    min-width: 0;
-    min-height: 44px;
-}
-.rho-date-field {
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
-    min-width: 0;
-}
-.rho-date-weekday { white-space: nowrap; }
 
 .rho-line.forecast { stroke-dasharray: 5 4; }
 .rho-forecast-background { fill: var(--band-repetitive); opacity: .07; }
