@@ -15,6 +15,7 @@ use super::timer_shortcut::{
     browser_supports_timer_shortcut, launch_timer_url, open_offline_timer,
 };
 use crate::client::carry_lock::{load_carry_lock, CarryLockMode};
+use crate::client::date_input::DateInputState;
 use crate::client::local_time::{jst_logical_date, JAPAN_UTC_OFFSET_MINUTES};
 use crate::client::offline::{format_jst, OfflineState};
 use crate::client::state::{ActiveTab, ListMode, ListSelection};
@@ -187,6 +188,25 @@ pub(super) fn OfflineView(
         .selected_logical_date
         .clone()
         .unwrap_or_else(|| state.bundle.snapshot.logical_date.clone());
+    let today = today();
+    let current_logical_date = today
+        .map(|day| day.to_string())
+        .unwrap_or_else(|| state.bundle.snapshot.logical_date.clone());
+    let on_select_date = move |date| select_date.call((date, String::new()));
+    let on_date_input_change = move |text| {
+        date_error.set(None);
+        view.write().date_input_text = text;
+    };
+    let submission_base = current_logical_date.clone();
+    let submit_date_input = use_callback(move |input_mode: ListMode| {
+        let mut input = DateInputState::default();
+        input.edit(view.peek().date_input_text.clone());
+        if let Some(date) = input.submit_for_mode(&submission_base, input_mode) {
+            select_date.call((date, input.text().to_owned()));
+        } else {
+            date_error.set(input.error().map(|reason| reason.to_string()));
+        }
+    });
     rsx! {
         main { class: "shell offline-shell", id: "schronu-web-ready",
             if view_save_failed() { p { class: "error", role: "alert", "画面状態を保存できませんでした。" } }
@@ -205,8 +225,11 @@ pub(super) fn OfflineView(
                 }
                 Sessions { state: state.clone(), offset_at, blocked, busy, authorize, on_action }
             } else if active_tab == ActiveTab::List {
-                Schedule { state: state.clone(), date: selected_date.clone(), view, list_selection, date_error, deviation_order, completed_ascending, timezone, today: today(), blocked, on_action,
+                Schedule { state: state.clone(), date: selected_date.clone(), view, list_selection, date_error, deviation_order, completed_ascending, timezone, today, current_logical_date, blocked, on_action,
                     on_select: select_date,
+                    on_select_date,
+                    on_date_input_change,
+                    submit_date_input,
                     offline_action: OfflineMenuAction::Sync { blocked, busy, saved, pending },
                     on_sync: move |_| if authorize.call(()) { on_sync.call(()) },
                 }
@@ -218,6 +241,12 @@ pub(super) fn OfflineView(
                     loading: false, error: None, offline_last_schedule_date: last_date.clone(),
                     offline_rho: rsx! { if let Ok(day) = selected_date.parse::<NaiveDate>() {
                         super::offline_rho_view::SavedRhoView { state: state.clone(), now_ms, day,
+                            today,
+                            date_input_text: view.read().date_input_text.clone(),
+                            date_input_error: date_error(),
+                            on_select_date,
+                            on_date_input_change,
+                            on_submit_date_input: move |_| submit_date_input.call(ListMode::Scheduled),
                             on_select: move |day: NaiveDate| select_date.call((day.to_string(), day.format("%Y/%-m/%-d").to_string())),
                         }
                     } },

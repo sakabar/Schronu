@@ -1,3 +1,4 @@
+use super::date_navigation::{DateButtonViewModel, DateNavigation};
 use super::repetition_skip_view::{skip_request_for_row, SkipConfirmation};
 use super::task_id_copy::TaskIdCopyButton;
 use dioxus::prelude::*;
@@ -25,11 +26,22 @@ pub enum AllTasksViewStatus {
     Invalidated,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DateButtonViewModel {
-    pub logical_date: String,
-    pub label: String,
-    pub selected: bool,
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+struct ListEntryFocus {
+    blocked: ReadSignal<bool>,
+    pending: Signal<bool>,
+}
+
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+#[component]
+pub(super) fn ListScreen(focus_blocked: ReadSignal<bool>, children: Element) -> Element {
+    let pending = use_signal(|| true);
+    use_context_provider(|| ListEntryFocus {
+        blocked: focus_blocked,
+        pending,
+    });
+    rsx! { section { class: "list-screen", {children} } }
 }
 
 #[component]
@@ -105,39 +117,22 @@ pub fn ListView(
     } else {
         "task-table"
     };
-    let dates = dates
-        .into_iter()
-        .map(|mut date| {
-            if all_selected {
-                date.selected = false;
-            }
-            date
-        })
-        .collect::<Vec<_>>();
-
     rsx! {
         section { class: "task-list-view",
-            nav { class: "date-pills", aria_label: "logical date",
-                button {
-                    class: if all_selected { "date-pill is-selected" } else { "date-pill" },
-                    r#type: "button",
-                    aria_pressed: all_selected,
-                    onclick: move |_| on_select_all_tasks.call(()),
-                    "全て"
-                }
-                for date in dates {
-                    DateButton { date, disabled: server_actions_blocked, on_select_date }
-                }
-            }
-            ListControls {
+            DateNavigation {
+                dates,
                 date_input_text,
                 date_input_error,
-                filter_text,
-                search_available,
-                server_actions_blocked,
+                blocked: server_actions_blocked,
+                all_tasks: (all_selected, on_select_all_tasks),
+                on_select_date,
                 on_date_input_change,
                 on_submit_date_input,
-                on_filter_change,
+                accessory: rsx! {
+                    if search_available {
+                        TaskNameFilter { filter_text, on_filter_change }
+                    }
+                },
             }
             if let Some(status) = all_tasks_status.as_ref() {
                 match status {
@@ -302,20 +297,15 @@ pub fn CompletedListView(
     let no_matches = !filter_text.trim().is_empty() && matching_rows.is_empty();
     rsx! {
         section { class: "task-list-view completed-list-view",
-            nav { class: "date-pills", aria_label: "logical date",
-                for date in dates {
-                    DateButton { date, disabled: server_actions_blocked, on_select_date }
-                }
-            }
-            ListControls {
+            DateNavigation {
+                dates,
                 date_input_text,
                 date_input_error,
-                filter_text,
-                search_available: true,
-                server_actions_blocked,
+                blocked: server_actions_blocked,
+                on_select_date,
                 on_date_input_change,
                 on_submit_date_input,
-                on_filter_change,
+                accessory: rsx! { TaskNameFilter { filter_text, on_filter_change } },
             }
             CompletedTaskTable {
                 logical_date: selected_logical_date,
@@ -331,80 +321,50 @@ pub fn CompletedListView(
 }
 
 #[component]
-fn ListControls(
-    date_input_text: String,
-    date_input_error: Option<String>,
-    filter_text: String,
-    search_available: bool,
-    server_actions_blocked: bool,
-    on_date_input_change: EventHandler<String>,
-    on_submit_date_input: EventHandler<()>,
-    on_filter_change: EventHandler<String>,
-) -> Element {
+fn TaskNameFilter(filter_text: String, on_filter_change: EventHandler<String>) -> Element {
     let mut filter_input = use_signal(|| None::<Rc<MountedData>>);
+    #[cfg(all(feature = "web", target_arch = "wasm32"))]
+    {
+        let entry_focus = try_use_context::<ListEntryFocus>();
+        use_effect(move || {
+            let Some(mut entry_focus) = entry_focus else {
+                return;
+            };
+            if !*entry_focus.pending.peek() || (entry_focus.blocked)() {
+                return;
+            }
+            if let Some(input) = filter_input.cloned() {
+                entry_focus.pending.set(false);
+                spawn(async move {
+                    let _ = input.set_focus(true).await;
+                });
+            }
+        });
+    }
     rsx! {
-        div { class: "list-controls",
-            form {
-                class: "date-jump-form",
-                aria_label: "日付へ移動",
-                onsubmit: move |event| {
-                    event.prevent_default();
-                    if !server_actions_blocked {
-                        on_submit_date_input.call(());
-                    }
-                },
-                div { class: "date-jump-controls",
-                    input {
-                        class: "date-jump-input",
-                        r#type: "text",
-                        value: date_input_text.clone(),
-                        aria_label: "表示する日付",
-                        aria_invalid: date_input_error.is_some(),
-                        aria_describedby: date_input_error
-                            .as_ref()
-                            .map(|_| "date-input-error"),
-                        placeholder: "例: 6/18",
-                        autocomplete: "off",
-                        oninput: move |event| on_date_input_change.call(event.value()),
-                    }
-                    button {
-                        class: "date-jump-submit",
-                        r#type: "submit",
-                        disabled: date_input_text.trim().is_empty() || server_actions_blocked,
-                        aria_label: "入力した日付を表示",
-                        "→"
-                    }
-                }
+        div { class: "task-name-filter", role: "search",
+            input {
+                class: "task-name-filter-input",
+                r#type: "text",
+                value: filter_text.clone(),
+                aria_label: "タスク名を検索",
+                placeholder: "タスク名を検索",
+                onmounted: move |element| filter_input.set(Some(element.data())),
+                oninput: move |event| on_filter_change.call(event.value()),
             }
-            if search_available {
-                div { class: "task-name-filter", role: "search",
-                    input {
-                        class: "task-name-filter-input",
-                        r#type: "text",
-                        value: filter_text.clone(),
-                        aria_label: "タスク名を検索",
-                        placeholder: "タスク名を検索",
-                        onmounted: move |element| filter_input.set(Some(element.data())),
-                        oninput: move |event| on_filter_change.call(event.value()),
-                    }
-                    if !filter_text.is_empty() {
-                        button {
-                            class: "task-name-filter-clear",
-                            r#type: "button",
-                            aria_label: "検索文字列をクリア",
-                            onclick: move |_| async move {
-                                on_filter_change.call(String::new());
-                                if let Some(input) = filter_input.cloned() {
-                                    let _ = input.set_focus(true).await;
-                                }
-                            },
-                            "×"
+            if !filter_text.is_empty() {
+                button {
+                    class: "task-name-filter-clear",
+                    r#type: "button",
+                    aria_label: "検索文字列をクリア",
+                    onclick: move |_| async move {
+                        on_filter_change.call(String::new());
+                        if let Some(input) = filter_input.cloned() {
+                            let _ = input.set_focus(true).await;
                         }
-                    }
+                    },
+                    "×"
                 }
-            }
-            if let Some(ref error) = date_input_error {
-                p { id: "date-input-error", class: "date-input-error", role: "alert", "{error}" }
             }
         }
     }
@@ -703,34 +663,6 @@ fn CompletedTaskTableRow(
                     span { class: "completed-project", "{project_name}" }
                 }
             }
-        }
-    }
-}
-
-#[component]
-fn DateButton(
-    date: DateButtonViewModel,
-    disabled: bool,
-    on_select_date: EventHandler<String>,
-) -> Element {
-    let class = if date.selected {
-        "date-pill is-selected"
-    } else {
-        "date-pill"
-    };
-    rsx! {
-        button {
-            class,
-            r#type: "button",
-            aria_pressed: date.selected,
-            disabled,
-            title: date.logical_date.clone(),
-            onclick: move |_| {
-                if !disabled {
-                    on_select_date.call(date.logical_date.clone());
-                }
-            },
-            "{date.label}"
         }
     }
 }

@@ -133,7 +133,7 @@ fn 両画面で五十分の計測を実績の式と交点に反映し再取得�
             error: None,
         };
         let mut online = VirtualDom::new_with_props(
-            |state: RhoViewState| rsx! { RhoView { state, blocked: false, on_select: |_| {} } },
+            |state: RhoViewState| rsx! { RhoView { state, navigation: rsx! {} } },
             view,
         );
         device.bundle.rho_days.insert(day, report.clone());

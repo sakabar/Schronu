@@ -9,13 +9,14 @@ use std::{
 use super::component_runtime::{
     component_action_from_date_button, component_action_from_date_input, ComponentAction,
 };
+use super::date_navigation::DateButtonViewModel;
 use super::list_view::{
-    DateButtonViewModel, DeferConfirmationKind, DeferConfirmationViewModel, ListRowViewModel,
-    ListView,
+    DeferConfirmationKind, DeferConfirmationViewModel, ListRowViewModel, ListView,
 };
 use super::view_test_support::{
-    dispatch_click, dispatch_platform_event, rebuild_with_click_listeners,
-    rebuild_with_event_listeners, rebuild_with_named_event_listeners, render_with_click_listeners,
+    dispatch_click, dispatch_platform_event, event_listener_for_control,
+    rebuild_with_click_listeners, rebuild_with_event_listeners, rebuild_with_named_event_listeners,
+    render_with_click_listeners, Control,
 };
 use crate::client::date_input::DateInputState;
 use crate::client::view_projection::ScheduleDisplayViewModel;
@@ -202,6 +203,10 @@ fn build(props: RootProps) -> (VirtualDom, Vec<dioxus::dioxus_core::ElementId>) 
     let mut dom = VirtualDom::new_with_props(root, props);
     let listeners = rebuild_with_click_listeners(&mut dom);
     (dom, listeners)
+}
+
+fn click_control(dom: &VirtualDom, control: Control<'_>) {
+    dispatch_click(dom, event_listener_for_control(dom, "click", control));
 }
 
 fn task(task_id: &str, task_name: &str) -> SessionTask {
@@ -716,7 +721,7 @@ fn all取得失敗は再試行でき無効化時は自動再取得待ちを表�
         !failed_html.contains("class=\"task-heading-count\""),
         "{failed_html}"
     );
-    dispatch_click(&failed, *failed_ids.last().unwrap());
+    click_control(&failed, Control::ButtonText("再試行"));
     assert_eq!(*failed_events.lock().unwrap(), ["retry"]);
 
     let invalidated_events = Arc::new(Mutex::new(Vec::new()));
@@ -1172,7 +1177,7 @@ fn 日付移動ボタンは入力欄の内側で中央に配置する() {
     for required in [
         "align-items: center;",
         "justify-content: center;",
-        "width: 36px;",
+        "width: var(--date-control-size);",
         "padding: 0;",
         "border: 0;",
         "border-left: 1px solid var(--line);",
@@ -1245,7 +1250,7 @@ fn misses_deadlineがfalseなら超過classを付けない() {
 #[test]
 fn date_and_leaf_task_clicks_dispatch_exact_payload_once() {
     let events = Arc::new(Mutex::new(Vec::new()));
-    let (date_dom, date_listeners) = build(RootProps {
+    let (date_dom, _) = build(RootProps {
         dates: vec![DateButtonViewModel {
             logical_date: "2026-09-12".to_owned(),
             label: "土".to_owned(),
@@ -1256,29 +1261,35 @@ fn date_and_leaf_task_clicks_dispatch_exact_payload_once() {
         filter_text: String::new(),
         events: Arc::clone(&events),
     });
-    dispatch_click(&date_dom, date_listeners[1]);
+    click_control(&date_dom, Control::Attribute("title", "2026-09-12"));
     assert_eq!(*events.lock().unwrap(), ["date:2026-09-12"]);
 
     events.lock().unwrap().clear();
-    let (task_dom, task_listeners) = build(RootProps {
+    let (task_dom, _) = build(RootProps {
         dates: Vec::new(),
         rows: vec![row("task-id", false, true)],
         active_task_ids: Vec::new(),
         filter_text: String::new(),
         events: Arc::clone(&events),
     });
-    dispatch_click(&task_dom, task_listeners[2]);
+    click_control(
+        &task_dom,
+        Control::Attribute("aria-label", "task task-id: セッションに追加"),
+    );
     assert_eq!(*events.lock().unwrap(), ["task:task-id:task task-id:true"]);
 
     events.lock().unwrap().clear();
-    dispatch_click(&task_dom, task_listeners[3]);
+    click_control(
+        &task_dom,
+        Control::Attribute("aria-label", "task task-id: 先送り"),
+    );
     assert_eq!(*events.lock().unwrap(), ["defer:task-id"]);
 }
 
 #[test]
 fn 期限余裕不足の先送りは確認後だけdispatchしキャンセルできる() {
     let events = Arc::new(Mutex::new(Vec::new()));
-    let (mut cancel_dom, initial_ids) = build(RootProps {
+    let (mut cancel_dom, _) = build(RootProps {
         dates: Vec::new(),
         rows: vec![confirmation_row(
             "due-today",
@@ -1288,8 +1299,11 @@ fn 期限余裕不足の先送りは確認後だけdispatchしキャンセルで
         filter_text: String::new(),
         events: Arc::clone(&events),
     });
-    dispatch_click(&cancel_dom, initial_ids[3]);
-    let confirmation_ids = render_with_click_listeners(&mut cancel_dom);
+    click_control(
+        &cancel_dom,
+        Control::Attribute("aria-label", "task due-today: 先送り"),
+    );
+    cancel_dom.render_immediate_to_vec();
     let html = dioxus::ssr::render(&cancel_dom);
     assert!(events.lock().unwrap().is_empty());
     assert!(html.contains("締切までの余裕がありません"), "{html}");
@@ -1298,12 +1312,12 @@ fn 期限余裕不足の先送りは確認後だけdispatchしキャンセルで
     assert!(html.contains("aria-live=\"assertive\""), "{html}");
     assert!(html.contains("キャンセル"), "{html}");
     assert!(html.contains("先送りする"), "{html}");
-    dispatch_click(&cancel_dom, confirmation_ids[0]);
+    click_control(&cancel_dom, Control::ButtonText("キャンセル"));
     cancel_dom.render_immediate_to_vec();
     assert!(events.lock().unwrap().is_empty());
     assert!(!dioxus::ssr::render(&cancel_dom).contains("締切までの余裕がありません"));
 
-    let (mut confirm_dom, initial_ids) = build(RootProps {
+    let (mut confirm_dom, _) = build(RootProps {
         dates: Vec::new(),
         rows: vec![confirmation_row(
             "routine",
@@ -1313,11 +1327,17 @@ fn 期限余裕不足の先送りは確認後だけdispatchしキャンセルで
         filter_text: String::new(),
         events: Arc::clone(&events),
     });
-    dispatch_click(&confirm_dom, initial_ids[3]);
-    let confirmation_ids = render_with_click_listeners(&mut confirm_dom);
+    click_control(
+        &confirm_dom,
+        Control::Attribute("aria-label", "task routine: 先送り"),
+    );
+    confirm_dom.render_immediate_to_vec();
     let html = dioxus::ssr::render(&confirm_dom);
     assert!(html.contains("次の周期へ送ります"), "{html}");
-    dispatch_click(&confirm_dom, confirmation_ids[1]);
+    click_control(
+        &confirm_dom,
+        Control::Attribute("class", "task-defer-confirm"),
+    );
     assert_eq!(*events.lock().unwrap(), ["defer:routine"]);
 }
 
@@ -1369,12 +1389,12 @@ fn row差替えで先送り確認stateを別taskへ継承しない() {
             events: Rc::clone(&events),
         },
     );
-    let initial_ids = rebuild_with_click_listeners(&mut dom);
-    dispatch_click(&dom, initial_ids[4]);
+    rebuild_with_click_listeners(&mut dom);
+    click_control(&dom, Control::Attribute("aria-label", "task first: 先送り"));
     dom.render_immediate_to_vec();
     assert!(dioxus::ssr::render(&dom).contains("task firstは締切までの余裕がありません"));
 
-    dispatch_click(&dom, initial_ids[0]);
+    click_control(&dom, Control::Attribute("aria-label", "先頭rowを除去"));
     dom.render_immediate_to_vec();
     let html = dioxus::ssr::render(&dom);
     assert!(!html.contains("先送りしますか?"), "{html}");
@@ -1404,7 +1424,10 @@ fn rank非0のtaskはsession追加なしで先送りをdispatchする() {
         "rank非0でも先送りを表示する"
     );
     assert!(events.lock().unwrap().is_empty());
-    dispatch_click(&dom, listeners[2]);
+    click_control(
+        &dom,
+        Control::Attribute("aria-label", "task non-leaf: 先送り"),
+    );
     assert_eq!(*events.lock().unwrap(), ["defer:non-leaf"]);
 }
 
@@ -1526,7 +1549,11 @@ fn 検索欄は日付buttonの下かつtableの上にあり入力を通知する
     dispatch_platform_event(
         &dom,
         "input",
-        input_listeners[1],
+        event_listener_for_control(
+            &dom,
+            "input",
+            Control::Attribute("aria-label", "タスク名を検索"),
+        ),
         Box::new(SerializedFormData::new("設計".to_owned(), Vec::new())),
     );
     assert_eq!(*events.lock().unwrap(), ["filter:設計"]);
@@ -1546,10 +1573,11 @@ fn 日付入力とform_submitは別々のeventを通知する() {
         },
     );
     let listeners = rebuild_with_named_event_listeners(&mut dom);
-    let date_input_id = listeners
-        .iter()
-        .find_map(|(name, id)| (name == "input").then_some(*id))
-        .unwrap();
+    let date_input_id = event_listener_for_control(
+        &dom,
+        "input",
+        Control::Attribute("aria-label", "表示する日付"),
+    );
     let submit_id = listeners
         .iter()
         .find_map(|(name, id)| (name == "submit").then_some(*id))
@@ -1619,7 +1647,7 @@ fn clear_buttonは入力中だけ表示して空文字を一度通知する() {
 
     assert!(html.contains("aria-label=\"検索文字列をクリア\""), "{html}");
     assert_eq!(listeners.len(), 2);
-    dispatch_click(&dom, listeners[1]);
+    click_control(&dom, Control::Attribute("aria-label", "検索文字列をクリア"));
     assert_eq!(*events.lock().unwrap(), ["filter:"]);
 
     let (empty_dom, _) = build(RootProps {
@@ -1688,7 +1716,7 @@ fn 日付入力と検索は固定幅と可変幅の1行に並ぶ() {
         .0;
     for required in [
         "display: grid;",
-        "grid-template-columns: 154px minmax(0, 1fr);",
+        "grid-template-columns: var(--date-jump-width) minmax(0, 1fr);",
         "gap: 0.5rem;",
         "min-width: 0;",
     ] {
@@ -1702,9 +1730,9 @@ fn 日付入力と検索は固定幅と可変幅の1行に並ぶ() {
         .unwrap()
         .0;
     for required in [
-        "grid-template-columns: minmax(0, 1fr) 36px;",
+        "grid-template-columns: minmax(0, 1fr) var(--date-control-size);",
         "border: 1px solid var(--line);",
-        "height: 36px;",
+        "height: var(--date-control-size);",
     ] {
         assert!(date.contains(required), "missing: {required}");
     }
@@ -1717,6 +1745,9 @@ fn 日付入力と検索は固定幅と可変幅の1行に並ぶ() {
         .0;
     assert!(error.contains("grid-column: 1 / -1;"));
     assert!(css.contains("padding-inline-end: 36px;"));
+    assert!(css.contains("--date-jump-width: 154px;"));
+    assert!(css.contains("--date-control-size: 36px;"));
+    assert!(css.contains(".date-stepper .date-jump-form {\n    width: var(--date-jump-width);"));
 }
 
 #[test]
@@ -1724,13 +1755,13 @@ fn タッチ時の一覧入力は44pxで日付の入力幅を維持する() {
     let css = include_str!("../../assets/main.css");
     let coarse = css
         .split("@media (pointer: coarse)")
-        .find(|block| block.contains("grid-template-columns: 162px minmax(0, 1fr);"))
+        .find(|block| block.contains("--date-jump-width: 162px;"))
         .expect("coarse pointer controls must exist");
     for required in [
         "height: 44px;",
         "min-height: 44px;",
         "width: 44px;",
-        "grid-template-columns: minmax(0, 1fr) 44px;",
+        "--date-control-size: 44px;",
         "padding-inline-end: 44px;",
         "font-size: 16px;",
     ] {
@@ -1808,10 +1839,11 @@ fn 日付入力は正規化後もtab往復で保持され日付buttonでclearさ
         .iter()
         .find_map(|(name, id)| (name == "click").then_some(*id))
         .unwrap();
-    let date_input_id = listeners
-        .iter()
-        .find_map(|(name, id)| (name == "input").then_some(*id))
-        .unwrap();
+    let date_input_id = event_listener_for_control(
+        &dom,
+        "input",
+        Control::Attribute("aria-label", "表示する日付"),
+    );
     let submit_id = listeners
         .iter()
         .find_map(|(name, id)| (name == "submit").then_some(*id))
@@ -1848,7 +1880,7 @@ fn 日付入力は正規化後もtab往復で保持され日付buttonでclearさ
     );
 
     assert_eq!(restored_click_ids.len(), 2);
-    dispatch_click(&dom, *restored_click_ids.last().unwrap());
+    click_control(&dom, Control::Attribute("title", "2026-09-17"));
     dom.render_immediate_to_vec();
     let cleared_html = dioxus::ssr::render(&dom);
     assert!(cleared_html.contains("class=\"date-jump-input\" type=\"text\" value=\"\""));
@@ -1967,11 +1999,11 @@ fn filter入力とclearは副作用なく再描画されtab往復でも条件を
         .iter()
         .find_map(|(name, id)| (name == "click").then_some(*id))
         .unwrap();
-    let input_id = listeners
-        .iter()
-        .rev()
-        .find_map(|(name, id)| (name == "input").then_some(*id))
-        .unwrap();
+    let input_id = event_listener_for_control(
+        &dom,
+        "input",
+        Control::Attribute("aria-label", "タスク名を検索"),
+    );
 
     dispatch_platform_event(
         &dom,
@@ -1997,7 +2029,7 @@ fn filter入力とclearは副作用なく再描画されtab往復でも条件を
 
     assert_eq!(clear_ids.len(), 1);
     assert_eq!(restored_clear_ids.len(), 4);
-    dispatch_click(&dom, *restored_clear_ids.last().unwrap());
+    click_control(&dom, Control::Attribute("aria-label", "検索文字列をクリア"));
     render_with_click_listeners(&mut dom);
     let cleared_html = dioxus::ssr::render(&dom);
     assert!(cleared_html.contains("画面設計"), "{cleared_html}");
@@ -2015,7 +2047,7 @@ fn url_suffix_is_hidden_in_list_but_search_and_session_action_keep_original_name
         let mut task_row = named_row("url-task", name, false, true);
         task_row.display_task_name = format!("<3/6>{name}");
         let events = Arc::new(Mutex::new(Vec::new()));
-        let (dom, ids) = build(RootProps {
+        let (dom, _) = build(RootProps {
             dates: Vec::new(),
             rows: vec![task_row],
             active_task_ids: Vec::new(),
@@ -2029,7 +2061,10 @@ fn url_suffix_is_hidden_in_list_but_search_and_session_action_keep_original_name
             html.contains(&format!("aria-label=\"{expected}: セッションに追加\"")),
             "{html}"
         );
-        dispatch_click(&dom, ids[2]);
+        click_control(
+            &dom,
+            Control::Attribute("aria-label", &format!("{expected}: セッションに追加")),
+        );
         assert!(events
             .lock()
             .unwrap()
@@ -2061,11 +2096,11 @@ fn url_suffix_is_hidden_in_all_tasks_and_defer_confirmation() {
         }
     }
     let mut dom = VirtualDom::new(root);
-    let ids = rebuild_with_click_listeners(&mut dom);
+    rebuild_with_click_listeners(&mut dom);
     let html = dioxus::ssr::render(&dom);
     assert!(html.contains("all task: 先送り"), "{html}");
     assert!(!html.contains("https://example.com"), "{html}");
-    dispatch_click(&dom, ids[3]);
+    click_control(&dom, Control::Attribute("aria-label", "all task: 先送り"));
     render_with_click_listeners(&mut dom);
     let html = dioxus::ssr::render(&dom);
     assert!(
@@ -2096,11 +2131,14 @@ fn 親taskの先送りは期限と周期の確認後だけdispatchする() {
             events: Arc::clone(&events),
         });
         assert_eq!(ids.len(), 3);
-        dispatch_click(&dom, ids[2]);
-        let confirmation_ids = render_with_click_listeners(&mut dom);
+        click_control(
+            &dom,
+            Control::Attribute("aria-label", "task parent: 先送り"),
+        );
+        dom.render_immediate_to_vec();
         assert!(events.lock().unwrap().is_empty());
         assert!(dioxus::ssr::render(&dom).contains("先送りしますか?"));
-        dispatch_click(&dom, confirmation_ids[1]);
+        click_control(&dom, Control::Attribute("class", "task-defer-confirm"));
         assert_eq!(*events.lock().unwrap(), ["defer:parent"]);
     }
 }
@@ -2108,7 +2146,7 @@ fn 親taskの先送りは期限と周期の確認後だけdispatchする() {
 #[test]
 fn session中の親taskは先送りをdispatchしない() {
     let events = Arc::new(Mutex::new(Vec::new()));
-    let (dom, ids) = build(RootProps {
+    let (dom, _) = build(RootProps {
         dates: Vec::new(),
         rows: vec![row("parent", false, false)],
         active_task_ids: vec!["parent".to_owned()],
@@ -2116,7 +2154,10 @@ fn session中の親taskは先送りをdispatchしない() {
         events: Arc::clone(&events),
     });
     assert!(dioxus::ssr::render(&dom).contains("先送り\" disabled=true"));
-    dispatch_click(&dom, ids[1]);
+    click_control(
+        &dom,
+        Control::Attribute("aria-label", "task parent: 先送り"),
+    );
     assert!(events.lock().unwrap().is_empty());
 }
 
