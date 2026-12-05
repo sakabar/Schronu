@@ -1920,6 +1920,8 @@ test("list search skips automatic focus on Android and iPad and keeps it on touc
                     await expectNoAutomaticFocus(page, device);
                     await tapSearch(page);
                 }
+                await until("saved list tab for " + device, () => page.evaluate(
+                    `JSON.parse(localStorage.getItem('schronu_web.view_state.v1'))?.active_tab === 'list'`));
             }, options);
             await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
                 if (autofocus) await expectTaskSearchFocus(page);
