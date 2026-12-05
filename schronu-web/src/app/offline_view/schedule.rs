@@ -2,7 +2,9 @@ use super::{Action, DisplayTimezone, OfflineState};
 use crate::app::component::{DisplayTimezoneSettings, OfflineMenuAction};
 use crate::app::component_models::browser_now_epoch_ms;
 use crate::app::date_navigation::{project_date_buttons, saved_schedule_date_buttons};
-use crate::app::list_view::{AllTasksViewStatus, CompletedListView, ListModeControl, ListView};
+use crate::app::list_view::{
+    AllTasksViewStatus, CompletedListView, ListModeControl, ListScreen, ListView,
+};
 use crate::app::repetition_skip_view::{skip_settings, SkipSettings};
 use crate::client::date_buttons::logical_date_buttons_for_mode;
 use crate::client::state::{ListMode, ListSelection};
@@ -107,7 +109,7 @@ pub(super) fn Schedule(
     };
     let date_basis = timezone.read().list_date_label();
     rsx! {
-        section { class: "list-screen",
+        ListScreen { focus_blocked: false,
             div { class: "list-toolbar",
                 ListModeControl {
                     selected_mode: mode, on_switch_list_mode: move |next| {

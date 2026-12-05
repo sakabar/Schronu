@@ -209,7 +209,7 @@ pub(super) fn OfflineHost() -> Element {
             Screen::Online => rsx! {
                 div {
                     inert: busy.then_some("true"), aria_busy: busy,
-                    BrowserApp { on_prepare: move |sessions| host.prepare(sessions) }
+                    BrowserApp { host_inert: busy, on_prepare: move |sessions| host.prepare(sessions) }
                 }
             },
             Screen::Offline(saved) => {

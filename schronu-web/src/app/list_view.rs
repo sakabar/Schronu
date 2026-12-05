@@ -26,6 +26,24 @@ pub enum AllTasksViewStatus {
     Invalidated,
 }
 
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+struct ListEntryFocus {
+    blocked: ReadSignal<bool>,
+    pending: Signal<bool>,
+}
+
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+#[component]
+pub(super) fn ListScreen(focus_blocked: ReadSignal<bool>, children: Element) -> Element {
+    let pending = use_signal(|| true);
+    use_context_provider(|| ListEntryFocus {
+        blocked: focus_blocked,
+        pending,
+    });
+    rsx! { section { class: "list-screen", {children} } }
+}
+
 #[component]
 pub(super) fn DeviationSortHeading(
     class: &'static str,
@@ -305,6 +323,24 @@ pub fn CompletedListView(
 #[component]
 fn TaskNameFilter(filter_text: String, on_filter_change: EventHandler<String>) -> Element {
     let mut filter_input = use_signal(|| None::<Rc<MountedData>>);
+    #[cfg(all(feature = "web", target_arch = "wasm32"))]
+    {
+        let entry_focus = try_use_context::<ListEntryFocus>();
+        use_effect(move || {
+            let Some(mut entry_focus) = entry_focus else {
+                return;
+            };
+            if !*entry_focus.pending.peek() || (entry_focus.blocked)() {
+                return;
+            }
+            if let Some(input) = filter_input.cloned() {
+                entry_focus.pending.set(false);
+                spawn(async move {
+                    let _ = input.set_focus(true).await;
+                });
+            }
+        });
+    }
     rsx! {
         div { class: "task-name-filter", role: "search",
             input {

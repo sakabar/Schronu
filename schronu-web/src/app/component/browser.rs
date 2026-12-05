@@ -10,7 +10,9 @@ use super::super::component_models::{
 use super::super::component_runtime::{ComponentAction, ComponentOrchestrator};
 use super::super::create_task_view::CreateTaskView;
 use super::super::date_navigation::{project_date_buttons, DateNavigation, DateSteps};
-use super::super::list_view::{AllTasksViewStatus, CompletedListView, ListModeControl, ListView};
+use super::super::list_view::{
+    AllTasksViewStatus, CompletedListView, ListModeControl, ListScreen, ListView,
+};
 use super::super::load_view::LoadView;
 use super::super::long_press_browser::BrowserLongPressScheduler;
 use super::super::long_press_controller::LongPressSchedulerHandle;
@@ -58,13 +60,19 @@ impl Drop for TabKeyListener {
     }
 }
 
-fn is_editing_target(event: &DomKeyboardEvent) -> bool {
+fn target_blocks_tab_shortcut(event: &DomKeyboardEvent) -> bool {
+    const TEXT_FIELDS: &str =
+        "textarea, input:not([type]), input[type=text], input[type=search], input[type=number]";
+
     event
         .composed_path()
         .get(0)
         .dyn_into::<DomElement>()
         .ok()
         .is_some_and(|element| {
+            if element.matches(TEXT_FIELDS).unwrap_or(false) {
+                return false;
+            }
             element
                 .closest("input, textarea, select")
                 .ok()
@@ -84,7 +92,7 @@ pub(in crate::app) fn use_tab_shortcuts(mut on_key: impl FnMut(&str) -> Option<(
             || !event.shift_key()
             || event.alt_key()
             || event.meta_key()
-            || is_editing_target(&event)
+            || target_blocks_tab_shortcut(&event)
         {
             return;
         }
@@ -96,7 +104,10 @@ pub(in crate::app) fn use_tab_shortcuts(mut on_key: impl FnMut(&str) -> Option<(
 }
 
 #[component]
-pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> Element {
+pub(in crate::app) fn BrowserApp(
+    host_inert: bool,
+    on_prepare: EventHandler<Vec<WorkSession>>,
+) -> Element {
     let mut completed_time_ascending = use_signal(|| false);
     let mut deviation_order = use_signal(|| false);
     let mut client = use_signal(ComponentOrchestrator::new);
@@ -462,7 +473,7 @@ pub(in crate::app) fn BrowserApp(on_prepare: EventHandler<Vec<WorkSession>>) -> 
                     },
                 }
             } else if active_tab == ActiveTab::List {
-                section { class: "list-screen",
+                ListScreen { focus_blocked: host_inert || server_effect_in_flight,
                     div { class: "list-toolbar",
                         ListModeControl {
                             selected_mode: list_mode,
