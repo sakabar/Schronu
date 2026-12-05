@@ -82,7 +82,9 @@ async function isolatedServer(work, actualSeconds = 0, estimatedSeconds = 3600, 
 }
 
 // Each call starts a completely new browser process against the same test-owned profile.
-async function withBrowser(profile, url, timezoneId, visit, { offlineAtStartup = false, macTouchPoints } = {}) {
+async function withBrowser(profile, url, timezoneId, visit, {
+    offlineAtStartup = false, navigatorOverrides, viewportWidth = 412,
+} = {}) {
     const portFile = join(profile, "DevToolsActivePort");
     await rm(portFile, { force: true });
     const browser = spawn(chrome, [
@@ -134,7 +136,7 @@ async function withBrowser(profile, url, timezoneId, visit, { offlineAtStartup =
         }
         async function evaluate(expression, userGesture = false) {
             const { result, exceptionDetails } = await command("Runtime.evaluate", {
-                expression, returnByValue: true, userGesture,
+                expression, returnByValue: true, userGesture, awaitPromise: true,
             });
             if (exceptionDetails) throw Error(exceptionDetails.exception?.description || exceptionDetails.text);
             return result.value;
@@ -240,13 +242,12 @@ async function withBrowser(profile, url, timezoneId, visit, { offlineAtStartup =
         await command("Page.enable");
         await command("Network.enable");
         await command("Emulation.setTimezoneOverride", { timezoneId });
-        await page.setViewport(412);
-        if (macTouchPoints !== undefined) {
+        await page.setViewport(viewportWidth);
+        if (navigatorOverrides) {
             await command("Page.addScriptToEvaluateOnNewDocument", {
-                source: `Object.defineProperties(navigator, {
-                    platform: { value: "MacIntel" },
-                    maxTouchPoints: { value: ${JSON.stringify(macTouchPoints)} },
-                });`,
+                source: `for (const [key, value] of Object.entries(${JSON.stringify(navigatorOverrides)})) {
+                    Object.defineProperty(navigator, key, { value });
+                }`,
             });
         }
         if (offlineAtStartup) await page.setOffline(true);
@@ -499,12 +500,12 @@ test("offline Obsidian shortcut survives restart on Mac and stays hidden on iPad
                 "Boolean(document.querySelector('.session-obsidian-shortcut:not(:disabled)'))"
             ));
             assert.equal(page.apiRequestCount(), 0);
-        }, { offlineAtStartup: true, macTouchPoints: 0 });
+        }, { offlineAtStartup: true, navigatorOverrides: { platform: "MacIntel", maxTouchPoints: 0 } });
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
             await page.show("操作ロック中");
             assert.equal(await page.evaluate("document.querySelector('.session-obsidian-shortcut')"), null);
             assert.equal(page.apiRequestCount(), 0);
-        }, { offlineAtStartup: true, macTouchPoints: 5 });
+        }, { offlineAtStartup: true, navigatorOverrides: { platform: "MacIntel", maxTouchPoints: 5 } });
     } finally {
         try { await server?.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }
     }
@@ -1876,6 +1877,71 @@ test("online task name search takes focus once per list entry", {
             await expectTaskSearchFocus(page);
         });
         await withBrowser(profile, server.url, "Asia/Tokyo", expectTaskSearchFocus);
+    } finally {
+        try { await server.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }
+    }
+});
+
+test("list search skips automatic focus on Android and iPad and keeps it on touch PCs", {
+    skip: !(chrome && serverBinary), timeout: 120_000,
+}, async () => {
+    const work = await mkdtemp(join(tmpdir(), "schronu-list-device-focus-"));
+    const server = await isolatedServer(work);
+    const iPad = { platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)", maxTouchPoints: 5 };
+    const devices = [
+        ["Android", { platform: "Linux aarch64", userAgent: "Mozilla/5.0 (Linux; Android 10; K)", maxTouchPoints: 5 }, 412, false],
+        ["Android desktop site", { platform: "Linux armv81", userAgent: "Mozilla/5.0 (X11; Linux x86_64)", maxTouchPoints: 5 }, 1024, false],
+        ["iPad", iPad, 1024, false],
+        ["touch PC", { platform: "Win32", userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", maxTouchPoints: 5 }, 1024, true],
+    ];
+    async function expectNoAutomaticFocus(page, device) {
+        await until("usable list search", () => page.evaluate(
+            "!!document.querySelector('main:not([inert]) .task-name-filter-input')"));
+        await page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+        assert.equal(await taskSearchIsFocused(page), false, device);
+    }
+    async function tapSearch(page) {
+        const [x, y] = await page.evaluate(`(() => {
+            const rect = document.querySelector('.task-name-filter-input').getBoundingClientRect();
+            return [rect.x + rect.width / 2, rect.y + rect.height / 2];
+        })()`);
+        await page.tap(x, y);
+        await expectTaskSearchFocus(page);
+    }
+    try {
+        await server.start();
+        for (const [device, navigatorOverrides, viewportWidth, autofocus] of devices) {
+            const profile = join(work, device);
+            const options = { navigatorOverrides, viewportWidth };
+            await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+                await page.click("一覧");
+                if (autofocus) await expectTaskSearchFocus(page);
+                else {
+                    await expectNoAutomaticFocus(page, device);
+                    await tapSearch(page);
+                }
+            }, options);
+            await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+                if (autofocus) await expectTaskSearchFocus(page);
+                else await expectNoAutomaticFocus(page, device + " restored");
+                if (navigatorOverrides === iPad) {
+                    await page.click("設定");
+                    await prepareOffline(page);
+                    await savedSchedule(page);
+                    await page.click("セッション");
+                    await page.click("一覧");
+                    await expectNoAutomaticFocus(page, "offline iPad");
+                    await tapSearch(page);
+                }
+            }, options);
+        }
+        await server.stop();
+        await withBrowser(join(work, "iPad"), server.url, "Asia/Tokyo", async page => {
+            await savedSchedule(page);
+            await expectNoAutomaticFocus(page, "offline iPad restored");
+            await tapSearch(page);
+            assert.equal(page.apiRequestCount(), 0);
+        }, { offlineAtStartup: true, navigatorOverrides: iPad, viewportWidth: 1024 });
     } finally {
         try { await server.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }
     }

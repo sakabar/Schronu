@@ -34,9 +34,25 @@ struct ListEntryFocus {
 }
 
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
+fn should_autofocus_list_search() -> bool {
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    let navigator = window.navigator();
+    let user_agent = navigator.user_agent().unwrap_or_default();
+    let platform = navigator.platform().unwrap_or_default();
+    let touch_points = navigator.max_touch_points();
+    // Safari on iPad can report a Mac UA. Chrome on Android can report a Linux UA.
+    let is_ipad = user_agent.contains("iPad") || (platform == "MacIntel" && touch_points > 1);
+    let is_android =
+        user_agent.contains("Android") || (platform == "Linux armv81" && touch_points > 0);
+    !(is_ipad || is_android)
+}
+
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
 #[component]
 pub(super) fn ListScreen(focus_blocked: ReadSignal<bool>, children: Element) -> Element {
-    let pending = use_signal(|| true);
+    let pending = use_signal(should_autofocus_list_search);
     use_context_provider(|| ListEntryFocus {
         blocked: focus_blocked,
         pending,
