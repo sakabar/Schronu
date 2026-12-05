@@ -58,13 +58,19 @@ impl Drop for TabKeyListener {
     }
 }
 
-fn is_editing_target(event: &DomKeyboardEvent) -> bool {
+fn target_blocks_tab_shortcut(event: &DomKeyboardEvent) -> bool {
+    const TEXT_FIELDS: &str =
+        "textarea, input:not([type]), input[type=text], input[type=search], input[type=number]";
+
     event
         .composed_path()
         .get(0)
         .dyn_into::<DomElement>()
         .ok()
         .is_some_and(|element| {
+            if element.matches(TEXT_FIELDS).unwrap_or(false) {
+                return false;
+            }
             element
                 .closest("input, textarea, select")
                 .ok()
@@ -84,7 +90,7 @@ pub(in crate::app) fn use_tab_shortcuts(mut on_key: impl FnMut(&str) -> Option<(
             || !event.shift_key()
             || event.alt_key()
             || event.meta_key()
-            || is_editing_target(&event)
+            || target_blocks_tab_shortcut(&event)
         {
             return;
         }

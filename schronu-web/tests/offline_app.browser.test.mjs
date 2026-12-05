@@ -1750,6 +1750,72 @@ function expectTaskSearchFocus(page) {
     return until("task name search focus", () => taskSearchIsFocused(page));
 }
 
+const activeTab = page => page.evaluate("document.querySelector('.tabs .is-selected')?.textContent");
+
+function focusControl(page, selector) {
+    const target = JSON.stringify(selector);
+    return until("focus on " + selector, () => page.evaluate(`(() => {
+        document.querySelector(${target})?.focus();
+        return document.activeElement?.matches(${target}) === true;
+    })()`));
+}
+
+function dispatchTabShortcut(page, key, { composing = false } = {}) {
+    return page.evaluate(`!document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {
+        key: ${JSON.stringify(key)}, ctrlKey: true, shiftKey: true, isComposing: ${composing},
+        bubbles: true, cancelable: true, composed: true,
+    }))`);
+}
+
+async function expectTabShortcut(page, key, tab) {
+    assert.equal(await dispatchTabShortcut(page, key), true, `Ctrl+Shift+${key} is handled`);
+    await until(tab + " selected by shortcut", async () => await activeTab(page) === tab);
+}
+
+test("online tab shortcuts work in focused text fields", {
+    skip: !(chrome && serverBinary), timeout: 90_000,
+}, async () => {
+    const work = await mkdtemp(join(tmpdir(), "schronu-tab-shortcuts-"));
+    const server = await isolatedServer(work);
+    try {
+        await server.start();
+        await withBrowser(join(work, "profile"), server.url, "Asia/Tokyo", async page => {
+            await page.click("一覧");
+            await focusControl(page, ".date-jump-input");
+            await expectTabShortcut(page, "L", "負荷");
+
+            for (const [key, tab] of [["H", "セッション"], ["ArrowLeft", "セッション"],
+                ["L", "負荷"], ["ArrowRight", "負荷"]]) {
+                await page.click("一覧");
+                await expectTaskSearchFocus(page);
+                await expectTabShortcut(page, key, tab);
+            }
+
+            await page.click("一覧");
+            await expectTaskSearchFocus(page);
+            assert.equal(await dispatchTabShortcut(page, "L", { composing: true }), false);
+            assert.equal(await dispatchTabShortcut(page, "ArrowDown"), false);
+            assert.equal(await activeTab(page), "一覧");
+
+            await focusControl(page, ".deviation-sort input[type=checkbox]");
+            assert.equal(await dispatchTabShortcut(page, "L"), false);
+            assert.equal(await activeTab(page), "一覧");
+
+            await page.click("作成");
+            await focusControl(page, "#create-task-minutes");
+            await expectTabShortcut(page, "H", "負荷");
+
+            await page.click("一覧");
+            await page.click("設定");
+            await page.click("タイムゾーンを選ぶ…");
+            await focusControl(page, ".display-timezone-settings input[type=search]");
+            await expectTabShortcut(page, "L", "負荷");
+        });
+    } finally {
+        try { await server.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }
+    }
+});
+
 test("online task name search takes focus once per list entry", {
     skip: !(chrome && serverBinary), timeout: 90_000,
 }, async () => {
@@ -1784,6 +1850,8 @@ test("online task name search takes focus once per list entry", {
                 await until("scheduled list behind the overlay", () => page.evaluate(
                     "Boolean(document.querySelector('main[inert] .task-name-filter-input'))"));
                 assert.equal(await taskSearchIsFocused(page), false);
+                assert.equal(await dispatchTabShortcut(page, "L"), false);
+                assert.equal(await activeTab(page), "一覧");
             });
             await expectTaskSearchFocus(page);
         });
@@ -1807,11 +1875,6 @@ test("shared dates, local controls and completion mode survive offline restart a
         input.value = ${JSON.stringify(text)};
         input.dispatchEvent(new Event("input", { bubbles: true }));
     }`);
-    const shortcut = (page, key, target = "body", composing = false) => page.evaluate(`
-        document.querySelector(${JSON.stringify(target)}).dispatchEvent(new KeyboardEvent("keydown", {
-            key: ${JSON.stringify(key)}, ctrlKey: true, shiftKey: true, isComposing: ${composing},
-            bubbles: true, cancelable: true,
-        }))`);
     const value = (page, selector) => page.evaluate(`document.querySelector(${JSON.stringify(selector)})?.value`);
     let server;
     let first;
@@ -1879,17 +1942,23 @@ test("shared dates, local controls and completion mode survive offline restart a
                 input.dispatchEvent(new Event("change", { bubbles: true }));
             }`);
             await until("graph date field selects the second day", async () => await value(page, graphDate) === second);
-            await shortcut(page, "L");
+            await focusControl(page, graphDate);
+            assert.equal(await dispatchTabShortcut(page, "L"), false);
+            assert.equal(await activeTab(page), "負荷");
+            await page.evaluate("document.activeElement.blur()");
+            await expectTabShortcut(page, "L", "セッション");
             await page.show("自動セッション");
-            await shortcut(page, "H");
+            await expectTabShortcut(page, "H", "負荷");
             await expectLoadTab(page, "ρ推移");
-            await shortcut(page, "H");
+            await expectTabShortcut(page, "H", "一覧");
             await savedSchedule(page);
             await expectTaskSearchFocus(page);
             assert.equal(await value(page, dateField), second.split("-").map(Number).join("/"));
-            await shortcut(page, "L", filterField);
-            await shortcut(page, "L", "body", true);
-            assert.equal(await page.evaluate("document.querySelector('.tabs .is-selected').textContent"), "一覧");
+            assert.equal(await dispatchTabShortcut(page, "L", { composing: true }), false);
+            assert.equal(await activeTab(page), "一覧");
+            await expectTabShortcut(page, "L", "負荷");
+            await expectTabShortcut(page, "H", "一覧");
+            await expectTaskSearchFocus(page);
             await fill(page, dateField, outside.replaceAll("-", "/"));
             await page.click("入力した日付を表示");
             await page.show(outside + " この日のデータは保存されていません");

@@ -733,7 +733,7 @@ display_sleep = BASE_SLEEP_MINUTES * 60 + display_buffer
 6. tab barはsafe areaをpaddingへ含め、全幅かつ最大82remで中央配置する。本文末尾にはbar高、safe area、余白の合計を確保し、通信中overlayより低い`z-index`にする。
 7. 完了modeから別tabを経た一覧tabへの再進入は、予定modeへ戻し、選択中のlogical dateの`list_tasks`を1回送る。作成成功後の一覧tab進入でも選択日の`list_tasks`を1回送る。その他のメインtab切替ではserver操作を行わず、未取得表示または直前の負荷dataを維持する。選択中の1画面だけをDOMへ描画する。負荷画面では通常モードで「日別負荷」、オフラインモードで「ρ推移」を初期表示する。負荷3タブの表示はlocal stateだけで切り替える。タイトルとtoolbarは描画せず、持ち歩きロックbarとbufferはセッションtabだけに表示する。持ち歩きロックstateとmutation guardはtabにかかわらず有効にする。
 8. セッションtab表示中にセッション件数が実際に減少して0件になった場合は、既存のtab切替処理で一覧tabへ移る。件数不変、セッションが残る場合、一覧・作成・負荷tab表示中は強制遷移しない。
-9. browserの`keydown`で`Ctrl+Shift+←`または`Ctrl+Shift+H`を受けた時は左へ、`Ctrl+Shift+→`または`Ctrl+Shift+L`を受けた時は右へ、現在のtabを基準に表示順で移動し、両端で回り込む。HとLのキー値は大文字・小文字の両方を受け付ける。入力・選択・編集欄、IME変換中、処理済みイベント、AltやMetaとの併用、復元中、全面の通信中overlay表示中は処理しない。ショートカットを処理するイベントだけ既定動作を抑止し、tab buttonと同じ切替処理を呼ぶ。
+9. browserの`keydown`で`Ctrl+Shift+←`または`Ctrl+Shift+H`を受けた時は左へ、`Ctrl+Shift+→`または`Ctrl+Shift+L`を受けた時は右へ、現在のtabを基準に表示順で移動し、両端で回り込む。HとLのキー値は大文字・小文字の両方を受け付ける。オンライン・オフラインともに`textarea`と、`type`が未指定または`text`・`search`・`number`の`input`にフォーカスがある時も受け付ける。日付ピッカーやチェックボックスなどの`input`、`select`、`contenteditable`の編集領域、IME変換中は各キー操作を優先する。処理済みイベント、AltやMetaとの併用、復元中、全面の通信中overlay表示中はtab切替を抑止する。ショートカットを処理するイベントだけ既定動作を抑止し、tab buttonと同じ切替処理を呼ぶ。
 10. 作成フォームの「作成日」はラジオグループとし、初期値は「7日後の論理日で作成」とする。成功時は名前と見積をクリアして初期値に戻し、失敗時は入力と選択を保持する。
 
 client componentは利用者起点の非`None`な`ClientEffect`をserverへdispatchする直前に実行中通信数を1増やし、response受理後に成否にかかわらず1減らす。ただし`ListAllTasks` effectは実行中通信数へ加えず、一覧内statusだけで進捗を示す。実行中通信数が1以上の間は、viewport全体を覆う半透明overlay、スピナー、「通信中…」を表示する。背面の`main`に`inert`と`aria-busy`を設定し、pointerとkeyboard操作を無効にする。overlayのstatusは`aria-live=polite`で通知する。`prefers-reduced-motion: reduce`ではスピナーの回転を停止するが、待機表示自体は維持する。
