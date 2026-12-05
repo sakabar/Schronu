@@ -117,11 +117,20 @@ fn cli_processの余分なargumentはcanonical診断と終了code1で永続data�
 }
 
 #[test]
-fn cli_process_deferの日数指定は固定予定を避けた時刻を保存する() {
-    for args in [
-        &["後", "3日"][..],
-        &["後", "3", "日"],
-        &["defer", "3", "days"],
+fn cli_process_deferの日数と日付指定は固定予定を避けた時刻を保存する() {
+    let specified_date = try_logical_date(Local::now())
+        .unwrap()
+        .checked_add_days(Days::new(4))
+        .unwrap();
+    let month_day = specified_date.format("%m/%d").to_string();
+    let calendar_date = specified_date.format("%Y/%m/%d").to_string();
+    for (args, offset_days) in [
+        (&["後", "3日"][..], Some(3)),
+        (&["後", "3", "日"], Some(3)),
+        (&["defer", "3", "days"], Some(3)),
+        (&["後", "明"], Some(1)),
+        (&["後", month_day.as_str()], None),
+        (&["defer", calendar_date.as_str()], None),
     ] {
         let fixture = CliFixture::seeded();
         fs::write(
@@ -138,12 +147,13 @@ fn cli_process_deferの日数指定は固定予定を避けた時刻を保存す
         repository.reload_if_changed(after).unwrap();
         let task = repository.get_all_projects()[0];
         let expected = [before, after].map(|time| {
-            try_logical_date(time)
-                .unwrap()
-                .checked_add_days(Days::new(3))
-                .unwrap()
-                .and_hms_opt(7, 30, 0)
-                .unwrap()
+            let target = offset_days.map_or(specified_date, |days| {
+                try_logical_date(time)
+                    .unwrap()
+                    .checked_add_days(Days::new(days))
+                    .unwrap()
+            });
+            target.and_hms_opt(7, 30, 0).unwrap()
         });
 
         assert_eq!(task.get_orig_status().unwrap(), Status::Pending, "{args:?}");
@@ -170,7 +180,7 @@ fn cli_process_deferは7論理日に空きがなければ保存しない() {
     .unwrap();
     let before = fixture.persistent_storage_bytes_excluding_process_lock();
 
-    let output = fixture.run(&["後", "3日"]);
+    let output = fixture.run(&["後", "明"]);
 
     assert!(String::from_utf8_lossy(&output.stdout).contains("7論理日に空き時間がありません"));
     assert_eq!(

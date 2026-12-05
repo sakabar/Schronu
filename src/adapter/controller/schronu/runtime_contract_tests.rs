@@ -3567,7 +3567,7 @@ fn test_execute_split_数値名とoverflowでは変更しない() {
 }
 
 #[test]
-fn test_defer_対話の日数指定は対象論理日の最初の空き時刻まで保留する() {
+fn test_defer_対話の日数と日付指定は最初の空き時刻まで保留する() {
     let mut free_time_manager = FreeTimeManager::new();
     let directory = TestStorageDir::new();
     std::fs::create_dir_all(&directory.path).unwrap();
@@ -3575,7 +3575,7 @@ fn test_defer_対話の日数指定は対象論理日の最初の空き時刻ま
     std::fs::write(
         &busy_time_slots,
         crate::test_support::weekly_busy_time_slots_yaml(|_| {
-            &[("05:30", 120), ("07:00", 45), ("07:45", 15)]
+            &[("01:00", 60), ("05:30", 120), ("07:00", 45), ("07:45", 15)]
         }),
     )
     .unwrap();
@@ -3585,15 +3585,34 @@ fn test_defer_対話の日数指定は対象論理日の最初の空き時刻ま
 
     let boundary = Local.with_ymd_and_hms(2026, 8, 11, 6, 0, 0).unwrap();
     let before_boundary = boundary - Duration::seconds(1);
+    let after_boundary = boundary + Duration::milliseconds(1_500);
     let first_open = Local.with_ymd_and_hms(2026, 8, 11, 8, 0, 0).unwrap();
+    let next_year_open = Local.with_ymd_and_hms(2027, 8, 11, 8, 0, 0).unwrap();
+    let past_date_time = Local.with_ymd_and_hms(2026, 8, 10, 6, 0, 1).unwrap();
+    let explicit_time = Local.with_ymd_and_hms(2026, 8, 12, 1, 30, 1).unwrap();
+    let free_now = first_open + Duration::milliseconds(17_250);
+    let after_day_end = Local.with_ymd_and_hms(2026, 8, 12, 1, 0, 0).unwrap();
     for (command, now, expected) in [
         ("d", before_boundary, first_open),
         ("後 1日", before_boundary, first_open),
+        ("後 明", before_boundary, first_open),
         ("d", boundary, first_open + Duration::days(1)),
         ("後 1 日", boundary, first_open + Duration::days(1)),
+        ("後 明", boundary, first_open + Duration::days(1)),
         ("後 3日", boundary, first_open + Duration::days(3)),
         ("後 3 日", boundary, first_open + Duration::days(3)),
         ("defer 3 days", boundary, first_open + Duration::days(3)),
+        ("後 火", before_boundary, first_open),
+        ("後 火", boundary, first_open + Duration::days(7)),
+        ("後 8/11", before_boundary, first_open),
+        ("後 8/11", boundary, first_open),
+        ("後 8/11", after_boundary, next_year_open),
+        ("後 2026/08/13", boundary, first_open + Duration::days(2)),
+        ("後 2026/08/11", after_boundary, first_open),
+        ("後 2026/08/11", free_now, free_now),
+        ("後 2026/08/11", after_day_end, first_open + Duration::days(1)),
+        ("後 2026/08/10", boundary, past_date_time),
+        ("後 25:30", boundary, explicit_time),
         ("後 0日", boundary, boundary),
         ("後 -1日", boundary, boundary),
         ("後 -1 日", boundary, boundary),
@@ -3672,7 +3691,7 @@ fn test_defer_日次終端まで空きがなければ翌日に進み空きのな
             focused_task_id_opt: &mut focus,
             config: &config,
         }
-        .defer_next_morning();
+        .defer_on_date(&super::command::DeferDate::Weekday(chrono::Weekday::Wed));
 
         if let Some(expected) = expected {
             result.unwrap();
@@ -3709,45 +3728,6 @@ fn test_execute_defer_指定時間までpendingにしてfocusを外す() {
         now + Duration::minutes(5)
     );
     assert_eq!(result.focused_task_id_opt, None);
-}
-
-#[test]
-fn test_execute_defer_日付指定はその日の朝までpendingにする() {
-    let now = Local.with_ymd_and_hms(2026, 8, 11, 12, 0, 0).unwrap();
-    let task = new_test_task_handle("延期対象").unwrap();
-
-    let result = execute_command_for_test(
-        task.clone(),
-        now,
-        Some(task.get_id().unwrap()),
-        "後 2026/08/13",
-    );
-
-    assert_eq!(result.task.get_orig_status().unwrap(), Status::Pending);
-    assert_eq!(
-        result.task.get_pending_until().unwrap(),
-        Local.with_ymd_and_hms(2026, 8, 13, 6, 0, 1).unwrap()
-    );
-    assert_eq!(result.focused_task_id_opt, None);
-}
-
-#[test]
-fn test_execute_defer_expression_曜日指定は次の該当曜日までpendingにする() {
-    let now = Local.with_ymd_and_hms(2026, 8, 17, 12, 0, 0).unwrap();
-
-    for (weekday, expected) in [
-        ("月", Local.with_ymd_and_hms(2026, 8, 24, 6, 0, 1).unwrap()),
-        ("火", Local.with_ymd_and_hms(2026, 8, 18, 6, 0, 1).unwrap()),
-    ] {
-        let task = new_test_task_handle("曜日延期対象").unwrap();
-        let task_id = task.get_id().unwrap();
-
-        let result = execute_command_for_test(task, now, Some(task_id), &format!("後 {weekday}"));
-
-        assert_eq!(result.task.get_orig_status().unwrap(), Status::Pending);
-        assert_eq!(result.task.get_pending_until().unwrap(), expected);
-        assert_eq!(result.focused_task_id_opt, None);
-    }
 }
 
 #[test]

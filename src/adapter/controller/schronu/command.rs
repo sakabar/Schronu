@@ -2,7 +2,7 @@ use crate::application::task_use_case::{
     estimated_work_seconds_from_minutes, validate_task_name, ApplicationError,
 };
 use crate::entity::task::{read_project_category, ProjectCategory};
-use chrono::{NaiveDate, NaiveTime};
+use chrono::{NaiveDate, NaiveTime, Weekday};
 use regex::Regex;
 use std::path::PathBuf;
 use uuid::Uuid;
@@ -142,6 +142,7 @@ pub(super) enum Command {
         amount: i64,
         unit: String,
     },
+    DeferOnDate(DeferDate),
     ShowAll {
         pattern: Option<String>,
     },
@@ -164,6 +165,14 @@ pub(super) enum Command {
     },
     InteractiveShortcut(InteractiveShortcut),
     Action(CommandAction),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum DeferDate {
+    Tomorrow,
+    Weekday(Weekday),
+    MonthDay(String),
+    CalendarDate(NaiveDate),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -271,7 +280,7 @@ impl Command {
             Self::Focus { .. } => CommandKind::Focus,
             Self::Arrange { .. } => CommandKind::Arrange,
             Self::TuckAway => CommandKind::TuckAway,
-            Self::Defer { .. } => CommandKind::Defer,
+            Self::Defer { .. } | Self::DeferOnDate(_) => CommandKind::Defer,
             Self::ShowAll { .. } => CommandKind::ShowAll,
             Self::Completed { .. } => CommandKind::Completed,
             Self::Backup { .. } => CommandKind::Backup,
@@ -650,6 +659,9 @@ fn parse_defer(
     let (amount, unit) = match arguments {
         [amount, unit] => (amount.as_str(), unit.to_lowercase()),
         [value] => {
+            if let Some(date) = parse_defer_date(value) {
+                return Ok(Command::DeferOnDate(date));
+            }
             let unsigned = value.strip_prefix(['+', '-']).unwrap_or(value);
             let (digits, suffix) = split_amount_and_unit(unsigned);
             let unit = suffix.to_lowercase();
@@ -664,6 +676,44 @@ fn parse_defer(
         amount: parse_i64(amount, definition, "amount", "整数で指定してください")?,
         unit,
     })
+}
+
+fn parse_defer_date(value: &str) -> Option<DeferDate> {
+    if value == "明" {
+        return Some(DeferDate::Tomorrow);
+    }
+    if let Some(weekday) = parse_japanese_weekday(value) {
+        return Some(DeferDate::Weekday(weekday));
+    }
+    if is_year_month_day(value) {
+        return NaiveDate::parse_from_str(value, "%Y/%m/%d")
+            .ok()
+            .map(DeferDate::CalendarDate);
+    }
+    parse_month_day(value).map(|_| DeferDate::MonthDay(value.to_owned()))
+}
+
+pub(super) fn parse_japanese_weekday(value: &str) -> Option<Weekday> {
+    match value {
+        "月" => Some(Weekday::Mon),
+        "火" => Some(Weekday::Tue),
+        "水" => Some(Weekday::Wed),
+        "木" => Some(Weekday::Thu),
+        "金" => Some(Weekday::Fri),
+        "土" => Some(Weekday::Sat),
+        "日" => Some(Weekday::Sun),
+        _ => None,
+    }
+}
+
+pub(super) fn parse_month_day(value: &str) -> Option<(u32, u32)> {
+    let regex = Regex::new(r"^(\d{1,2})/(\d{1,2})$").unwrap();
+    let captures = regex.captures(value)?;
+    Some((captures[1].parse().ok()?, captures[2].parse().ok()?))
+}
+
+pub(super) fn is_year_month_day(value: &str) -> bool {
+    Regex::new(r"^\d{4}/\d{2}/\d{2}$").unwrap().is_match(value)
 }
 
 pub(super) fn parse_non_interactive_command_tokens(
