@@ -44,9 +44,10 @@ fn should_autofocus_list_search() -> bool {
     let touch_points = navigator.max_touch_points();
     // Safari on iPad can report a Mac UA. Chrome on Android can report a Linux UA.
     let is_ipad = user_agent.contains("iPad") || (platform == "MacIntel" && touch_points > 1);
+    let is_iphone = user_agent.contains("iPhone") || platform == "iPhone";
     let is_android =
         user_agent.contains("Android") || (platform == "Linux armv81" && touch_points > 0);
-    !(is_ipad || is_android)
+    !(is_ipad || is_iphone || is_android)
 }
 
 #[cfg(all(feature = "web", target_arch = "wasm32"))]

@@ -1882,16 +1882,18 @@ test("online task name search takes focus once per list entry", {
     }
 });
 
-test("list search skips automatic focus on Android and iPad and keeps it on touch PCs", {
+test("list search skips automatic focus on Android, iPad and iPhone and keeps it on touch PCs", {
     skip: !(chrome && serverBinary), timeout: 120_000,
 }, async () => {
     const work = await mkdtemp(join(tmpdir(), "schronu-list-device-focus-"));
     const server = await isolatedServer(work);
     const iPad = { platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)", maxTouchPoints: 5 };
+    const iPhone = { platform: "iPhone", userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS)", maxTouchPoints: 5 };
     const devices = [
         ["Android", { platform: "Linux aarch64", userAgent: "Mozilla/5.0 (Linux; Android 10; K)", maxTouchPoints: 5 }, 412, false],
         ["Android desktop site", { platform: "Linux armv81", userAgent: "Mozilla/5.0 (X11; Linux x86_64)", maxTouchPoints: 5 }, 1024, false],
         ["iPad", iPad, 1024, false],
+        ["iPhone", iPhone, 390, false],
         ["touch PC", { platform: "Win32", userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", maxTouchPoints: 5 }, 1024, true],
     ];
     async function expectNoAutomaticFocus(page, device) {
@@ -1923,6 +1925,9 @@ test("list search skips automatic focus on Android and iPad and keeps it on touc
                 await until("saved list tab for " + device, () => page.evaluate(
                     `JSON.parse(localStorage.getItem('schronu_web.view_state.v1'))?.active_tab === 'list'`));
             }, options);
+            const restoredOptions = navigatorOverrides === iPhone
+                ? { ...options, navigatorOverrides: { ...iPhone, userAgent: iPad.userAgent } }
+                : options;
             await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
                 if (autofocus) await expectTaskSearchFocus(page);
                 else await expectNoAutomaticFocus(page, device + " restored");
@@ -1935,7 +1940,7 @@ test("list search skips automatic focus on Android and iPad and keeps it on touc
                     await expectNoAutomaticFocus(page, "offline iPad");
                     await tapSearch(page);
                 }
-            }, options);
+            }, restoredOptions);
         }
         await server.stop();
         await withBrowser(join(work, "iPad"), server.url, "Asia/Tokyo", async page => {
