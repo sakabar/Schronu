@@ -1,15 +1,9 @@
-use super::load_view_format::{weekday_class, weekday_jp};
 use super::rho_graph::RhoGraph;
 use crate::client::state::RhoViewState;
-use chrono::{Datelike, NaiveDate};
 use dioxus::prelude::*;
 
 #[component]
-pub(super) fn RhoView(
-    state: RhoViewState,
-    blocked: bool,
-    on_select: EventHandler<NaiveDate>,
-) -> Element {
+pub(super) fn RhoView(state: RhoViewState, navigation: Element) -> Element {
     let RhoViewState {
         day,
         last_date,
@@ -19,7 +13,7 @@ pub(super) fn RhoView(
         error,
     } = state;
     rsx! {
-        RhoDateControls { day, last_date, blocked, on_select }
+        {navigation}
         if day > last_date {
             p { role: "status", "対象範囲外です。" }
         } else {
@@ -37,71 +31,58 @@ pub(super) fn RhoView(
     }
 }
 
-#[component]
-pub(super) fn RhoDateControls(
-    day: NaiveDate,
-    first_date: Option<NaiveDate>,
-    last_date: NaiveDate,
-    #[props(default)] blocked: bool,
-    on_select: EventHandler<NaiveDate>,
-) -> Element {
-    let can_select = move |date| first_date.is_none_or(|first| date >= first) && date <= last_date;
-    let weekday = day.weekday();
-    let previous = day.pred_opt().filter(|d| can_select(*d));
-    let next = day.succ_opt().filter(|d| can_select(*d));
-    rsx! {
-        div { class: "rho-date-controls",
-            button { r#type: "button", disabled: blocked || previous.is_none(),
-                onclick: move |_| if let Some(prev) = previous {
-                    on_select.call(prev);
-                }, "前日" }
-            div { class: "rho-date-field",
-                input { r#type: "date", aria_label: "ρ推移の日付", value: "{day}",
-                    min: first_date.map(|date| date.to_string()), max: "{last_date}", disabled: blocked,
-                    onchange: move |event| if let Ok(date) = event.value().parse::<NaiveDate>() {
-                        if can_select(date) { on_select.call(date); }
-                    }
-                }
-                span { class: "rho-date-weekday",
-                    "("
-                    span { class: weekday_class(weekday), "{weekday_jp(weekday)}" }
-                    ")"
-                }
-            }
-            button { r#type: "button", disabled: blocked || next.is_none(),
-                onclick: move |_| if let Some(next) = next {
-                    on_select.call(next);
-                }, "翌日" }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::date_navigation::{project_date_buttons, DateNavigation, DateSteps};
+    use crate::client::date_buttons::logical_date_buttons;
+    use chrono::NaiveDate;
 
     #[test]
     fn 対象範囲外でも一覧と共有する日付を表示する() {
         let mut dom = VirtualDom::new(|| {
+            let day = NaiveDate::from_ymd_opt(2026, 10, 25).unwrap();
+            let last_date = day.pred_opt().unwrap();
+            let dates = logical_date_buttons("2026-09-27").unwrap();
+            let steps = DateSteps {
+                day,
+                first_date: None,
+                last_date,
+                on_select: EventHandler::new(|_| {}),
+            };
             rsx! {
                 RhoView {
                     state: RhoViewState {
-                        day: NaiveDate::from_ymd_opt(2026, 10, 25).unwrap(),
-                        last_date: NaiveDate::from_ymd_opt(2026, 10, 24).unwrap(),
+                        day,
+                        last_date,
                         report: None,
                         activity: Default::default(),
                         loading: false,
                         error: None,
                     },
-                    blocked: false,
-                    on_select: |_| {},
+                    navigation: rsx! {
+                        DateNavigation {
+                            dates: project_date_buttons(dates, Some("2026-10-25")),
+                            date_input_text: "2026/10/25".to_owned(),
+                            date_input_error: None,
+                            steps,
+                            on_select_date: |_| {},
+                            on_date_input_change: |_| {},
+                            on_submit_date_input: |_| {},
+                        }
+                    },
                 }
             }
         });
         dom.rebuild_in_place();
         let html = dioxus::ssr::render(&dom);
-        assert!(html.contains("value=\"2026-10-25\""), "{html}");
-        assert!(html.contains("max=\"2026-10-24\""), "{html}");
+        assert!(html.contains("class=\"date-jump-form\""), "{html}");
+        assert_eq!(html.matches("class=\"date-pill\"").count(), 8, "{html}");
+        assert!(!html.contains(">全て</button>"), "{html}");
+        assert!(html.contains("datetime=\"2026-10-25\""), "{html}");
+        assert!(html.contains("value=\"2026/10/25\""), "{html}");
+        assert!(html.contains(">前日</button>"), "{html}");
+        assert!(html.contains("disabled=true>翌日</button>"), "{html}");
         assert!(html.contains("対象範囲外です。"), "{html}");
     }
 }

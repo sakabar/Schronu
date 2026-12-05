@@ -1,13 +1,12 @@
 use super::{Action, DisplayTimezone, OfflineState};
 use crate::app::component::{DisplayTimezoneSettings, OfflineMenuAction};
 use crate::app::component_models::browser_now_epoch_ms;
+use crate::app::date_navigation::{project_date_buttons, saved_schedule_date_buttons};
 use crate::app::list_view::{
-    AllTasksViewStatus, CompletedListView, DateButtonViewModel, ListModeControl, ListScreen,
-    ListView,
+    AllTasksViewStatus, CompletedListView, ListModeControl, ListScreen, ListView,
 };
 use crate::app::repetition_skip_view::{skip_settings, SkipSettings};
-use crate::client::date_buttons::{logical_date_buttons_for_mode, scheduled_date_button};
-use crate::client::date_input::DateInputState;
+use crate::client::date_buttons::logical_date_buttons_for_mode;
 use crate::client::state::{ListMode, ListSelection};
 use crate::client::view_projection::{project_daily_rows, project_offline_all_task_rows};
 use crate::client::view_state::ViewState;
@@ -27,45 +26,26 @@ pub(super) fn Schedule(
     mut completed_ascending: Signal<bool>,
     timezone: Signal<DisplayTimezone>,
     today: Option<NaiveDate>,
+    current_logical_date: String,
     blocked: bool,
     on_action: EventHandler<Action>,
     on_select: EventHandler<(String, String)>,
+    on_select_date: EventHandler<String>,
+    on_date_input_change: EventHandler<String>,
+    submit_date_input: EventHandler<ListMode>,
     offline_action: OfflineMenuAction,
     on_sync: EventHandler<()>,
 ) -> Element {
     let mode = view.read().list_mode;
     let filter = view.read().task_name_filter.clone();
     let date_input = view.read().date_input_text.clone();
-    let base = today
-        .map(|day| day.to_string())
-        .unwrap_or_else(|| state.bundle.snapshot.logical_date.clone());
-    let on_select_date = move |date| on_select.call((date, String::new()));
-    let on_date_input_change = move |text| {
-        date_error.set(None);
-        view.write().date_input_text = text;
-    };
-    let input_base = base.clone();
-    let on_submit_date_input = move |_| {
-        let mut input = DateInputState::default();
-        input.edit(view.peek().date_input_text.clone());
-        if let Some(date) = input.submit_for_mode(&input_base, mode) {
-            on_select.call((date, input.text().to_owned()));
-        } else {
-            date_error.set(input.error().map(|reason| reason.to_string()));
-        }
-    };
+    let on_submit_date_input = move |_| submit_date_input.call(mode);
     let on_filter_change = move |text| view.write().task_name_filter = text;
     let display_offset = use_callback(move |epoch| timezone.read().offset_at(epoch));
     let content = if mode == ListMode::Completed {
-        let dates = logical_date_buttons_for_mode(&base, ListMode::Completed)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|day| DateButtonViewModel {
-                selected: day.logical_date == date,
-                logical_date: day.logical_date,
-                label: day.label,
-            })
-            .collect();
+        let dates = logical_date_buttons_for_mode(&current_logical_date, ListMode::Completed)
+            .unwrap_or_default();
+        let dates = project_date_buttons(dates, Some(&date));
         rsx! {
             CompletedListView {
                 dates, offline_rows: state.completions_on(&date), selected_logical_date: date.clone(),
@@ -76,23 +56,7 @@ pub(super) fn Schedule(
             }
         }
     } else {
-        let dates = state
-            .bundle
-            .days
-            .keys()
-            .filter_map(|key| {
-                let day = NaiveDate::parse_from_str(key, "%Y-%m-%d").ok()?;
-                let label = today.map_or_else(
-                    || key.clone(),
-                    |today| scheduled_date_button(day, today).label,
-                );
-                Some(DateButtonViewModel {
-                    logical_date: key.clone(),
-                    label,
-                    selected: key == &date,
-                })
-            })
-            .collect();
+        let dates = saved_schedule_date_buttons(state.bundle.days.keys(), today, &date);
         let all_selected = list_selection() == ListSelection::All;
         let offset_at = |epoch| timezone.read().offset_at(epoch);
         let (mut rows, matching_task_count) = if all_selected {
@@ -151,7 +115,7 @@ pub(super) fn Schedule(
                     selected_mode: mode, on_switch_list_mode: move |next| {
                         if mode == next { return; }
                         if next == ListMode::Completed && list_selection() == ListSelection::All {
-                            on_select.call((base.clone(), String::new()));
+                            on_select.call((current_logical_date.clone(), String::new()));
                         }
                         date_error.set(None);
                         view.write().list_mode = next;
