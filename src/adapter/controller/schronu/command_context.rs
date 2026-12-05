@@ -1,6 +1,8 @@
+use super::cli_syntax::{is_defer_day_unit, split_amount_and_unit};
 use super::command::{
-    is_relative_deadline_date, parse_deadline_time, parse_project_category_input, CommandKind,
-    CommandParseError, DEADLINE_USAGE,
+    is_relative_deadline_date, is_year_month_day, parse_deadline_time, parse_japanese_weekday,
+    parse_month_day, parse_project_category_input, CommandKind, CommandParseError, DeferDate,
+    DEADLINE_USAGE,
 };
 use super::handler::{
     DeferCommandContext, DeferCommandError, FinishPlacementCommandContext, HandlerError,
@@ -15,8 +17,8 @@ use super::view::{
 use crate::adapter::gateway::schronu_config::SchronuConfig;
 use crate::application::completed_task_report::build_completed_task_report;
 use crate::application::daily_capacity::{
-    try_local_date_and_time, try_logical_date, try_logical_date_and_time, try_logical_date_start,
-    try_next_logical_date_start,
+    find_first_defer_time, try_local_date_and_time, try_logical_date, try_logical_date_and_time,
+    try_logical_date_start, try_next_logical_date_start,
 };
 use crate::application::flatten_use_case::{
     flatten_tasks_with_end_of_day_offset_minutes, FlattenResult,
@@ -35,7 +37,7 @@ use crate::entity::task::{
     extract_leaf_tasks_from_project, extract_leaf_tasks_from_project_with_pending, Status,
     TaskAttr, TaskHandle, TaskTreeError,
 };
-use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -95,12 +97,7 @@ pub(super) fn resolve_upcoming_mmdd(
     mmdd: &str,
     now: DateTime<Local>,
 ) -> Result<Option<DateTime<Local>>, ApplicationError> {
-    let mmdd_reg = Regex::new(r"^(\d{1,2})/(\d{1,2})$").unwrap();
-    let Some(caps) = mmdd_reg.captures(mmdd) else {
-        return Ok(None);
-    };
-    let (Some(month), Some(day)) = (caps[1].parse::<u32>().ok(), caps[2].parse::<u32>().ok())
-    else {
+    let Some((month, day)) = parse_month_day(mmdd) else {
         return Ok(None);
     };
 
@@ -482,24 +479,6 @@ pub(super) fn execute_next_up(
     Ok(Some(new_task_id))
 }
 
-pub(super) fn split_amount_and_unit(input: &str) -> Vec<String> {
-    let mut result = Vec::new();
-    let mut buffer = String::new();
-
-    for c in input.chars() {
-        if c.is_numeric() {
-            buffer.push(c);
-        } else {
-            break;
-        }
-    }
-
-    result.push(buffer);
-    result.push(input[result[0].len()..].to_string());
-
-    result
-}
-
 pub(super) fn execute_defer(
     task_repository: &mut dyn TaskRepositoryTrait,
     focused_task_id_opt: &mut Option<Uuid>,
@@ -525,14 +504,21 @@ pub(super) fn execute_defer(
         _ => Duration::try_seconds(amount).ok_or_else(duration_out_of_range)?,
     };
 
-    if let Some(task_id) = *focused_task_id_opt {
-        let pending_until = now
-            .checked_add_signed(duration)
-            .ok_or_else(duration_out_of_range)?;
-        defer_task(task_repository, task_id, pending_until)?;
-    }
+    defer_focused_task(task_repository, focused_task_id_opt, || {
+        now.checked_add_signed(duration)
+            .ok_or_else(duration_out_of_range)
+    })
+}
 
-    *focused_task_id_opt = None;
+fn defer_focused_task(
+    task_repository: &mut dyn TaskRepositoryTrait,
+    focused_task_id_opt: &mut Option<Uuid>,
+    pending_until: impl FnOnce() -> Result<DateTime<Local>, ApplicationError>,
+) -> Result<(), ApplicationError> {
+    if let Some(task_id) = *focused_task_id_opt {
+        defer_task(task_repository, task_id, pending_until()?)?;
+        *focused_task_id_opt = None;
+    }
     Ok(())
 }
 
@@ -572,6 +558,26 @@ fn seconds_until_next_logical_date_start_with_offset(
         })
 }
 
+fn days_until_defer_weekday(
+    now: DateTime<Local>,
+    weekday: Weekday,
+) -> Result<i64, ApplicationError> {
+    let days = weekday.days_since(try_logical_date(now)?.weekday());
+    Ok(i64::from(if days == 0 { 7 } else { days }))
+}
+
+fn seconds_until_defer_date(
+    now: DateTime<Local>,
+    target_start: DateTime<Local>,
+) -> Result<i64, ApplicationError> {
+    (target_start - now).num_seconds().checked_add(1).ok_or(
+        ApplicationError::LogicalDateOutOfRange {
+            operation: "defer_date",
+            datetime: now,
+        },
+    )
+}
+
 pub(super) fn execute_defer_expression(
     task_repository: &mut dyn TaskRepositoryTrait,
     focused_task_id_opt: &mut Option<Uuid>,
@@ -596,20 +602,14 @@ pub(super) fn execute_defer_expression(
             .map_err(DeferCommandError::from)
         }
         [value] => {
-            let yyyymmdd_reg = Regex::new(r"^\d{4}/\d{2}/\d{2}$").unwrap();
             let hhmm_reg = Regex::new(r"^(\d{1,2}):(\d{1,2})$").unwrap();
             let now = task_repository.get_last_synced_time();
-            let seconds = if yyyymmdd_reg.is_match(value) {
+            let seconds = if is_year_month_day(value) {
                 match NaiveDate::parse_from_str(value, "%Y/%m/%d") {
-                    Ok(date) => {
-                        let defer_dst_time = try_logical_date_start(date)?;
-                        Some((defer_dst_time - now).num_seconds().checked_add(1).ok_or(
-                            ApplicationError::LogicalDateOutOfRange {
-                                operation: "defer_date",
-                                datetime: now,
-                            },
-                        )?)
-                    }
+                    Ok(date) => Some(seconds_until_defer_date(
+                        now,
+                        try_logical_date_start(date)?,
+                    )?),
                     Err(_) => None,
                 }
             } else if let Some(defer_dst_time) = resolve_upcoming_mmdd(value, now)? {
@@ -643,21 +643,8 @@ pub(super) fn execute_defer_expression(
                     .checked_add(1)
                     .ok_or_else(out_of_range)?;
                 (seconds > 0).then_some(seconds)
-            } else if ["月", "火", "水", "木", "金", "土", "日"].contains(&value.as_str()) {
-                let days_of_week = ["月", "火", "水", "木", "金", "土", "日"];
-                let today = try_logical_date(now)?;
-                let current_index = days_of_week
-                    .iter()
-                    .position(|day| *day == get_weekday_jp(&today))
-                    .unwrap();
-                let target_index = days_of_week.iter().position(|day| *day == value).unwrap();
-                let difference = (7 + target_index - current_index) % 7;
-                let days = if difference == 0 {
-                    7
-                } else {
-                    difference as i64
-                };
-                let offset_seconds = days
+            } else if let Some(weekday) = parse_japanese_weekday(value) {
+                let offset_seconds = days_until_defer_weekday(now, weekday)?
                     .checked_sub(1)
                     .and_then(|days| days.checked_mul(86_400))
                     .and_then(|seconds| seconds.checked_add(1))
@@ -670,20 +657,14 @@ pub(super) fn execute_defer_expression(
                     offset_seconds,
                 )?)
             } else {
-                let split = split_amount_and_unit(value);
-                if split.len() == 2 && !split[0].is_empty() {
-                    split[0]
-                        .parse::<i64>()
-                        .ok()
-                        .map(|amount| (amount, split[1].clone()))
-                        .map_or(Ok(()), |(amount, unit)| {
-                            execute_defer(
-                                task_repository,
-                                focused_task_id_opt,
-                                amount,
-                                &unit.to_lowercase(),
-                            )
-                        })?;
+                let (amount, unit) = split_amount_and_unit(value);
+                if let Ok(amount) = amount.parse::<i64>() {
+                    execute_defer(
+                        task_repository,
+                        focused_task_id_opt,
+                        amount,
+                        &unit.to_lowercase(),
+                    )?;
                 }
                 return Ok(());
             };
@@ -1231,6 +1212,7 @@ impl TaskAttributeCommandContext for RuntimeTaskAttributeCommandContext<'_> {
 
 pub(super) struct RuntimeDeferCommandContext<'a> {
     pub(super) task_repository: &'a mut dyn TaskRepositoryTrait,
+    pub(super) free_time_manager: &'a mut dyn FreeTimeManagerTrait,
     pub(super) focused_task_id_opt: &'a mut Option<Uuid>,
     pub(super) config: &'a SchronuConfig,
 }
@@ -1245,12 +1227,58 @@ impl RuntimeDeferCommandContext<'_> {
             None => Ok(None),
         }
     }
+
+    fn defer_at_first_available(
+        &mut self,
+        start_from: DateTime<Local>,
+    ) -> Result<(), DeferCommandError> {
+        defer_focused_task(self.task_repository, self.focused_task_id_opt, || {
+            find_first_defer_time(
+                start_from,
+                self.free_time_manager,
+                self.config.end_of_day_offset_minutes,
+            )?
+            .ok_or(ApplicationError::InvalidInput {
+                field: "busy_time_slot",
+                reason: "延期先の7論理日に空き時間がありません",
+            })
+        })?;
+        Ok(())
+    }
 }
 
 impl DeferCommandContext for RuntimeDeferCommandContext<'_> {
     fn defer(&mut self, amount: i64, unit: &str) -> Result<(), DeferCommandError> {
-        execute_defer(self.task_repository, self.focused_task_id_opt, amount, unit)
-            .map_err(DeferCommandError::from)
+        if amount <= 0 || !is_defer_day_unit(unit) {
+            return execute_defer(self.task_repository, self.focused_task_id_opt, amount, unit)
+                .map_err(DeferCommandError::from);
+        }
+
+        let now = self.task_repository.get_last_synced_time();
+        let target_start = defer_logical_date_target(now, amount)?;
+        self.defer_at_first_available(target_start)
+    }
+
+    fn defer_on_date(&mut self, date: &DeferDate) -> Result<(), DeferCommandError> {
+        let now = self.task_repository.get_last_synced_time();
+        let start_from = match date {
+            DeferDate::Tomorrow => return self.defer_next_morning(),
+            DeferDate::Weekday(weekday) => {
+                return self.defer(days_until_defer_weekday(now, *weekday)?, "日");
+            }
+            DeferDate::MonthDay(value) => match resolve_upcoming_mmdd(value, now)? {
+                Some(start) => start,
+                None => return self.defer_expression(std::slice::from_ref(value)),
+            },
+            DeferDate::CalendarDate(date) => {
+                let start = try_logical_date_start(*date)?;
+                if *date < try_logical_date(now)? {
+                    return self.defer(seconds_until_defer_date(now, start)?, "秒");
+                }
+                start.max(now)
+            }
+        };
+        self.defer_at_first_available(start_from)
     }
 
     fn defer_expression(&mut self, values: &[String]) -> Result<(), DeferCommandError> {
@@ -1258,9 +1286,7 @@ impl DeferCommandContext for RuntimeDeferCommandContext<'_> {
     }
 
     fn defer_next_morning(&mut self) -> Result<(), DeferCommandError> {
-        let now = self.task_repository.get_last_synced_time();
-        let seconds = seconds_until_next_logical_date_start_with_offset(now, 1)?;
-        self.defer(seconds, "秒")
+        self.defer(1, "日")
     }
 
     fn defer_next_week(&mut self) -> Result<(), DeferCommandError> {
@@ -1680,86 +1706,56 @@ impl TaskAttributeCommandContext for CliCommandContext<'_, '_, '_> {
     }
 }
 
-impl DeferCommandContext for CliCommandContext<'_, '_, '_> {
-    fn defer(&mut self, amount: i64, unit: &str) -> Result<(), DeferCommandError> {
+impl CliCommandContext<'_, '_, '_> {
+    fn defer_context(&mut self) -> RuntimeDeferCommandContext<'_> {
         RuntimeDeferCommandContext {
             task_repository: self.task_repository,
+            free_time_manager: self.free_time_manager,
             focused_task_id_opt: self.focused_task_id_opt,
             config: self.config,
         }
-        .defer(amount, unit)
+    }
+}
+
+impl DeferCommandContext for CliCommandContext<'_, '_, '_> {
+    fn defer(&mut self, amount: i64, unit: &str) -> Result<(), DeferCommandError> {
+        self.defer_context().defer(amount, unit)
+    }
+
+    fn defer_on_date(&mut self, date: &DeferDate) -> Result<(), DeferCommandError> {
+        self.defer_context().defer_on_date(date)
     }
 
     fn defer_expression(&mut self, values: &[String]) -> Result<(), DeferCommandError> {
-        RuntimeDeferCommandContext {
-            task_repository: self.task_repository,
-            focused_task_id_opt: self.focused_task_id_opt,
-            config: self.config,
-        }
-        .defer_expression(values)
+        self.defer_context().defer_expression(values)
     }
 
     fn defer_next_morning(&mut self) -> Result<(), DeferCommandError> {
-        RuntimeDeferCommandContext {
-            task_repository: self.task_repository,
-            focused_task_id_opt: self.focused_task_id_opt,
-            config: self.config,
-        }
-        .defer_next_morning()
+        self.defer_context().defer_next_morning()
     }
 
     fn defer_next_week(&mut self) -> Result<(), DeferCommandError> {
-        RuntimeDeferCommandContext {
-            task_repository: self.task_repository,
-            focused_task_id_opt: self.focused_task_id_opt,
-            config: self.config,
-        }
-        .defer_next_week()
+        self.defer_context().defer_next_week()
     }
 
     fn defer_routine(&mut self) -> Result<(), ApplicationError> {
-        RuntimeDeferCommandContext {
-            task_repository: self.task_repository,
-            focused_task_id_opt: self.focused_task_id_opt,
-            config: self.config,
-        }
-        .defer_routine()
+        self.defer_context().defer_routine()
     }
 
     fn defer_five_years(&mut self) -> Result<(), DeferCommandError> {
-        RuntimeDeferCommandContext {
-            task_repository: self.task_repository,
-            focused_task_id_opt: self.focused_task_id_opt,
-            config: self.config,
-        }
-        .defer_five_years()
+        self.defer_context().defer_five_years()
     }
 
     fn defer_all_frequent_routines(&mut self) -> Result<(), ApplicationError> {
-        RuntimeDeferCommandContext {
-            task_repository: self.task_repository,
-            focused_task_id_opt: self.focused_task_id_opt,
-            config: self.config,
-        }
-        .defer_all_frequent_routines()
+        self.defer_context().defer_all_frequent_routines()
     }
 
     fn prepare_escape(&mut self) -> Result<bool, ApplicationError> {
-        RuntimeDeferCommandContext {
-            task_repository: self.task_repository,
-            focused_task_id_opt: self.focused_task_id_opt,
-            config: self.config,
-        }
-        .prepare_escape()
+        self.defer_context().prepare_escape()
     }
 
     fn extrude(&mut self, step_days: Option<u16>) -> Result<(), ApplicationError> {
-        RuntimeDeferCommandContext {
-            task_repository: self.task_repository,
-            focused_task_id_opt: self.focused_task_id_opt,
-            config: self.config,
-        }
-        .extrude(step_days)
+        self.defer_context().extrude(step_days)
     }
 
     fn clear_or_gather(
@@ -1767,12 +1763,7 @@ impl DeferCommandContext for CliCommandContext<'_, '_, '_> {
         kind: CommandKind,
         values: &[String],
     ) -> Result<(), ApplicationError> {
-        RuntimeDeferCommandContext {
-            task_repository: self.task_repository,
-            focused_task_id_opt: self.focused_task_id_opt,
-            config: self.config,
-        }
-        .clear_or_gather(kind, values)
+        self.defer_context().clear_or_gather(kind, values)
     }
 }
 

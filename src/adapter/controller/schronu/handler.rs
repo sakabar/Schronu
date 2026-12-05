@@ -1,6 +1,6 @@
 use super::command::{
     validate_command_input, Command, CommandAction, CommandKind, CommandParseError,
-    CommandValidationError, InteractiveShortcut,
+    CommandValidationError, DeferDate, InteractiveShortcut,
 };
 use super::renderer::{
     CompletedTaskReportDisplay, DisplayModel, FlattenDisplay, FlattenReason, FlattenReasonSummary,
@@ -151,6 +151,7 @@ pub(super) trait TaskAttributeCommandContext {
 
 pub(super) trait DeferCommandContext {
     fn defer(&mut self, amount: i64, unit: &str) -> Result<(), DeferCommandError>;
+    fn defer_on_date(&mut self, date: &DeferDate) -> Result<(), DeferCommandError>;
     fn defer_expression(&mut self, values: &[String]) -> Result<(), DeferCommandError>;
     fn defer_next_morning(&mut self) -> Result<(), DeferCommandError>;
     fn defer_next_week(&mut self) -> Result<(), DeferCommandError>;
@@ -735,6 +736,7 @@ pub(super) fn handle_defer_command<C: DeferCommandContext + ?Sized>(
     let kind = command.kind();
     let reported_result = match command {
         Command::Defer { amount, unit } => Some(context.defer(*amount, unit)),
+        Command::DeferOnDate(date) => Some(context.defer_on_date(date)),
         Command::Action(CommandAction::TimeExpression {
             kind: CommandKind::Defer,
             values,

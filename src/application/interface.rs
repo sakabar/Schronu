@@ -1,5 +1,5 @@
 use crate::entity::task::{TaskHandle, TaskTreeError};
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Duration, Local};
 use std::error::Error;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -161,6 +161,24 @@ pub trait FreeTimeManagerTrait {
     fn get_free_minutes(&mut self, start: &DateTime<Local>, end: &DateTime<Local>) -> i64;
     fn get_free_seconds(&mut self, start: &DateTime<Local>, end: &DateTime<Local>) -> i64 {
         self.get_free_minutes(start, end) * 60
+    }
+    /// Returns the start of the first free minute in a minute-aligned interval [start, end).
+    fn first_free_minute(
+        &mut self,
+        start: DateTime<Local>,
+        end: DateTime<Local>,
+    ) -> Option<DateTime<Local>> {
+        let mut cursor = start;
+        while let Some(next) = cursor
+            .checked_add_signed(Duration::minutes(1))
+            .filter(|next| *next <= end)
+        {
+            if self.get_free_seconds(&cursor, &next) > 0 {
+                return Some(cursor);
+            }
+            cursor = next;
+        }
+        None
     }
     fn get_busy_minutes(&mut self, start: &DateTime<Local>, end: &DateTime<Local>) -> i64;
     fn register_busy_time_slot(

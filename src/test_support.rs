@@ -4,11 +4,43 @@ use crate::application::interface::{
     TaskRepositorySaveFailureDisposition, TaskRepositoryTrait,
 };
 use crate::entity::task::{TaskAttr, TaskHandle, TaskTreeError};
-use chrono::{DateTime, Local, TimeZone};
+use chrono::{DateTime, Local, TimeZone, Weekday};
 use std::cell::Cell;
+use std::fmt::Write as _;
 use uuid::Uuid;
 
 const TASK_ID_NAMESPACE: u128 = 0xffff_ffff_ffff_ffff_0000_0000_0000_0000;
+
+pub(crate) fn weekly_busy_time_slots_yaml<'a>(
+    slots_for_day: impl Fn(Weekday) -> &'a [(&'a str, i64)],
+) -> String {
+    let mut yaml = String::from("days_of_week:\n");
+    for day in [
+        Weekday::Mon,
+        Weekday::Tue,
+        Weekday::Wed,
+        Weekday::Thu,
+        Weekday::Fri,
+        Weekday::Sat,
+        Weekday::Sun,
+    ] {
+        write!(yaml, "  - day_of_week: {day:?}\n    busy_time_slots:").unwrap();
+        let slots = slots_for_day(day);
+        if slots.is_empty() {
+            yaml.push_str(" []\n");
+        } else {
+            yaml.push('\n');
+            for (start, minutes) in slots {
+                writeln!(
+                    yaml,
+                    "      - start_time: '{start}'\n        duration_minutes: {minutes}\n        name: weekly unavailable interval"
+                )
+                .unwrap();
+            }
+        }
+    }
+    yaml
+}
 
 fn next_task_id() -> Uuid {
     use std::sync::atomic::{AtomicU64, Ordering};

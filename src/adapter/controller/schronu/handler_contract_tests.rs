@@ -1,5 +1,6 @@
 use super::command::{
-    representative_valid_commands, Command, CommandAction, CommandKind, InteractiveShortcut,
+    representative_valid_commands, Command, CommandAction, CommandKind, DeferDate,
+    InteractiveShortcut,
 };
 use super::handler::{
     decide_finish_time_values, decide_time_values, handle, handle_breakdown_split_command,
@@ -1469,6 +1470,11 @@ impl DeferCommandContext for TraceDeferContext {
         Ok(())
     }
 
+    fn defer_on_date(&mut self, date: &DeferDate) -> Result<(), DeferCommandError> {
+        self.calls.push(format!("defer-date:{date:?}"));
+        Ok(())
+    }
+
     fn defer_expression(&mut self, values: &[String]) -> Result<(), DeferCommandError> {
         self.calls.push(format!("expression:{}", values.join("|")));
         Ok(())
@@ -1554,6 +1560,7 @@ fn defer系commandはhandlerがtyped_fieldを直接matchして所有する() {
             amount: 3,
             unit: "日".to_string(),
         },
+        Command::DeferOnDate(DeferDate::Tomorrow),
         Command::Action(CommandAction::TimeExpression {
             kind: CommandKind::Defer,
             canonical_name: "後",
@@ -1586,6 +1593,7 @@ fn defer系commandはhandlerがtyped_fieldを直接matchして所有する() {
     ];
     let expected_calls = [
         vec!["defer:3:日"],
+        vec!["defer-date:Tomorrow"],
         vec!["expression:09:30|8/20"],
         vec!["next-morning"],
         vec!["next-week"],
@@ -2290,6 +2298,10 @@ impl TaskAttributeCommandContext for CompositeTraceContext {
 impl DeferCommandContext for CompositeTraceContext {
     fn defer(&mut self, amount: i64, unit: &str) -> Result<(), DeferCommandError> {
         self.defer.defer(amount, unit)
+    }
+
+    fn defer_on_date(&mut self, date: &DeferDate) -> Result<(), DeferCommandError> {
+        self.defer.defer_on_date(date)
     }
 
     fn defer_expression(&mut self, values: &[String]) -> Result<(), DeferCommandError> {

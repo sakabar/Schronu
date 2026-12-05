@@ -1,7 +1,9 @@
 use crate::application::daily_capacity::{
-    try_logical_date, try_logical_date_and_time, try_logical_date_start,
+    find_first_defer_time, try_logical_date, try_logical_date_and_time, try_logical_date_start,
 };
-use crate::application::interface::{ProjectRegistrationError, TaskRepositoryTrait};
+use crate::application::interface::{
+    FreeTimeManagerTrait, ProjectRegistrationError, TaskRepositoryTrait,
+};
 pub use crate::application::task_list::{
     list_tasks, list_tasks_page, ListTasksFilter, ListTasksPage, ListTasksPageRequest,
     TaskPeriodField, TaskPeriodFilter, LIST_TASKS_MAX_PAGE_SIZE,
@@ -95,7 +97,7 @@ pub enum ApplicationError {
     },
     DeferPlanChanged {
         expected: DeferMode,
-        actual: DeferMode,
+        actual: Option<DeferMode>,
     },
 }
 
@@ -625,19 +627,30 @@ pub fn defer_task(
     Ok(())
 }
 
-pub fn plan_defer_task(
-    repository: &dyn TaskRepositoryTrait,
-    task_id: Uuid,
+pub(crate) fn find_defer_time_for_selected_date(
+    now: DateTime<Local>,
     selected_logical_date: NaiveDate,
-) -> Result<DeferTaskPlan, ApplicationError> {
-    let task = find_task(repository, task_id)?;
-    let current_logical_date = try_logical_date(repository.get_last_synced_time())?;
+    free_time_manager: &mut dyn FreeTimeManagerTrait,
+    end_of_day_offset_minutes: i64,
+) -> Result<Option<DateTime<Local>>, ApplicationError> {
+    let current_logical_date = try_logical_date(now)?;
     let base_date = max(selected_logical_date, current_logical_date);
     let target_date = base_date
         .succ_opt()
         .ok_or(ApplicationError::LogicalDateStartOutOfRange { date: base_date })?;
-    let requested_pending_until =
-        crate::application::daily_capacity::try_logical_date_start(target_date)?;
+    find_first_defer_time(
+        try_logical_date_start(target_date)?,
+        free_time_manager,
+        end_of_day_offset_minutes,
+    )
+}
+
+pub(crate) fn plan_defer_task(
+    repository: &dyn TaskRepositoryTrait,
+    task_id: Uuid,
+    requested_pending_until: DateTime<Local>,
+) -> Result<DeferTaskPlan, ApplicationError> {
+    let task = find_task(repository, task_id)?;
     let deadline = task
         .get_deadline_time_opt()
         .map_err(ApplicationError::TaskTree)?;
@@ -696,19 +709,22 @@ pub fn plan_defer_task(
     })
 }
 
-pub fn execute_defer_task_plan(
+pub(crate) fn execute_defer_task_plan(
     repository: &mut dyn TaskRepositoryTrait,
     task_id: Uuid,
-    selected_logical_date: NaiveDate,
+    requested_pending_until: Option<DateTime<Local>>,
     expected_plan: &DeferTaskPlan,
 ) -> Result<(), ApplicationError> {
-    let plan = plan_defer_task(repository, task_id, selected_logical_date)?;
-    if &plan != expected_plan {
+    let plan = requested_pending_until
+        .map(|pending_until| plan_defer_task(repository, task_id, pending_until))
+        .transpose()?;
+    let actual = plan.as_ref().map(|plan| plan.mode);
+    let Some(plan) = plan.filter(|plan| plan == expected_plan) else {
         return Err(ApplicationError::DeferPlanChanged {
             expected: expected_plan.mode,
-            actual: plan.mode,
+            actual,
         });
-    }
+    };
     match plan.mode {
         DeferMode::Normal => defer_task(repository, task_id, plan.requested_pending_until),
         DeferMode::DeadlineLimited => defer_task(

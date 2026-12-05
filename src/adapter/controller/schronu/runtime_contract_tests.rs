@@ -724,20 +724,17 @@ fn obsidian検索はrootと孫でも同じuuidと設定vaultを使う() {
 #[test]
 fn test_split_amount_and_unit() {
     let input = "暦";
-    let actual = split_amount_and_unit(input);
+    let actual = super::cli_syntax::split_amount_and_unit(input);
 
-    assert_eq!(actual, vec!["".to_string(), "暦".to_string()]);
+    assert_eq!(actual, ("", "暦"));
 }
 
 #[test]
 fn test_split_amount_and_unit_err() {
     let input = "6543abc123def456gh789";
-    let actual = split_amount_and_unit(input);
+    let actual = super::cli_syntax::split_amount_and_unit(input);
 
-    assert_eq!(
-        actual,
-        vec!["6543".to_string(), "abc123def456gh789".to_string()]
-    );
+    assert_eq!(actual, ("6543", "abc123def456gh789"));
 }
 
 #[test]
@@ -3570,6 +3567,154 @@ fn test_execute_split_数値名とoverflowでは変更しない() {
 }
 
 #[test]
+fn test_defer_対話の日数と日付指定は最初の空き時刻まで保留する() {
+    let mut free_time_manager = FreeTimeManager::new();
+    let directory = TestStorageDir::new();
+    std::fs::create_dir_all(&directory.path).unwrap();
+    let busy_time_slots = directory.path.join("busy_time_slots.yaml");
+    std::fs::write(
+        &busy_time_slots,
+        crate::test_support::weekly_busy_time_slots_yaml(|_| {
+            &[("01:00", 60), ("05:30", 120), ("07:00", 45), ("07:45", 15)]
+        }),
+    )
+    .unwrap();
+    free_time_manager
+        .load_busy_time_slots_from_file(busy_time_slots.to_str().unwrap())
+        .unwrap();
+
+    let boundary = Local.with_ymd_and_hms(2026, 8, 11, 6, 0, 0).unwrap();
+    let before_boundary = boundary - Duration::seconds(1);
+    let after_boundary = boundary + Duration::milliseconds(1_500);
+    let first_open = Local.with_ymd_and_hms(2026, 8, 11, 8, 0, 0).unwrap();
+    let next_year_open = Local.with_ymd_and_hms(2027, 8, 11, 8, 0, 0).unwrap();
+    let past_date_time = Local.with_ymd_and_hms(2026, 8, 10, 6, 0, 1).unwrap();
+    let explicit_time = Local.with_ymd_and_hms(2026, 8, 12, 1, 30, 1).unwrap();
+    let free_now = first_open + Duration::milliseconds(17_250);
+    let after_day_end = Local.with_ymd_and_hms(2026, 8, 12, 1, 0, 0).unwrap();
+    for (command, now, expected) in [
+        ("d", before_boundary, first_open),
+        ("後 1日", before_boundary, first_open),
+        ("後 明", before_boundary, first_open),
+        ("d", boundary, first_open + Duration::days(1)),
+        ("後 1 日", boundary, first_open + Duration::days(1)),
+        ("後 明", boundary, first_open + Duration::days(1)),
+        ("後 3日", boundary, first_open + Duration::days(3)),
+        ("後 3 日", boundary, first_open + Duration::days(3)),
+        ("defer 3 days", boundary, first_open + Duration::days(3)),
+        ("後 火", before_boundary, first_open),
+        ("後 火", boundary, first_open + Duration::days(7)),
+        ("後 8/11", before_boundary, first_open),
+        ("後 8/11", boundary, first_open),
+        ("後 8/11", after_boundary, next_year_open),
+        ("後 2026/08/13", boundary, first_open + Duration::days(2)),
+        ("後 2026/08/11", after_boundary, first_open),
+        ("後 2026/08/11", free_now, free_now),
+        ("後 2026/08/11", after_day_end, first_open + Duration::days(1)),
+        ("後 2026/08/10", boundary, past_date_time),
+        ("後 25:30", boundary, explicit_time),
+        ("後 0日", boundary, boundary),
+        ("後 -1日", boundary, boundary),
+        ("後 -1 日", boundary, boundary),
+    ] {
+        let task = crate::test_support::new_task_handle_at(
+            "defer contract task",
+            now - Duration::hours(1),
+        )
+        .unwrap();
+        let mut focus = Some(task.get_id().unwrap());
+        let mut repository = TestTaskRepository::new(task.clone(), now);
+        repository.highest_priority_leaf_task_id_opt = None;
+        let mut selection = FocusSelectionMode::highest_priority();
+        selection.set_explicit(true);
+
+        execute_interactive_command(
+            &mut TestWriter::new(),
+            &mut repository,
+            &mut free_time_manager,
+            &mut focus,
+            &now,
+            &mut selection,
+            None,
+            now,
+            command,
+        )
+        .unwrap();
+
+        assert_eq!(
+            task.get_orig_status().unwrap(),
+            Status::Pending,
+            "{command}"
+        );
+        assert_eq!(task.get_pending_until().unwrap(), expected, "{command}");
+        assert_eq!(focus, None, "{command}");
+    }
+}
+
+#[test]
+fn test_defer_日次終端まで空きがなければ翌日に進み空きのない週は保留しない() {
+    let now = Local.with_ymd_and_hms(2026, 8, 11, 12, 0, 0).unwrap();
+    let next_free_time = Local.with_ymd_and_hms(2026, 8, 13, 6, 0, 0).unwrap();
+    let directory = TestStorageDir::new();
+    std::fs::create_dir_all(&directory.path).unwrap();
+    let busy_time_slots = directory.path.join("busy_time_slots.yaml");
+    let config = SchronuConfig {
+        end_of_day_offset_minutes: -360,
+        ..SchronuConfig::default()
+    };
+    let mut free_time_manager = FreeTimeManager::new();
+
+    for expected in [Some(next_free_time), None] {
+        std::fs::write(
+            &busy_time_slots,
+            crate::test_support::weekly_busy_time_slots_yaml(|day| {
+                if day == chrono::Weekday::Wed || expected.is_none() {
+                    &[("06:00", 720)]
+                } else {
+                    &[]
+                }
+            }),
+        )
+        .unwrap();
+        free_time_manager
+            .load_busy_time_slots_from_file(busy_time_slots.to_str().unwrap())
+            .unwrap();
+
+        let task = crate::test_support::new_task_handle_at("defer cutoff contract", now).unwrap();
+        let task_id = task.get_id().unwrap();
+        let original = task.snapshot().unwrap();
+        let mut focus = Some(task_id);
+        let mut repository = TestTaskRepository::new(task.clone(), now);
+        let result = RuntimeDeferCommandContext {
+            task_repository: &mut repository,
+            free_time_manager: &mut free_time_manager,
+            focused_task_id_opt: &mut focus,
+            config: &config,
+        }
+        .defer_on_date(&super::command::DeferDate::Weekday(chrono::Weekday::Wed));
+
+        if let Some(expected) = expected {
+            result.unwrap();
+            assert_eq!(task.get_orig_status().unwrap(), Status::Pending);
+            assert_eq!(task.get_pending_until().unwrap(), expected);
+            assert_eq!(focus, None);
+        } else {
+            assert!(matches!(
+                result,
+                Err(DeferCommandError::Application(
+                    ApplicationError::InvalidInput {
+                        field: "busy_time_slot",
+                        ..
+                    }
+                ))
+            ));
+            assert_eq!(task.snapshot().unwrap(), original);
+            assert_eq!(focus, Some(task_id));
+        }
+    }
+}
+
+#[test]
 fn test_execute_defer_指定時間までpendingにしてfocusを外す() {
     let now = Local.with_ymd_and_hms(2026, 8, 11, 12, 0, 0).unwrap();
     let task = new_test_task_handle("延期対象").unwrap();
@@ -3583,45 +3728,6 @@ fn test_execute_defer_指定時間までpendingにしてfocusを外す() {
         now + Duration::minutes(5)
     );
     assert_eq!(result.focused_task_id_opt, None);
-}
-
-#[test]
-fn test_execute_defer_日付指定はその日の朝までpendingにする() {
-    let now = Local.with_ymd_and_hms(2026, 8, 11, 12, 0, 0).unwrap();
-    let task = new_test_task_handle("延期対象").unwrap();
-
-    let result = execute_command_for_test(
-        task.clone(),
-        now,
-        Some(task.get_id().unwrap()),
-        "後 2026/08/13",
-    );
-
-    assert_eq!(result.task.get_orig_status().unwrap(), Status::Pending);
-    assert_eq!(
-        result.task.get_pending_until().unwrap(),
-        Local.with_ymd_and_hms(2026, 8, 13, 6, 0, 1).unwrap()
-    );
-    assert_eq!(result.focused_task_id_opt, None);
-}
-
-#[test]
-fn test_execute_defer_expression_曜日指定は次の該当曜日までpendingにする() {
-    let now = Local.with_ymd_and_hms(2026, 8, 17, 12, 0, 0).unwrap();
-
-    for (weekday, expected) in [
-        ("月", Local.with_ymd_and_hms(2026, 8, 24, 6, 0, 1).unwrap()),
-        ("火", Local.with_ymd_and_hms(2026, 8, 18, 6, 0, 1).unwrap()),
-    ] {
-        let task = new_test_task_handle("曜日延期対象").unwrap();
-        let task_id = task.get_id().unwrap();
-
-        let result = execute_command_for_test(task, now, Some(task_id), &format!("後 {weekday}"));
-
-        assert_eq!(result.task.get_orig_status().unwrap(), Status::Pending);
-        assert_eq!(result.task.get_pending_until().unwrap(), expected);
-        assert_eq!(result.focused_task_id_opt, None);
-    }
 }
 
 #[test]
@@ -3683,20 +3789,21 @@ fn test_execute_defer_巨大な日数を即座に情報付きerrorにして状�
     let mut task_repository = TestTaskRepository::new(task, now);
     let mut focused_task_id_opt = Some(task_id);
 
-    let actual = execute_defer(
-        &mut task_repository,
-        &mut focused_task_id_opt,
-        i64::MAX,
-        "日",
-    );
+    let actual = RuntimeDeferCommandContext {
+        task_repository: &mut task_repository,
+        free_time_manager: &mut FreeTimeManager::new(),
+        focused_task_id_opt: &mut focused_task_id_opt,
+        config: active_config(),
+    }
+    .defer(i64::MAX, "日");
 
-    assert_eq!(
+    assert!(matches!(
         actual,
-        Err(ApplicationError::LogicalDateOutOfRange {
+        Err(DeferCommandError::Application(ApplicationError::LogicalDateOutOfRange {
             operation: "defer_logical_dates",
-            datetime: now,
-        })
-    );
+            datetime,
+        })) if datetime == now
+    ));
     assert_eq!(task_repository.task.snapshot().unwrap(), original_snapshot);
     assert_eq!(focused_task_id_opt, Some(task_id));
 }
@@ -3712,6 +3819,7 @@ fn test_runtime_defer_shortcut_翌朝計算不能を情報付きerrorにして�
         let mut focused_task_id_opt = Some(task_id);
         let mut context = RuntimeDeferCommandContext {
             task_repository: &mut task_repository,
+            free_time_manager: &mut FreeTimeManager::new(),
             focused_task_id_opt: &mut focused_task_id_opt,
             config: active_config(),
         };
@@ -3747,6 +3855,7 @@ fn test_execute_defer_expression_曜日の論理日計算不能を情報付きer
     let mut focused_task_id_opt = Some(task_id);
     let mut context = RuntimeDeferCommandContext {
         task_repository: &mut task_repository,
+        free_time_manager: &mut FreeTimeManager::new(),
         focused_task_id_opt: &mut focused_task_id_opt,
         config: active_config(),
     };
@@ -3777,6 +3886,7 @@ fn test_execute_defer_expression_mmddの日時errorを伝搬して状態を変�
     let stdout = TestWriter::new();
     let mut context = RuntimeDeferCommandContext {
         task_repository: &mut task_repository,
+        free_time_manager: &mut FreeTimeManager::new(),
         focused_task_id_opt: &mut focused_task_id_opt,
         config: active_config(),
     };
@@ -3808,6 +3918,7 @@ fn test_execute_defer_expression_不正なcalendar時刻を変更せず拒否す
     let stdout = TestWriter::new();
     let mut context = RuntimeDeferCommandContext {
         task_repository: &mut task_repository,
+        free_time_manager: &mut FreeTimeManager::new(),
         focused_task_id_opt: &mut focused_task_id_opt,
         config: active_config(),
     };
@@ -3840,6 +3951,7 @@ fn test_execute_defer_expression_同日と24時超過を現在calendar日基準�
         let mut focused_task_id_opt = Some(task_id);
         let mut context = RuntimeDeferCommandContext {
             task_repository: &mut task_repository,
+            free_time_manager: &mut FreeTimeManager::new(),
             focused_task_id_opt: &mut focused_task_id_opt,
             config: active_config(),
         };
@@ -3879,6 +3991,7 @@ fn test_execute_defer_routine_翌朝計算不能を情報付きerrorにして親
     let mut focused_task_id_opt = Some(child_id);
     let mut context = RuntimeDeferCommandContext {
         task_repository: &mut task_repository,
+        free_time_manager: &mut FreeTimeManager::new(),
         focused_task_id_opt: &mut focused_task_id_opt,
         config: active_config(),
     };
@@ -3977,6 +4090,7 @@ fn test_runtime_defer_押はtodo対象の祖先を設定された曜日を飛ば
         config.extrude_skip_weekdays = vec![chrono::Weekday::Sat, chrono::Weekday::Sun];
         let mut context = RuntimeDeferCommandContext {
             task_repository: &mut repository,
+            free_time_manager: &mut FreeTimeManager::new(),
             focused_task_id_opt: &mut focused_task_id_opt,
             config: &config,
         };
@@ -4076,6 +4190,7 @@ fn test_runtime_defer_押は日時加算不能なら祖先を部分更新しな�
     let mut focused_task_id_opt = Some(focused_id);
     let mut context = RuntimeDeferCommandContext {
         task_repository: &mut repository,
+        free_time_manager: &mut FreeTimeManager::new(),
         focused_task_id_opt: &mut focused_task_id_opt,
         config: active_config(),
     };
@@ -4158,6 +4273,7 @@ fn test_execute_defer_routine_親の反復間隔と任意deadline時刻で延期
         let mut focused_task_id_opt = Some(child_id);
         let mut context = RuntimeDeferCommandContext {
             task_repository: &mut task_repository,
+            free_time_manager: &mut FreeTimeManager::new(),
             focused_task_id_opt: &mut focused_task_id_opt,
             config: active_config(),
         };
@@ -4185,6 +4301,7 @@ fn test_execute_defer_routine_対象不成立ならtaskとfocusを変更しな�
         let mut actual_focus = focused_task_id_opt;
         let mut context = RuntimeDeferCommandContext {
             task_repository: &mut task_repository,
+            free_time_manager: &mut FreeTimeManager::new(),
             focused_task_id_opt: &mut actual_focus,
             config: active_config(),
         };

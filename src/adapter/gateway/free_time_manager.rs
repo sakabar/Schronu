@@ -225,16 +225,22 @@ impl FreeTimeManager {
         start: DateTime<Local>,
         end: DateTime<Local>,
     ) -> Vec<bool> {
+        self.iter_free_minute_flags(start, end).collect()
+    }
+
+    fn iter_free_minute_flags(
+        &self,
+        start: DateTime<Local>,
+        end: DateTime<Local>,
+    ) -> impl Iterator<Item = bool> + '_ {
         let mut days = HashMap::new();
-        (0..(end - start).num_minutes())
-            .map(|offset| {
-                let minute = start + Duration::minutes(offset);
-                let slots = days
-                    .entry(minute.date_naive())
-                    .or_insert_with(|| self.get_free_time_slot(minute.date_naive()));
-                slots[(minute.hour() * 60 + minute.minute()) as usize] != 0
-            })
-            .collect()
+        (0..(end - start).num_minutes()).map(move |offset| {
+            let minute = start + Duration::minutes(offset);
+            let slots = days
+                .entry(minute.date_naive())
+                .or_insert_with(|| self.get_free_time_slot(minute.date_naive()));
+            slots[(minute.hour() * 60 + minute.minute()) as usize] != 0
+        })
     }
 
     fn get_free_time_slot(&self, date: NaiveDate) -> Vec<i64> {
@@ -287,6 +293,16 @@ fn mark_busy_time_slot(free_time_slot: &mut [i64], busy_time_slot: &BusyTimeSlot
 }
 
 impl FreeTimeManagerTrait for FreeTimeManager {
+    fn first_free_minute(
+        &mut self,
+        start: DateTime<Local>,
+        end: DateTime<Local>,
+    ) -> Option<DateTime<Local>> {
+        self.iter_free_minute_flags(start, end)
+            .position(|free| free)
+            .map(|offset| start + Duration::minutes(offset as i64))
+    }
+
     fn get_free_minutes(&mut self, start: &DateTime<Local>, end: &DateTime<Local>) -> i64 {
         const CAP_RATE: f64 = 1.0;
 

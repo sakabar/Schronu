@@ -45,6 +45,17 @@ pub(super) fn tokenize(input: &str) -> Result<Vec<String>, CliLexError> {
     tokenize_with_prefix(input).tokens
 }
 
+pub(super) fn split_amount_and_unit(input: &str) -> (&str, &str) {
+    let unit_start = input
+        .find(|character: char| !character.is_numeric())
+        .unwrap_or(input.len());
+    input.split_at(unit_start)
+}
+
+pub(super) fn is_defer_day_unit(unit: &str) -> bool {
+    unit.starts_with(['日', 'd'])
+}
+
 pub(super) fn tokenize_with_prefix(input: &str) -> CliTokenization {
     let mut tokens = Vec::new();
     let mut token = String::new();
