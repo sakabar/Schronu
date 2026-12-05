@@ -1220,22 +1220,34 @@ async function expectLoadTab(page, selected) {
     })()`));
 }
 
+const rhoSelectedDate = "document.querySelector('.rho-selected-date')?.dateTime";
+
+async function submitRhoDate(page, text) {
+    await page.evaluate(`{
+        const input = document.querySelector(".rho-date-controls .date-jump-input");
+        input.value = ${JSON.stringify(text.replaceAll("-", "/"))};
+        input.dispatchEvent(new Event("input", {bubbles:true}));
+    }`);
+    await page.click("入力した日付を表示");
+}
+
 async function expectRhoWeekday(page, weekday, colorToken) {
-    await until("date input weekday " + weekday, () => page.evaluate(`(() => {
-        const field = document.querySelector(".rho-date-field");
-        const [input, label] = field.children;
-        const letter = label.firstElementChild;
+    await until("selected date weekday " + weekday, () => page.evaluate(`(() => {
+        const controls = document.querySelector(".rho-date-controls");
+        const label = controls?.querySelector(".rho-selected-date");
+        const letter = label?.firstElementChild;
+        if (!letter) return false;
         const reference = document.createElement("span");
         reference.style.color = ${JSON.stringify(colorToken ? "var(" + colorToken + ")" : "inherit")};
-        field.append(reference);
+        controls.append(reference);
         const expected = getComputedStyle(reference).color;
         reference.remove();
-        const dateBounds = input.getBoundingClientRect();
+        const stepperBounds = controls.querySelector(".date-stepper").getBoundingClientRect();
         const labelBounds = label.getBoundingClientRect();
-        return label.textContent === ${JSON.stringify("(" + weekday + ")")} &&
+        return label.textContent.endsWith(${JSON.stringify("(" + weekday + ")")}) &&
             getComputedStyle(letter).color === expected &&
-            getComputedStyle(label).color === getComputedStyle(field).color &&
-            labelBounds.left >= dateBounds.right && labelBounds.top < dateBounds.bottom &&
+            getComputedStyle(label).color === getComputedStyle(controls).color &&
+            (labelBounds.left >= stepperBounds.right || labelBounds.top >= stepperBounds.bottom) &&
             labelBounds.right <= document.documentElement.clientWidth;
     })()`));
 }
@@ -1345,9 +1357,14 @@ test("mobile rho history supports date selection, chart inspection and cached da
         await server.start();
         await withBrowser(join(work, "profile"), server.url, "Asia/Tokyo", async page => {
             await page.setViewport(390);
-            const input = ".rho-date-controls input[type=date]";
             const endpoint = "/api/web_rho_history";
             await until("current history fetched in background", () => page.requestCount(endpoint) > 0);
+            await page.click("一覧");
+            const pills = "[...document.querySelectorAll('.date-pill[title]')].map(button => button.title)";
+            const listDays = await until("eight scheduled date buttons", async () => {
+                const dates = await page.evaluate(pills);
+                return dates.length === 8 && dates;
+            });
             const initialRequests = page.requestCount(endpoint);
             await page.click("負荷");
             await expectLoadTab(page, "日別負荷");
@@ -1357,13 +1374,16 @@ test("mobile rho history supports date selection, chart inspection and cached da
             await until("current history rendered", () => page.evaluate(
                 `!!document.querySelector(".rho-observed") || document.body.innerText.includes("対象タスクなし")`));
             assert.equal(page.requestCount(endpoint), initialRequests);
-            await page.evaluate(`{
-                const input = document.querySelector('${input}');
-                input.value = "2025-01-04";
-                input.dispatchEvent(new Event("change", {bubbles:true}));
-            }`);
+            assert.deepEqual(await page.evaluate(pills), listDays);
+            assert.equal(await page.evaluate("document.querySelectorAll('.date-pills .date-pill').length"), 8);
+            const initialApiRequests = page.apiRequestCount();
+            await submitRhoDate(page, "2/30");
+            await page.show("有効な日付を入力してください。");
+            assert.equal(await page.evaluate(rhoSelectedDate), listDays[0]);
+            assert.equal(page.apiRequestCount(), initialApiRequests);
+            await submitRhoDate(page, "2025-01-04");
             const expectGraph = () => until("historical chart rendered", () => page.evaluate(
-                `document.querySelector('${input}')?.value === '2025-01-04' &&
+                `${rhoSelectedDate} === '2025-01-04' &&
                 Number(document.querySelector('.rho-time-picker input')?.min) === Date.parse('2025-01-04T06:00:00+09:00') / 1000 &&
                 !!document.querySelector('.rho-plot') && !document.querySelector('.rho-observed')`));
             await expectGraph();
@@ -1425,7 +1445,16 @@ test("mobile rho history supports date selection, chart inspection and cached da
             assert.doesNotMatch(await page.evaluate("document.querySelector('.rho-readout').innerText"), /単発残量|反復残量|残り利用可能時間/);
             assert.equal(page.requestCount(endpoint), calls, "inspecting the chart needs no requests");
 
-            await page.click("前日");
+            await page.setViewport(320);
+            const [previousX, previousY] = await page.evaluate(`(() => {
+                const previous = document.querySelector(".date-stepper > button");
+                previous.scrollIntoView({block:"center"});
+                const {left, top, width, height} = previous.getBoundingClientRect();
+                return [left + width / 2, top + height / 2];
+            })()`);
+            await page.tap(previousX, previousY);
+            await until("previous day touch target is at least 44px", () => page.evaluate(
+                "document.querySelector('.date-stepper > button').getBoundingClientRect().height >= 44"));
             await page.show("対象タスクなし");
             await expectRhoWeekday(page, "金");
             await page.click("翌日");
@@ -1439,14 +1468,10 @@ test("mobile rho history supports date selection, chart inspection and cached da
             await expectGraph();
             assert.equal(page.requestCount("/api/web_list_tasks"), scheduledCalls+1);
             assert.equal(page.requestCount("/api/web_load_band"), loadCalls+1);
-            await page.evaluate(`{
-                const input = document.querySelector('${input}');
-                input.value = "${tomorrow}";
-                input.dispatchEvent(new Event("change", {bubbles:true}));
-            }`);
+            await page.click(tomorrow);
             await until("future chart uses only forecast lines", () => page.evaluate(`(() => {
                 const plot = document.querySelector(".rho-plot");
-                return document.querySelector('${input}')?.value === "${tomorrow}" &&
+                return ${rhoSelectedDate} === "${tomorrow}" &&
                     !!plot?.querySelector(".rho-forecast-background") &&
                     !plot.querySelector(".rho-observed") &&
                     !plot.querySelector(".rho-line.rep:not(.forecast)").getAttribute("d") &&
@@ -1473,7 +1498,7 @@ test("mobile rho history supports date selection, chart inspection and cached da
                 `!!document.querySelector(".rho-observed") || document.body.innerText.includes("対象タスクなし")`));
             await page.click("翌日");
             await until("future chart refreshed", () => page.evaluate(
-                `document.querySelector('${input}')?.value === "${tomorrow}" && !!document.querySelector(".rho-forecast-background")`));
+                `${rhoSelectedDate} === "${tomorrow}" && !!document.querySelector(".rho-forecast-background")`));
             assert.equal(page.requestCount(endpoint), futureCalls+2, "both current and future date changes refresh the chart");
             await page.click("作成");
             await page.show("新しいタスク");
@@ -1493,31 +1518,27 @@ test("mobile rho history supports date selection, chart inspection and cached da
             await until("post-mutation refresh applied", () => page.evaluate("!document.querySelector('main[inert]')"));
             await page.click("ρ推移");
             const afterMutation = page.requestCount(endpoint);
-            await page.evaluate(`{
-                const date = document.querySelector('${input}');
-                date.value = "2025-01-04";
-                date.dispatchEvent(new Event("change", {bubbles:true}));
-            }`);
+            await submitRhoDate(page, "2025-01-04");
             await until("historical chart fetched after task mutation", () => page.requestCount(endpoint) === afterMutation+1);
             await expectGraph();
 
-            const lastDate = await page.evaluate(`document.querySelector('${input}').max`);
-            await page.evaluate(`{
-                const date = document.querySelector('${input}');
-                date.value = "${lastDate}";
-                date.dispatchEvent(new Event("change", {bubbles:true}));
-            }`);
+            const lastDate = new Date(Date.parse(listDays[0]) + 27 * 24 * hour).toISOString().slice(0, 10);
+            await submitRhoDate(page, lastDate);
             await until("last future date disables next button", () => page.evaluate(`(() => {
                 const next = [...document.querySelectorAll(".rho-date-controls button")].find(button => button.textContent === "翌日");
-                return document.querySelector('${input}')?.value === "${lastDate}" && next?.disabled
+                return ${rhoSelectedDate} === "${lastDate}" && next?.disabled
                     && !document.querySelector("main[inert]");
             })()`));
 
-            await page.evaluate(`{
-                const date = document.querySelector('${input}');
-                date.value = "2025-01-02";
-                date.dispatchEvent(new Event("change", {bubbles:true}));
-            }`);
+            const outside = new Date(Date.parse(lastDate) + 24 * hour).toISOString().slice(0, 10);
+            const beforeOutside = page.requestCount(endpoint);
+            await submitRhoDate(page, outside);
+            await page.show("対象範囲外です。");
+            await until("out-of-range selection settles", () => page.evaluate(
+                `${rhoSelectedDate} === "${outside}" && !document.querySelector("main[inert]")`));
+            assert.equal(page.requestCount(endpoint), beforeOutside);
+
+            await submitRhoDate(page, "2025-01-02");
             const midnight = Date.parse("2025-01-03T00:00:00+09:00") / 1000;
             await until("historical day ending at 24:30 loaded", () =>
                 page.evaluate(`Number(${inputTime}?.max) === ${midnight + 1800}`));
@@ -1549,11 +1570,7 @@ test("mobile rho history supports date selection, chart inspection and cached da
                 await expectRhoEquation(page, "rep", `= ${rep}, Lq = ${offset === 0 ? "inf" : "0.0"}`);
                 await expectRhoEquation(page, "one", "= 0.00, Lq = 0.0");
             }
-            await page.evaluate(`{
-                const date = document.querySelector('${input}');
-                date.value = "2025-01-05";
-                date.dispatchEvent(new Event("change", {bubbles:true}));
-            }`);
+            await submitRhoDate(page, "2025-01-05");
             await expectRhoWeekday(page, "日", "--red");
             await until("Sunday refresh applied", () => page.evaluate("!document.querySelector('main[inert]')"));
             await page.click("翌日");
@@ -1601,7 +1618,7 @@ test("offline rho shows the saved week without server reads", {
         const openCompletedTomorrow = async page => {
             await page.click("負荷");
             await expectLoadTab(page, "ρ推移");
-            assert.equal(await page.evaluate("document.querySelector('.rho-date-controls input').value"), tomorrow);
+            assert.equal(await page.evaluate(rhoSelectedDate), tomorrow);
             await expectSingleTaskEquations(page, "= (0.00 + 0.00) / (0.00 + 0.00 + 24 + 0/60) = 0.00, Lq = 0.0");
         };
         await server.stop();
@@ -1614,10 +1631,13 @@ test("offline rho shows the saved week without server reads", {
             assert.equal(await page.evaluate(`[...document.querySelectorAll('.load-view button')]
                 .some(button => button.textContent === '更新' && button.getClientRects().length)`), false);
             assert.doesNotMatch(await page.evaluate("document.querySelector('.load-view').innerText"), /保存時点/);
-            const date = "document.querySelector('.rho-date-controls input')";
-            const bounds = await page.evaluate(`[${date}.min, ${date}.value, ${date}.max]`);
-            assert.equal(bounds[0], bounds[1]);
-            assert.equal(Date.parse(bounds[2]) - Date.parse(bounds[0]), 6 * 24 * hour);
+            const days = await page.evaluate("[...document.querySelectorAll('.date-pills .date-pill')].map(button => button.title)");
+            const first = days[0];
+            const last = days.at(-1);
+            assert.equal(days.length, 7);
+            assert.equal(await page.evaluate(rhoSelectedDate), first);
+            assert.equal(Date.parse(last) - Date.parse(first), 6 * 24 * hour);
+            assert.equal(await page.evaluate("document.querySelector('.date-stepper button').disabled"), true);
             const savedMarker = "document.querySelector('line.rho-saved-time')";
             const marker = "document.querySelector('line.rho-now')";
             const slider = "document.querySelector('.rho-time-picker input')";
@@ -1646,7 +1666,7 @@ test("offline rho shows the saved week without server reads", {
             await page.click("翌日");
             await page.show("06:00:00");
             await expectSingleTaskEquations(page, expectedBeforeCompletion);
-            assert.equal(await page.evaluate(date + ".value"), tomorrow);
+            assert.equal(await page.evaluate(rhoSelectedDate), tomorrow);
             const [start, end] = await page.evaluate(`(() => {
                 const slider = document.querySelector(".rho-time-picker input");
                 return [Number(slider.min), Number(slider.max)];
@@ -1671,27 +1691,27 @@ test("offline rho shows the saved week without server reads", {
             await page.click("負荷");
             await expectLoadTab(page, "ρ推移");
             await until("reopening preserves the shared logical day", () => page.evaluate(
-                `${date}?.value === "${tomorrow}" && ${slider}?.valueAsNumber === ${start + 60}`));
+                `${rhoSelectedDate} === "${tomorrow}" && ${slider}?.valueAsNumber === ${start + 60}`));
             await page.click("前日");
             await until("past day selects the end of its graph", () => page.evaluate(
-                `${date}?.value === "${bounds[0]}" && ${slider}?.value === ${slider}?.max`));
+                `${rhoSelectedDate} === "${first}" && ${slider}?.value === ${slider}?.max`));
             await page.click("翌日");
             await until("returning to today uses the clock", () => page.evaluate(
-                `${date}?.value === "${tomorrow}" && ${slider}?.valueAsNumber === ${start + 60}`));
+                `${rhoSelectedDate} === "${tomorrow}" && ${slider}?.valueAsNumber === ${start + 60}`));
             await page.clock((start + 24 * 3600) * 1000);
             await until("current-time line leaves the selected logical day", () => page.evaluate(`!${marker}`));
             await page.clock(Date.now());
             await page.click("前日");
             await until("the offline clock returns to the saved first day", () => page.evaluate(
-                `${date}?.value === "${bounds[0]}" && !!${marker}`));
+                `${rhoSelectedDate} === "${first}" && !!${marker}`));
             await page.click("翌日");
-            for (let day = 2; day < 7; day++) {
-                const expected = new Date(Date.parse(bounds[0]) + day * 24 * hour).toISOString().slice(0, 10);
+            for (const expected of days.slice(2)) {
                 await page.click("翌日");
-                await until("saved rho date " + expected, async () => (await page.evaluate(date + ".value")) === expected);
+                await until("saved rho date " + expected, async () => (await page.evaluate(rhoSelectedDate)) === expected);
             }
             await page.show("対象タスクなし");
-            assert.equal(await page.evaluate(date + ".value"), bounds[2]);
+            assert.equal(await page.evaluate(rhoSelectedDate), last);
+            assert.equal(await page.evaluate("document.querySelector('.date-stepper > button:last-child').disabled"), true);
             await page.click("一覧");
             await until("saved day with no tasks shows an empty table", () => page.evaluate(
                 "!!document.querySelector('.task-table') && !document.querySelector('.task-row') && !document.body.innerText.includes('この日のデータは保存されていません')"));
@@ -1737,7 +1757,6 @@ test("shared dates, local controls and completion mode survive offline restart a
     const outside = "2025-01-04";
     const dateField = ".date-jump-input";
     const filterField = ".task-name-filter-input";
-    const graphDate = ".rho-date-controls input";
     const fill = (page, selector, text) => page.evaluate(`{
         const input = document.querySelector(${JSON.stringify(selector)});
         input.value = ${JSON.stringify(text)};
@@ -1786,7 +1805,7 @@ test("shared dates, local controls and completion mode survive offline restart a
             await page.evaluate("document.querySelector('.deviation-sort input').click()");
             await page.click("負荷");
             await expectLoadTab(page, "ρ推移");
-            assert.equal(await value(page, graphDate), second);
+            assert.equal(await page.evaluate(rhoSelectedDate), second);
             await page.click("前日");
             await page.click("一覧");
             await until("graph date clears all and restores the sorted daily list", () => page.evaluate(
@@ -1805,15 +1824,11 @@ test("shared dates, local controls and completion mode survive offline restart a
             await page.click("入力した日付を表示");
             await page.click("負荷");
             await page.show("この日のデータは保存されていません");
-            assert.equal(await value(page, graphDate), outside);
+            assert.equal(await page.evaluate(rhoSelectedDate), outside);
             await page.click("保存初日を表示");
-            assert.equal(await value(page, graphDate), first);
-            await page.evaluate(`{
-                const input = document.querySelector(".rho-date-controls input");
-                input.value = "${second}";
-                input.dispatchEvent(new Event("change", { bubbles: true }));
-            }`);
-            await until("graph date field selects the second day", async () => await value(page, graphDate) === second);
+            assert.equal(await page.evaluate(rhoSelectedDate), first);
+            await submitRhoDate(page, second);
+            await until("graph date field selects the second day", async () => await page.evaluate(rhoSelectedDate) === second);
             await shortcut(page, "L");
             await page.show("自動セッション");
             await shortcut(page, "H");

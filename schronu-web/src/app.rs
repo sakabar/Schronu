@@ -21,6 +21,7 @@ mod component_runtime;
 #[cfg(test)]
 mod component_tests;
 pub(crate) mod create_task_view;
+mod date_navigation;
 #[cfg(any(test, all(feature = "web", target_arch = "wasm32")))]
 mod effect_dispatcher;
 #[cfg(test)]

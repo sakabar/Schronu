@@ -6,8 +6,8 @@ use crate::client::view_state::{load_view_state, store_view_state, StoredActiveL
 use crate::client::work_sessions::KeyValueStorage;
 use crate::{CreateTaskRequest, DeferPlan, SessionTask, TaskCreationDay};
 
+use super::date_navigation::{project_date_buttons, DateButtonViewModel};
 use super::effect_dispatcher::{apply_response, ClientResponse};
-use super::list_view::DateButtonViewModel;
 use super::session_view::{SessionAction, SessionActionKind};
 
 pub(crate) enum ComponentAction {
@@ -340,17 +340,17 @@ impl ComponentOrchestrator {
     pub fn submit_date_input<S: KeyValueStorage>(
         &mut self,
         storage: &S,
+        input_mode: ListMode,
     ) -> Option<ComponentAction> {
         let current_logical_date = self
             .state()
             .and_then(ClientState::snapshot)
             .map(|snapshot| snapshot.logical_date.as_str())
             .map(str::to_owned)?;
-        let list_mode = self.state().map(ClientState::list_mode)?;
         let action = component_action_from_date_input(
             &mut self.date_input,
             &current_logical_date,
-            list_mode,
+            input_mode,
         );
         self.persist_view_state(storage);
         action
@@ -687,17 +687,10 @@ impl ComponentOrchestrator {
 }
 
 pub(crate) fn project_date_button_models(state: &ClientState) -> Vec<DateButtonViewModel> {
-    let all_selected = state.list_selection() == ListSelection::All;
-    state
-        .date_buttons()
-        .iter()
-        .map(|date| DateButtonViewModel {
-            logical_date: date.logical_date.clone(),
-            label: date.label.clone(),
-            selected: !all_selected
-                && state.selected_logical_date() == Some(date.logical_date.as_str()),
-        })
-        .collect()
+    let selected = state
+        .selected_logical_date()
+        .filter(|_| state.list_selection() != ListSelection::All);
+    project_date_buttons(state.date_buttons().iter().cloned(), selected)
 }
 
 fn background_state_for_effect(effect: &ClientEffect) -> Option<RefreshState> {

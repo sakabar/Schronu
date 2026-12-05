@@ -73,8 +73,7 @@ pub(crate) fn LoadView(
     error: Option<String>,
     #[props(default)] server_actions_blocked: bool,
     #[props(default)] offline_last_schedule_date: Option<String>,
-    #[props(default)] rho_state: Option<crate::client::state::RhoViewState>,
-    #[props(default)] on_select_rho_date: EventHandler<chrono::NaiveDate>,
+    rho: Option<(crate::client::state::RhoViewState, Element)>,
     offline_rho: Option<Element>,
     on_refresh: EventHandler<()>,
     on_select_date: EventHandler<String>,
@@ -126,7 +125,7 @@ pub(crate) fn LoadView(
         })
         .unwrap_or_else(|| "未取得".to_owned());
     let hide_refresh = frozen;
-    let load_refreshing = loading || rho_state.as_ref().is_some_and(|state| state.loading);
+    let load_refreshing = loading || rho.as_ref().is_some_and(|(state, _)| state.loading);
     let refresh_disabled = hide_refresh || server_actions_blocked || load_refreshing;
     let horizon_label = if frozen {
         rows.first()
@@ -202,12 +201,8 @@ pub(crate) fn LoadView(
             if mode() == LoadMode::Rho {
                 if frozen {
                     {offline_rho}
-                } else if let Some(state) = rho_state {
-                    super::rho_view::RhoView {
-                        state,
-                        blocked: server_actions_blocked,
-                        on_select: on_select_rho_date,
-                    }
+                } else if let Some((state, navigation)) = rho {
+                    super::rho_view::RhoView { state, navigation }
                 } else {
                     p { class: "load-status", role: "status", "ρ推移の日付は未取得です。" }
                 }

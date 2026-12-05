@@ -1,5 +1,5 @@
+use crate::app::date_navigation::{saved_schedule_date_buttons, DateNavigation, DateSteps};
 use crate::app::rho_graph::RhoGraph;
-use crate::app::rho_view::RhoDateControls;
 use crate::client::offline::OfflineState;
 use crate::client::rho_activity::RhoActivity;
 use chrono::NaiveDate;
@@ -11,14 +11,30 @@ pub(super) fn SavedRhoView(
     state: Rc<OfflineState>,
     now_ms: ReadSignal<i64>,
     day: NaiveDate,
+    today: Option<NaiveDate>,
+    #[props(default)] date_input_text: String,
+    date_input_error: Option<String>,
+    #[props(default)] on_select_date: EventHandler<String>,
+    #[props(default)] on_date_input_change: EventHandler<String>,
+    #[props(default)] on_submit_date_input: EventHandler<()>,
     on_select: EventHandler<NaiveDate>,
 ) -> Element {
     let days = &state.bundle.rho_days;
     let Some(((&first, _), (&last, _))) = days.first_key_value().zip(days.last_key_value()) else {
         return rsx! { p { role: "status", "{day} この保存データにはρ推移がありません" } };
     };
+    let date_buttons =
+        saved_schedule_date_buttons(state.bundle.days.keys(), today, &day.to_string());
     rsx! {
-        RhoDateControls { day, first_date: first, last_date: last, on_select }
+        DateNavigation {
+            dates: date_buttons,
+            date_input_text,
+            date_input_error,
+            steps: DateSteps { day, first_date: Some(first), last_date: last, on_select },
+            on_select_date,
+            on_date_input_change,
+            on_submit_date_input,
+        }
         if let Some(report) = days.get(&day) {
             RhoGraph { activity: RhoActivity {
                 sessions: state.sessions.iter().map(|session| (session.clone(), now_ms().div_euclid(1000))).collect(),
