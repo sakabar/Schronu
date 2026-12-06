@@ -307,6 +307,26 @@ pub(crate) fn find_first_defer_time_from_date(
     Ok(None)
 }
 
+pub(crate) fn find_first_free_defer_time_through(
+    start_from: DateTime<Local>,
+    deadline_limit: DateTime<Local>,
+    free_time_manager: &mut dyn FreeTimeManagerTrait,
+) -> Result<Option<DateTime<Local>>, ApplicationError> {
+    if start_from > deadline_limit {
+        return Ok(None);
+    }
+    let start = defer_minute_start(start_from, "defer_search_start")?;
+    let end = defer_minute_start(deadline_limit, "defer_search_end")?
+        .checked_add_signed(Duration::minutes(1))
+        .ok_or(ApplicationError::LogicalDateOutOfRange {
+            operation: "defer_search_end",
+            datetime: deadline_limit,
+        })?;
+    Ok(free_time_manager
+        .first_free_minute(start, end)
+        .map(|available_at| available_at.max(start_from)))
+}
+
 fn defer_minute_start(
     datetime: DateTime<Local>,
     operation: &'static str,

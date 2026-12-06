@@ -44,7 +44,7 @@ pub(super) fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "defer_routine_task",
-            "description": "Move an existing routine task to its next repetition cycle by shifting its deadline and start time, then restore its original status to Todo. Its effective status can be Pending when the shifted start time is in the future. The task must have a deadline and a parent whose repetition interval is set.",
+            "description": "Move an existing routine task to its next repetition cycle and set it Pending until the first time outside weekly busy slots, between the shifted start and its deadline limit. If no time qualifies, leaves the task unchanged. The task must have a deadline and a parent whose repetition interval is set.",
             "inputSchema": generated_input_schema::<DeferRoutineTaskInput>()
         }),
         json!({

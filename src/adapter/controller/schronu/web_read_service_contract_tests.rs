@@ -11,7 +11,7 @@ use crate::adapter::gateway::task_repository::TaskRepository;
 #[cfg(feature = "benchmarking")]
 use crate::application::capture_schedule_metrics;
 use crate::application::interface::TaskRepositoryTrait;
-use crate::application::task_use_case::{DeferMode, TaskCreationDay};
+use crate::application::task_use_case::{ApplicationError, DeferMode, TaskCreationDay};
 use crate::entity::task::{Status, TaskAttr, TaskHandle};
 use crate::test_support::weekly_busy_time_slots_yaml;
 use chrono::{Duration, Local, NaiveDate, NaiveTime, TimeZone, Weekday};
@@ -1225,6 +1225,95 @@ fn defer_taskは空きのない日を繰り越し固定予定変更後の古い�
         ))
     ));
     assert_eq!(fixture.persisted_bytes(), before);
+}
+
+#[test]
+fn defer_taskは次周期の空きを再確認して開始時刻と別に保存する() {
+    let now = Local.with_ymd_and_hms(2026, 9, 5, 16, 0, 0).unwrap();
+    let date = now.date_naive();
+    let fixture = WebReadServiceFixture::new();
+    let (_, task_id) = fixture.seed_repetition_task(now);
+    let mut service = WebService::new(fixture.storage.clone(), fixture.config());
+    let write_week = |saturday_busy_minutes| {
+        let saturday_slots = [("19:00", saturday_busy_minutes)];
+        fs::write(
+            &fixture.busy_time_slots,
+            weekly_busy_time_slots_yaml(|day| match day {
+                Weekday::Sat => &saturday_slots,
+                _ => &[],
+            }),
+        )
+        .unwrap();
+    };
+
+    write_week(15);
+    let rows = service.list_tasks_at(now, date).unwrap().data;
+    let task_id_text = task_id.to_string();
+    let plan = rows
+        .iter()
+        .find(|row| row.task.task_id.as_deref() == Some(task_id_text.as_str()))
+        .unwrap()
+        .defer_plan
+        .as_ref()
+        .unwrap();
+    assert_eq!(plan.mode, DeferModeDto::RoutinePeriod);
+    assert_eq!(plan.repetition_interval_days, Some(7));
+    assert_eq!(plan.effective_pending_until_epoch_ms, None);
+    assert_eq!(
+        plan.requested_pending_until_epoch_ms,
+        Local
+            .with_ymd_and_hms(2026, 9, 6, 6, 0, 0)
+            .unwrap()
+            .timestamp_millis()
+    );
+    let request = DeferTaskRequest {
+        task_id: task_id_text.clone(),
+        selected_logical_date: date.to_string(),
+        expected_plan: DeferPlanRequest {
+            mode: DeferMode::RoutinePeriod,
+            requested_pending_until_epoch_ms: plan.requested_pending_until_epoch_ms,
+            effective_pending_until_epoch_ms: None,
+            repetition_interval_days: Some(7),
+        },
+    };
+    let before = fixture.persisted_bytes();
+
+    write_week(60);
+    assert!(matches!(
+        service.defer_task_at(now, request.clone()),
+        Err(WebReadError::Application(
+            ApplicationError::DeferPlanChanged {
+                expected: DeferMode::RoutinePeriod,
+                actual: None,
+            }
+        ))
+    ));
+    assert_eq!(fixture.persisted_bytes(), before);
+    let rows = service.list_tasks_at(now, date).unwrap().data;
+    let row = rows
+        .iter()
+        .find(|row| row.task.task_id.as_deref() == Some(task_id_text.as_str()))
+        .unwrap();
+    assert_eq!(row.defer_plan, None);
+
+    write_week(25);
+    service.defer_task_at(now, request).unwrap();
+    let mut repository = TaskRepository::new(fixture.storage.to_str().unwrap());
+    repository.reload_if_changed(now).unwrap();
+    let task = repository.get_by_id(task_id).unwrap().unwrap();
+    assert_eq!(task.get_orig_status().unwrap(), Status::Pending);
+    assert_eq!(
+        task.get_start_time().unwrap(),
+        Local.with_ymd_and_hms(2026, 9, 12, 19, 0, 0).unwrap()
+    );
+    assert_eq!(
+        task.get_deadline_time_opt().unwrap(),
+        Some(Local.with_ymd_and_hms(2026, 9, 12, 20, 0, 0).unwrap())
+    );
+    assert_eq!(
+        task.get_pending_until().unwrap(),
+        Local.with_ymd_and_hms(2026, 9, 12, 19, 25, 0).unwrap()
+    );
 }
 
 #[test]

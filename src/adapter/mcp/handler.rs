@@ -10,7 +10,7 @@ use crate::application::interface::TaskRepositoryTrait;
 use crate::application::schedule_use_case::get_schedule;
 use crate::application::task_use_case::{
     breakdown_task as breakdown_task_use_case, complete_task as complete_task_use_case,
-    create_task as create_task_use_case, defer_routine_task as defer_routine_task_use_case,
+    create_task as create_task_use_case, defer_routine_task_at_first_available,
     defer_task as defer_task_use_case, defer_task_on_date, find_repetition_duration_update_target,
     get_focus, get_task, list_tasks_page, rename_task, set_actual_work, set_category, set_deadline,
     set_estimate, validate_task_name, ApplicationError, TaskFactory, TaskView,
@@ -93,7 +93,7 @@ pub(super) fn call_tool<R: TaskRepositoryTrait>(
                 Ok(input) => input,
                 Err(error) => return tool_input_error_response(id, error),
             };
-            call_defer_routine_task(repository, id, input)
+            call_defer_routine_task(repository, id, input, availability)
         }
         Some("complete_task") => {
             let input = match decode_input::<CompleteTaskInput>(&params["arguments"]) {
@@ -303,21 +303,18 @@ fn call_defer_routine_task<R: TaskRepositoryTrait>(
     repository: &mut R,
     id: Value,
     input: DeferRoutineTaskInput,
+    availability: &DeferAvailability,
 ) -> Value {
     let task_id = input.into_task_id();
+    let mut free_time_manager = match availability.load() {
+        Ok(manager) => manager,
+        Err(message) => return defer_configuration_error_response(id, &message),
+    };
 
-    match defer_routine_task_use_case(repository, task_id) {
-        Ok(()) => {}
-        Err(ApplicationError::TaskNotFound(task_id)) => {
-            return task_not_found_response(id, task_id, Some("task_id"))
-        }
-        Err(ApplicationError::InvalidInput { field, reason }) => {
-            return invalid_input_response(id, field, reason)
-        }
-        Err(error) => return internal_error_response(id, &error.to_string()),
+    match defer_routine_task_at_first_available(repository, task_id, &mut free_time_manager) {
+        Ok(()) => tool_result_response(id, json!({"task_id": task_id.to_string()}), false),
+        Err(error) => defer_application_error_response(id, error),
     }
-
-    tool_result_response(id, json!({"task_id": task_id.to_string()}), false)
 }
 
 fn defer_application_error_response(id: Value, error: ApplicationError) -> Value {

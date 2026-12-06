@@ -406,11 +406,12 @@ pub(in crate::adapter::controller) fn build_scheduled_task_rows(
                     .actual_task_id()
                     .zip(requested_pending_until)
                     .map(|(task_id, pending_until)| {
-                        plan_defer_task(repository, task_id, pending_until)
-                            .map(defer_plan_dto)
+                        plan_defer_task(repository, task_id, pending_until, free_time_manager)
                             .map_err(WebReadCoreError::Application)
                     })
-                    .transpose()?,
+                    .transpose()?
+                    .flatten()
+                    .map(defer_plan_dto),
             })
         })
         .collect()

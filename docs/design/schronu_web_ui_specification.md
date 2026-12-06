@@ -410,7 +410,9 @@ cursorなしでrepositoryを読むcommandでは`operation_now`を1回だけ取�
 
 clientは一覧rowの`defer_plan.mode`だけで操作を分岐する。`Normal`は最初のclickで送信し、`DeadlineLimited`は実効延期日時、`RoutinePeriod`は反復日数を行内表示して確定まで送信しない。確認表示とキャンセルでは通信しない。
 
-入力は`DeferTaskRequest { task_id: UUID, selected_logical_date: YYYY-MM-DD, expected_plan: DeferPlan }`とする。applicationは `max(selected logical date, current logical date) + 1日` から、各日の06:00を含み、設定の日次終端と翌日06:00の早い方を含まない範囲で、毎週固定の `busy_time_slot` を除いた最初の空き分を探す。日付別一覧では表示日ごとに希望時刻を1回計算して各実taskのplanに使う。対象日を含む7 logical datesに空きがなければ `defer_plan` を省いて一覧を返す。希望延期先が既存の`deadline - 見積時間 - 5分`以前なら`Normal`、それより後で直接の親に反復日数があれば`RoutinePeriod`、それ以外は`DeadlineLimited`とする。同時刻は`Normal`に含める。serverはtransaction内で最新の固定予定を読み込み、planを再計算する。候補がなくなった場合や、mode、希望日時、実効日時、反復日数を含む `expected_plan` 全体と異なる場合は `defer_plan_changed` を返して保存しない。clientはmutation safetyを解除して選択日の一覧を再取得する。一致時は`Normal`を希望時刻、`DeadlineLimited`を期限上限までPendingにし、`RoutinePeriod`をCLI `W`と同じ次周期へ移動して1回だけ保存する。current taskとWeb sessionは変更しない。
+入力は`DeferTaskRequest { task_id: UUID, selected_logical_date: YYYY-MM-DD, expected_plan: DeferPlan }`とする。applicationは `max(selected logical date, current logical date) + 1日` から、各日の06:00を含み、設定の日次終端と翌日06:00の早い方を含まない範囲で、毎週固定の `busy_time_slot` を除いた最初の空き分を探す。日付別一覧では表示日ごとに希望時刻を1回計算して各実taskのplanに使う。対象日を含む7 logical datesに空きがなければ `defer_plan` を省いて一覧を返す。希望延期先が既存の`deadline - 見積時間 - 5分`以前なら`Normal`、それより後で直接の親に反復日数があれば`RoutinePeriod`、それ以外は`DeadlineLimited`とする。同時刻は`Normal`に含める。
+
+`RoutinePeriod`ではCLI `W`と同様に次周期の開始から期限上限までの最初の空き分を探す。日次終端後も範囲に含め、空きがなければ `defer_plan` を省く。serverはtransaction内で最新の固定予定を読み込み、次周期の空きも含めてplanを再計算する。候補がなくなった場合や、mode、希望日時、実効日時、反復日数を含む `expected_plan` 全体と異なる場合は `defer_plan_changed` を返して保存しない。clientはmutation safetyを解除して選択日の一覧を再取得する。一致時は`Normal`を希望時刻、`DeadlineLimited`を期限上限までPendingにする。`RoutinePeriod`は開始と締切を次周期へ移し、再計算した空き時刻を`pending_until`に設定する。変更は1回だけ保存し、current taskとWeb sessionは変更しない。
 
 ### 4.7 `record_session`
 
@@ -966,7 +968,7 @@ server操作ごとに`operation_now`は1回だけ取得し、経過秒算出、�
 - 時間表示: `Sleep`ではbuffer `+01:01:01`で`08:01:01`の通常色、`-00:01:00`で`06:59:00`の赤色、`-07:00:00`で`00:00:00`の赤色、`-07:00:01`で`-00:00:01`の赤色になることをcomponent testで検証する。 `Buffer`の符号・赤色・ARIA label、両表示の未取得、`Hidden`で取得状態にかかわらずパネルがないこと、および製品経路の定数接続も検証する。
 - buffer segment集計: 単一segment、同一taskの複数segment、複数task、進行中segment全量、同一logical date内の過去segment、`scheduled_work_seconds`合計overflowを検証する。
 - buffer更新: 実績変更後のschedule再生成と、日次終端の前後を問わず補正後の完了予定前のセッションが1件以上存在する間はbufferを停止し、セッション0件または全セッションが時間超過した間は実時間と同速で減算することを検証する。
-- 先送りは、固定予定を避けた候補時刻、空きのない日の繰り越し、7日とも空きがない一覧、候補時刻による締切判定、固定予定変更後の保存拒否を実repository経路で検証する。
+- 先送りは、固定予定を避けた候補時刻、空きのない日の繰り越し、7日とも空きがない一覧、候補時刻による締切判定、固定予定変更後の保存拒否を実repository経路で検証する。次周期への移動では、開始・締切と別に次周期の空き時刻を保存し、空きがなくなった場合は保存を拒否して再取得した一覧からplanを省くことも検証する。
 - read model: 指定日、開始時刻順、複数segment、schedule rank 0判定(task tree上の子の有無に非依存)、締切、候補なしの自動選定。
 - 共有segment metadata: `get_schedule`の対応順を保つlogical date、06:00境界、`rank == 0`だけを葉とする判定を固定し、CLI「全」、日付別Web、全件Webが共通helperを使用することを検証する。
 - 全件read model: 全表示対象task/occurrence segmentとの1対1対応、順序、連続index、同一occurrenceの複数segment、親子、Pending葉、締切label・超過、500/501境界を実repository経路で検証する。

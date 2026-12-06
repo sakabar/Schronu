@@ -31,8 +31,9 @@ fn new_test_task_handle(name: &str) -> TaskHandle {
 
 fn seed_routine_task(storage_directory: &Path) -> (String, DateTime<Local>, DateTime<Local>) {
     let now = Local::now().with_nanosecond(0).unwrap();
-    let deadline = now + chrono::Duration::days(10);
-    let start = now - chrono::Duration::days(1);
+    let start_date = now.date_naive().pred_opt().unwrap();
+    let start = local_time(start_date, 1, 0);
+    let deadline = local_time(start_date, 5, 0);
     let parent_id = Uuid::new_v4();
     let parent = TaskHandle::with_identity("stdio routine parent", parent_id, now).unwrap();
     parent.set_repetition_interval_days_opt(Some(7)).unwrap();
@@ -1004,11 +1005,11 @@ fn mcp_stdio_10個のtoolをfilesystem上のrepositoryで実行し再起動後�
     assert_eq!(reloaded_child["project_category"], "recovery");
 
     let (routine_task_id, _, _) = seed_routine_task(storage.path());
-    let routine_deferred = call_tool(
-        storage.path(),
+    let routine_deferred = call_tool_with_config(
+        &storage,
         "defer-routine",
         "defer_routine_task",
-        Some(json!({"task_id": routine_task_id})),
+        json!({"task_id": routine_task_id}),
     );
     assert_eq!(routine_deferred["result"]["isError"], false);
 
@@ -1047,12 +1048,30 @@ fn mcp_stdio_10個のtoolをfilesystem上のrepositoryで実行し再起動後�
 fn mcp_stdio_defer_routine_taskは再起動後も延期日時を保持する() {
     let storage = TestStorageDirectory::new();
     let (task_id, deadline, start) = seed_routine_task(storage.path());
+    storage.write_busy_time_slots(|_| {
+        "\n      - start_time: '01:00'\n        duration_minutes: 240\n        name: recurring slot\n"
+    });
+    let before = persistent_storage_bytes(storage.path());
+    let unavailable = call_tool_with_config(
+        &storage,
+        "defer-routine-unavailable",
+        "defer_routine_task",
+        json!({"task_id": task_id}),
+    );
+    let error = &unavailable["result"]["structuredContent"]["error"];
+    assert_eq!(error["code"], "invalid_input");
+    assert_eq!(error["field"], "busy_time_slot");
+    assert_eq!(persistent_storage_bytes(storage.path()), before);
 
-    let deferred = call_tool(
-        storage.path(),
+    storage.write_busy_time_slots(|_| {
+        "\n      - start_time: '01:00'\n        duration_minutes: 60\n        name: recurring slot\n"
+    });
+
+    let deferred = call_tool_with_config(
+        &storage,
         "defer-routine",
         "defer_routine_task",
-        Some(json!({"task_id": task_id})),
+        json!({"task_id": task_id}),
     );
     assert_eq!(deferred["result"]["isError"], false);
 
@@ -1063,14 +1082,26 @@ fn mcp_stdio_defer_routine_taskは再起動後も延期日時を保持する() {
         Some(json!({"task_id": task_id})),
     );
     let reloaded = &reloaded["result"]["structuredContent"]["task"];
-    assert_eq!(reloaded["original_status"], "todo");
+    assert_eq!(reloaded["original_status"], "pending");
+    let next_date = start.date_naive().checked_add_days(Days::new(7)).unwrap();
     assert_eq!(
         chrono::DateTime::parse_from_rfc3339(reloaded["deadline_time"].as_str().unwrap()).unwrap(),
-        deadline.fixed_offset() + chrono::Duration::days(7)
+        local_time(
+            deadline
+                .date_naive()
+                .checked_add_days(Days::new(7))
+                .unwrap(),
+            5,
+            0
+        )
     );
     assert_eq!(
         chrono::DateTime::parse_from_rfc3339(reloaded["start_time"].as_str().unwrap()).unwrap(),
-        start.fixed_offset() + chrono::Duration::days(7)
+        local_time(next_date, 1, 0)
+    );
+    assert_eq!(
+        chrono::DateTime::parse_from_rfc3339(reloaded["pending_until"].as_str().unwrap()).unwrap(),
+        local_time(next_date, 2, 0)
     );
 }
 
@@ -1160,28 +1191,32 @@ fn mcp_stdio_defer_taskの日付指定は締切超過と空きなしを保存し
 }
 
 #[test]
-fn mcp_stdio_deferの固定予定設定エラーは日付指定だけで返す() {
+fn mcp_stdio_deferの固定予定設定エラーは日付と次周期だけで返す() {
     let storage = TestStorageDirectory::new();
     let date = Local::now()
         .date_naive()
         .checked_add_days(Days::new(2))
         .unwrap();
     let task_id = seed_defer_task(storage.path(), None);
+    let (routine_id, _, _) = seed_routine_task(storage.path());
     let before = persistent_storage_bytes(storage.path());
     let busy_path = storage.busy_time_slots_path();
     fs::remove_file(&busy_path).unwrap();
 
-    let deferred = call_tool_with_config(
-        &storage,
-        "config-error",
-        "defer_task",
-        json!({"task_id": task_id, "pending_until_date": date.to_string()}),
-    );
-    assert_eq!(deferred["result"]["isError"], true);
-    let error = &deferred["result"]["structuredContent"]["error"];
-    assert_eq!(error["code"], "configuration_error");
-    assert_eq!(error["field"], "busy_time_slots_yaml_path");
-    assert_eq!(persistent_storage_bytes(storage.path()), before);
+    for (tool, arguments) in [
+        (
+            "defer_task",
+            json!({"task_id": task_id, "pending_until_date": date.to_string()}),
+        ),
+        ("defer_routine_task", json!({"task_id": routine_id})),
+    ] {
+        let deferred = call_tool_with_config(&storage, "config-error", tool, arguments);
+        assert_eq!(deferred["result"]["isError"], true);
+        let error = &deferred["result"]["structuredContent"]["error"];
+        assert_eq!(error["code"], "configuration_error");
+        assert_eq!(error["field"], "busy_time_slots_yaml_path");
+        assert_eq!(persistent_storage_bytes(storage.path()), before);
+    }
 
     let pending_until = local_time(date, 6, 0).to_rfc3339();
     let deferred = call_tool_with_config(

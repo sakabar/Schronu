@@ -4286,8 +4286,110 @@ fn test_execute_defer_routine_親の反復間隔と任意deadline時刻で延期
             Some(expected_deadline)
         );
         assert_eq!(child.get_start_time().unwrap(), expected_start);
-        assert_eq!(child.get_orig_status().unwrap(), Status::Todo);
+        assert_eq!(child.get_pending_until().unwrap(), expected_start);
+        assert_eq!(child.get_orig_status().unwrap(), Status::Pending);
         assert_eq!(focused_task_id_opt, None);
+    }
+}
+
+#[test]
+fn interactive_routine_deferは手動延期で次周期の空きを使う() {
+    let now = Local.with_ymd_and_hms(2026, 8, 14, 12, 0, 0).unwrap();
+    let start = Local.with_ymd_and_hms(2026, 8, 13, 7, 0, 0).unwrap();
+    let deadline = Local.with_ymd_and_hms(2026, 8, 13, 10, 0, 0).unwrap();
+    let next_start = Local.with_ymd_and_hms(2026, 8, 20, 7, 0, 0).unwrap();
+    let next_deadline = Local.with_ymd_and_hms(2026, 8, 20, 10, 0, 0).unwrap();
+    let first_open = Local.with_ymd_and_hms(2026, 8, 20, 8, 0, 0).unwrap();
+
+    for (command, busy_minutes, expected) in [
+        ("W", 60, Some((first_open, Status::Pending))),
+        ("W", 180, None),
+        ("清", 180, Some((start, Status::Todo))),
+    ] {
+        let busy_slots = [("07:00", busy_minutes)];
+        let directory = TestStorageDir::new();
+        std::fs::create_dir_all(&directory.path).unwrap();
+        let busy_time_slots_path = directory.path.join("busy_time_slots.yaml");
+        std::fs::write(
+            &busy_time_slots_path,
+            crate::test_support::weekly_busy_time_slots_yaml(|_| &busy_slots),
+        )
+        .unwrap();
+        let mut free_time_manager = FreeTimeManager::new();
+        free_time_manager
+            .load_busy_time_slots_from_file(busy_time_slots_path.to_str().unwrap())
+            .unwrap();
+
+        let parent = new_test_task_handle("反復タスク").unwrap();
+        parent.set_repetition_interval_days_opt(Some(7)).unwrap();
+        parent
+            .set_repetition_start_time_opt(Some(start.time()))
+            .unwrap();
+        parent
+            .set_repetition_deadline_time_opt(Some(deadline.time()))
+            .unwrap();
+        let mut occurrence = new_test_task_attr("延期対象回");
+        occurrence.set_start_time(start);
+        occurrence.set_deadline_time_opt(Some(deadline)).unwrap();
+        occurrence.set_pending_until(start);
+        let task_id = *occurrence.get_id();
+        parent.create_as_last_child(occurrence);
+
+        let storage_path = directory.path.to_str().unwrap();
+        let mut repository = TaskRepository::new(storage_path);
+        repository.reload_if_changed(now).unwrap();
+        repository.start_new_project(parent).unwrap();
+        repository.save().unwrap();
+        let revision_before = repository.repository_revision().unwrap();
+        let mut stdout = TestWriter::new_for_pipe();
+        let mut focused_task_id_opt = Some(task_id);
+        let mut last_focused_task_id_opt = Some(task_id);
+        let mut focus_started_datetime = now;
+        let mut focus_selection_mode = FocusSelectionMode::highest_priority();
+
+        let outcome = handle_interactive_submit_at(
+            &mut stdout,
+            &mut repository,
+            &mut free_time_manager,
+            InteractiveRepositoryState {
+                focused_task_id_opt: &mut focused_task_id_opt,
+                last_focused_task_id_opt: &mut last_focused_task_id_opt,
+                focus_started_datetime: &mut focus_started_datetime,
+                focus_selection_mode: &mut focus_selection_mode,
+                timer_sessions: None,
+            },
+            command,
+            now,
+        );
+
+        assert!(matches!(
+            outcome,
+            InteractiveRepositoryEventOutcome::CommandExecuted(CommandKind::DeferRoutines, _)
+        ));
+        let mut reloaded = TaskRepository::new(storage_path);
+        reloaded.reload_if_changed(now).unwrap();
+        let task = reloaded.get_by_id(task_id).unwrap().unwrap();
+        let output = stdout.into_string();
+        if let Some((expected_pending_until, expected_status)) = expected {
+            assert_ne!(reloaded.repository_revision(), Some(revision_before));
+            assert_ne!(focused_task_id_opt, Some(task_id));
+            assert_eq!(task.get_start_time().unwrap(), next_start);
+            assert_eq!(task.get_deadline_time_opt().unwrap(), Some(next_deadline));
+            assert_eq!(task.get_pending_until().unwrap(), expected_pending_until);
+            assert_eq!(task.get_orig_status().unwrap(), expected_status);
+            assert!(!output.contains("[Error]"), "{output}");
+        } else {
+            assert_eq!(reloaded.repository_revision(), Some(revision_before));
+            assert_eq!(focused_task_id_opt, Some(task_id));
+            assert_eq!(task.get_start_time().unwrap(), start);
+            assert_eq!(task.get_deadline_time_opt().unwrap(), Some(deadline));
+            assert_eq!(task.get_pending_until().unwrap(), start);
+            assert_eq!(task.get_orig_status().unwrap(), Status::Todo);
+            assert!(
+                output.contains("invalid input for busy_time_slot"),
+                "{output}"
+            );
+        }
     }
 }
 

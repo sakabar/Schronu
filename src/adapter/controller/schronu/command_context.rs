@@ -28,9 +28,9 @@ use crate::application::pack_use_case::{pack_tasks_with_end_of_day_offset_minute
 use crate::application::schedule_use_case::get_schedule;
 use crate::application::task_use_case::{
     add_actual_work, breakdown_task, complete_task_with_sample_exclusion, complete_work_slice,
-    create_repetition, create_task, defer_routine_task, defer_task,
-    estimated_work_seconds_from_minutes, rename_task, set_category, set_deadline, set_estimate,
-    validate_task_name, AddActualWorkInput, ApplicationError, BreakdownTaskInput,
+    create_repetition, create_task, defer_routine_task, defer_routine_task_at_first_available,
+    defer_task, estimated_work_seconds_from_minutes, rename_task, set_category, set_deadline,
+    set_estimate, validate_task_name, AddActualWorkInput, ApplicationError, BreakdownTaskInput,
     CompleteTaskInput, CompleteWorkSliceInput, CreateRepetitionInput, CreateTaskInput, TaskFactory,
 };
 use crate::entity::task::{
@@ -750,11 +750,10 @@ fn execute_extrude_with_config(
     Ok(())
 }
 
-// 〆切をrepetition_interval_daysのぶん伸ばし、pendingにする
-// start_timeも伸ばすが、時刻は元のstart_timeを維持する
-pub(super) fn execute_defer_routine(
+fn defer_focused_routine(
     task_repository: &mut dyn TaskRepositoryTrait,
     focused_task_id_opt: &mut Option<Uuid>,
+    defer: impl FnOnce(&mut dyn TaskRepositoryTrait, Uuid) -> Result<(), ApplicationError>,
 ) -> Result<(), ApplicationError> {
     let Some(focused_task_id) = *focused_task_id_opt else {
         return Ok(());
@@ -783,7 +782,7 @@ pub(super) fn execute_defer_routine(
         return Ok(());
     }
 
-    defer_routine_task(task_repository, focused_task_id)?;
+    defer(task_repository, focused_task_id)?;
     *focused_task_id_opt = None;
     Ok(())
 }
@@ -840,7 +839,7 @@ pub(super) fn execute_defer_all_frequent_routines(
         for task_id in candidate_task_ids.into_iter() {
             *focused_task_id_opt = Some(task_id);
             let orig_focused_task_id_opt = *focused_task_id_opt;
-            execute_defer_routine(task_repository, focused_task_id_opt)?;
+            defer_focused_routine(task_repository, focused_task_id_opt, defer_routine_task)?;
 
             // deferが成功してフォーカスが移ったら記録しておく
             if orig_focused_task_id_opt != *focused_task_id_opt {
@@ -1296,7 +1295,13 @@ impl DeferCommandContext for RuntimeDeferCommandContext<'_> {
     }
 
     fn defer_routine(&mut self) -> Result<(), ApplicationError> {
-        execute_defer_routine(self.task_repository, self.focused_task_id_opt)
+        defer_focused_routine(
+            self.task_repository,
+            self.focused_task_id_opt,
+            |repository, task_id| {
+                defer_routine_task_at_first_available(repository, task_id, self.free_time_manager)
+            },
+        )
     }
 
     fn defer_five_years(&mut self) -> Result<(), DeferCommandError> {

@@ -2,7 +2,7 @@
 
 ## 1. Summary
 
-- 目的: `defer_task`(絶対時刻延期)に加えて、CLIの`W`と同等の「ルーチン延期」をMCPの明示APIとして提供する。
+- 目的: 通常延期の`defer_task`に加えて、CLIの`W`と同じ次周期延期をMCPに提供する。
 - 方針: raw CRUD ではなく、既存 CLI の意味論を保持した高レベル操作を公開する。
 - 契約: `task_id` を受けて対象 task が「ルーチン延期可能」であれば次周期へずらす。
 
@@ -13,7 +13,8 @@
 - 成功レスポンス: `{"task_id": "<uuid>"}`
 - 失敗:
   - `task_not_found`
-  - `invalid_input`。`field`は`task_id`に統一し、reasonは`task must have a deadline`、`task must have a parent`、`parent task must have a repetition interval`で区別する。
+  - 対象条件を満たさない場合は`task_id`の`invalid_input`、次周期に空きがない場合は`busy_time_slot`の`invalid_input`を返す。
+  - 明示した固定予定を読み込めない場合は設定エラーを返す。
   - 既存 MCP と同様の `repository_save_failed` / `repository_state_uncertain`
 - `tools/list` と契約 fixture を更新
 - 対象条件はtask自身のdeadline、直接の親、親自身の`repetition_interval_days`とする。祖先から継承せず、leaf制約は追加しない。
@@ -21,21 +22,18 @@
 ## 3. 実装方針
 
 - `src/application/task_use_case.rs`
-  - `pub fn defer_routine_task(...)` を追加
-  - 既存 `execute_defer_routine` の意味論を use case 化して移植
+  - `defer_routine_task_at_first_available`をMCPとCLIの`W`から呼ぶ。
   - エラー:
     - 取得失敗: `TaskNotFound`
     - `deadline_time` 未設定: `InvalidInput`
     - 親なし: `InvalidInput`
     - `repetition_interval_days` 未設定: `InvalidInput`
-  - 締切計算: `orig_deadline`の暦日に`repetition_interval_days`日を加え、時刻は親の`repetition_deadline_time`を適用する。
-  - `start_time`: 現在の開始日に`repetition_interval_days`日を加え、時刻は親の`repetition_start_time`を適用する。
+  - 開始と締切の論理日を反復間隔ぶん進め、親のテンプレート時刻を適用する。
+  - 移動後の開始から`移動後の締切 - 見積時間 - 5分`までで、毎週の固定予定を除いた最初の空きを探す。日次終端後も候補に含める。
   - 全日時を計算してからmutationする。日時範囲外、曖昧・存在しないlocal日時、task tree errorは`ApplicationError`の情報を保持して伝播する。
   - 対象 task:
-    - `orig_status` を `Todo`
-    - `replace_deadline_time`で対象deadlineと既存の子への伝播を原子的に更新
-    - `start_time` を更新
-    - `pending_until`は変更しない
+    - `orig_status`を`Pending`にし、移動後の開始・締切と、空き時刻の`pending_until`を保存する。締切は既存のルールで子孫へ伝播する。
+    - 空きがない場合は変更しない。締切優先による実効ステータスの早期`Todo`復帰は維持する。
 
 - `src/adapter/mcp/input.rs`
   - `DeferRoutineTaskInput { task_id: UuidValue }` を追加
@@ -64,7 +62,7 @@
 - `src/adapter/mcp/protocol_contract_tests.rs`
   - `tools/list` と `defer_routine_task` の名前・properties・required の一致
 - `src/adapter/mcp/tool_contract_tests.rs`
-  - 成功1件(保存1回、deadline/start/status更新、`pending_until`維持)
+  - 成功1件(保存1回、deadline/start/status更新、`pending_until`に空き時刻を保存)
   - schema違反、不正UUID、未知ID、対象不成立(save 0)
   - 保存失敗(`repository_save_failed` + uncertain)
 - `tests/mcp_stdio.rs`
@@ -79,4 +77,4 @@
 
 - `focused` の概念は MCP では扱わず、`task_id` を明示指定する。
 - ルール成立しない場合は MCP 側で明示 error を返却する。
-- raw CRUD、`pending_until`入力、Spreadsheet、YAML、Apps Script、CLI command構文の変更は行わない。
+- 次周期延期の入力は`task_id`のみとする。
