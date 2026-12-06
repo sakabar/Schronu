@@ -976,14 +976,22 @@ fn prepare_routine_defer(
 ) -> Result<Option<PreparedRoutineDefer>, ApplicationError> {
     let period = next_routine_period(task)?;
     let limit = deadline_pending_limit(task, task_id, period.deadline)?;
-    Ok(
-        find_first_free_defer_time_through(period.start, limit, free_time_manager)?.map(
-            |pending_until| PreparedRoutineDefer {
-                period,
-                pending_until,
-            },
-        ),
-    )
+    let Some(mut pending_until) =
+        find_first_free_defer_time_through(period.start, limit, free_time_manager)?
+    else {
+        return Ok(None);
+    };
+    if pending_until == period.start {
+        // The template start already keeps the task unavailable until it can start.
+        let day_start = try_logical_date_start(try_logical_date(period.start)?)?;
+        pending_until =
+            find_first_free_defer_time_through(day_start, period.start, free_time_manager)?
+                .unwrap_or(period.start);
+    }
+    Ok(Some(PreparedRoutineDefer {
+        period,
+        pending_until,
+    }))
 }
 
 fn apply_routine_defer(

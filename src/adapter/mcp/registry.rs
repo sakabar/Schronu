@@ -44,7 +44,7 @@ pub(super) fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "defer_routine_task",
-            "description": "Move an existing routine task to its next repetition cycle and set it Pending until the first time outside weekly busy slots, between the shifted start and its deadline limit. If no time qualifies, leaves the task unchanged. The task must have a deadline and a parent whose repetition interval is set.",
+            "description": "Move an existing routine task to its next repetition cycle. If the shifted start is free, save pending_until at the first free time from 06:00 on its logical day. If the shifted start falls within a weekly busy slot, save the first free time after the shifted start. If no free time is available from the shifted start through the deadline limit, leave the task unchanged. The task must have a deadline and a parent whose repetition interval is set.",
             "inputSchema": generated_input_schema::<DeferRoutineTaskInput>()
         }),
         json!({

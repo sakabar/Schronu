@@ -412,7 +412,7 @@ clientは一覧rowの`defer_plan.mode`だけで操作を分岐する。`Normal`�
 
 入力は`DeferTaskRequest { task_id: UUID, selected_logical_date: YYYY-MM-DD, expected_plan: DeferPlan }`とする。applicationは `max(selected logical date, current logical date) + 1日` から、各日の06:00を含み、設定の日次終端と翌日06:00の早い方を含まない範囲で、毎週固定の `busy_time_slot` を除いた最初の空き分を探す。日付別一覧では表示日ごとに希望時刻を1回計算して各実taskのplanに使う。対象日を含む7 logical datesに空きがなければ `defer_plan` を省いて一覧を返す。希望延期先が既存の`deadline - 見積時間 - 5分`以前なら`Normal`、それより後で直接の親に反復日数があれば`RoutinePeriod`、それ以外は`DeadlineLimited`とする。同時刻は`Normal`に含める。
 
-`RoutinePeriod`ではCLI `W`と同様に次周期の開始から期限上限までの最初の空き分を探す。日次終端後も範囲に含め、空きがなければ `defer_plan` を省く。serverはtransaction内で最新の固定予定を読み込み、次周期の空きも含めてplanを再計算する。候補がなくなった場合や、mode、希望日時、実効日時、反復日数を含む `expected_plan` 全体と異なる場合は `defer_plan_changed` を返して保存しない。clientはmutation safetyを解除して選択日の一覧を再取得する。一致時は`Normal`を希望時刻、`DeadlineLimited`を期限上限までPendingにする。`RoutinePeriod`は開始と締切を次周期へ移し、再計算した空き時刻を`pending_until`に設定する。変更は1回だけ保存し、current taskとWeb sessionは変更しない。
+`RoutinePeriod`ではCLI `W`と同様に、移動後の開始時刻が空いていれば、そのlogical dateの06:00から開始までの最初の空き分を候補にする。開始が固定予定中なら、開始以降で期限上限までの最初の空き分を候補にする。日次終端後も範囲に含め、開始から期限上限までに空きがなければ `defer_plan` を省く。serverはtransaction内で最新の固定予定を読み込み、次周期の空きも含めてplanを再計算する。候補がなくなった場合や、mode、希望日時、実効日時、反復日数を含む `expected_plan` 全体と異なる場合は `defer_plan_changed` を返して保存しない。clientはmutation safetyを解除して選択日の一覧を再取得する。一致時は`Normal`を希望時刻、`DeadlineLimited`を期限上限までPendingにする。`RoutinePeriod`は開始と締切を次周期へ移し、再計算した空き時刻を`pending_until`に設定する。`pending_until`が開始より前なら、開始時刻が着手の下限となる。変更は1回だけ保存し、current taskとWeb sessionは変更しない。
 
 ### 4.7 `record_session`
 
