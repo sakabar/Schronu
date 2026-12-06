@@ -1708,7 +1708,7 @@ fn defer_task_入力不正と未知taskでは変更もsaveもしない() {
             json!({"task_id": task_id.to_string()}),
             Some(-32602),
             "invalid_input",
-            "pending_until",
+            "arguments",
         ),
         (
             "task-id-type",

@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use chrono::{DateTime, Local, TimeZone, Timelike};
+use chrono::{DateTime, Datelike, Days, Local, NaiveDate, TimeZone, Timelike, Weekday};
 use schronu::adapter::gateway::storage_lock::{LockMode, StorageLock};
 use schronu::adapter::gateway::task_repository::TaskRepository;
 use schronu::application::interface::TaskRepositoryTrait;
@@ -58,6 +58,27 @@ fn seed_routine_task(storage_directory: &Path) -> (String, DateTime<Local>, Date
     (child_id.to_string(), deadline, start)
 }
 
+fn seed_defer_task(storage_directory: &Path, deadline: Option<DateTime<Local>>) -> String {
+    let now = Local::now();
+    let mut repository = TaskRepository::new(storage_directory.to_str().unwrap());
+    repository.sync_clock(now).unwrap();
+    repository.load().unwrap();
+    let task_id = Uuid::new_v4();
+    let task = TaskHandle::with_identity("date defer task", task_id, now).unwrap();
+    task.set_deadline_time_opt(deadline).unwrap();
+    repository.start_new_project(task).unwrap();
+    repository.save().unwrap();
+    task_id.to_string()
+}
+
+fn local_time(date: NaiveDate, hour: u32, minute: u32) -> DateTime<Local> {
+    date.and_hms_opt(hour, minute, 0)
+        .unwrap()
+        .and_local_timezone(Local)
+        .single()
+        .unwrap()
+}
+
 fn seed_projects(storage_directory: &Path, count: usize) {
     let now = Local::now().with_nanosecond(0).unwrap();
     let mut repository = TaskRepository::new(storage_directory.to_str().unwrap());
@@ -107,6 +128,14 @@ impl TestStorageDirectory {
         &self.path
     }
 
+    fn busy_time_slots_path(&self) -> PathBuf {
+        self.root.join("busy_time_slots.yaml")
+    }
+
+    fn write_busy_time_slots(&self, slots: impl Fn(Weekday) -> &'static str) {
+        fs::write(self.busy_time_slots_path(), busy_time_slots_yaml(slots)).unwrap();
+    }
+
     fn cli_command(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_schronu"));
         command
@@ -117,10 +146,23 @@ impl TestStorageDirectory {
 }
 
 fn empty_busy_time_slots_yaml() -> String {
+    busy_time_slots_yaml(|_| " []\n")
+}
+
+fn busy_time_slots_yaml(slots: impl Fn(Weekday) -> &'static str) -> String {
     let mut yaml = String::from("days_of_week:\n");
-    for day_of_week in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] {
+    for day_of_week in [
+        Weekday::Mon,
+        Weekday::Tue,
+        Weekday::Wed,
+        Weekday::Thu,
+        Weekday::Fri,
+        Weekday::Sat,
+        Weekday::Sun,
+    ] {
         yaml.push_str(&format!(
-            "  - day_of_week: {day_of_week}\n    busy_time_slots: []\n"
+            "  - day_of_week: {day_of_week}\n    busy_time_slots:{}",
+            slots(day_of_week),
         ));
     }
     yaml
@@ -1033,6 +1075,178 @@ fn mcp_stdio_defer_routine_taskは再起動後も延期日時を保持する() {
 }
 
 #[test]
+fn mcp_stdio_defer_taskの日付指定は最初の空きを保存して返す() {
+    let storage = TestStorageDirectory::new();
+    let task_id = seed_defer_task(storage.path(), None);
+    let date = Local::now()
+        .date_naive()
+        .checked_add_days(Days::new(2))
+        .unwrap();
+    let next_date = date.succ_opt().unwrap();
+    fs::write(
+        &storage.config_path,
+        "busy_time_slots_yaml_path: busy_time_slots.yaml\nend_of_day_offset_minutes: -360\n",
+    )
+    .unwrap();
+    storage.write_busy_time_slots(|weekday| {
+        if weekday == date.weekday() {
+            "\n      - start_time: '06:00'\n        duration_minutes: 720\n        name: recurring slot\n"
+        } else {
+            "\n      - start_time: '06:00'\n        duration_minutes: 120\n        name: recurring slot\n"
+        }
+    });
+
+    let deferred = call_tool_with_config(
+        &storage,
+        "defer-date",
+        "defer_task",
+        json!({
+            "task_id": task_id,
+            "pending_until_date": date.to_string(),
+        }),
+    );
+    let stored = local_time(next_date, 8, 0).to_rfc3339();
+    assert_eq!(deferred["result"]["isError"], false);
+    assert_eq!(
+        deferred["result"]["structuredContent"],
+        json!({"task_id": task_id, "pending_until": stored})
+    );
+
+    let loaded = call_tool(
+        storage.path(),
+        "read-date",
+        "get_task",
+        Some(json!({"task_id": task_id})),
+    );
+    let task = &loaded["result"]["structuredContent"]["task"];
+    assert_eq!(
+        DateTime::parse_from_rfc3339(task["pending_until"].as_str().unwrap()).unwrap(),
+        local_time(next_date, 8, 0),
+    );
+    assert_eq!(task["original_status"], "pending");
+}
+
+#[test]
+fn mcp_stdio_defer_taskの日付指定は締切超過と空きなしを保存しない() {
+    let storage = TestStorageDirectory::new();
+    let date = Local::now()
+        .date_naive()
+        .checked_add_days(Days::new(2))
+        .unwrap();
+    fs::write(
+        &storage.config_path,
+        "busy_time_slots_yaml_path: busy_time_slots.yaml\nend_of_day_offset_minutes: -360\n",
+    )
+    .unwrap();
+    let deadline_task = seed_defer_task(storage.path(), Some(local_time(date, 7, 0)));
+    let no_deadline_task = seed_defer_task(storage.path(), None);
+
+    for (id, task_id, slots) in [
+        ("after-deadline", deadline_task, "\n      - start_time: '06:00'\n        duration_minutes: 120\n        name: recurring slot\n"),
+        ("no-slots", no_deadline_task, "\n      - start_time: '06:00'\n        duration_minutes: 720\n        name: recurring slot\n"),
+    ] {
+        storage.write_busy_time_slots(|_| slots);
+        let before = persistent_storage_bytes(storage.path());
+        let deferred = call_tool_with_config(&storage, id, "defer_task", json!({
+            "task_id": task_id,
+            "pending_until_date": date.to_string(),
+        }));
+        assert_eq!(deferred["result"]["isError"], true);
+        let error = &deferred["result"]["structuredContent"]["error"];
+        assert_eq!(error["code"], "invalid_input");
+        assert!(error["message"].as_str().is_some_and(|message| !message.is_empty()));
+        assert_eq!(persistent_storage_bytes(storage.path()), before);
+    }
+}
+
+#[test]
+fn mcp_stdio_deferの固定予定設定エラーは日付指定だけで返す() {
+    let storage = TestStorageDirectory::new();
+    let date = Local::now()
+        .date_naive()
+        .checked_add_days(Days::new(2))
+        .unwrap();
+    let task_id = seed_defer_task(storage.path(), None);
+    let before = persistent_storage_bytes(storage.path());
+    let busy_path = storage.busy_time_slots_path();
+    fs::remove_file(&busy_path).unwrap();
+
+    let deferred = call_tool_with_config(
+        &storage,
+        "config-error",
+        "defer_task",
+        json!({"task_id": task_id, "pending_until_date": date.to_string()}),
+    );
+    assert_eq!(deferred["result"]["isError"], true);
+    let error = &deferred["result"]["structuredContent"]["error"];
+    assert_eq!(error["code"], "configuration_error");
+    assert_eq!(error["field"], "busy_time_slots_yaml_path");
+    assert_eq!(persistent_storage_bytes(storage.path()), before);
+
+    let pending_until = local_time(date, 6, 0).to_rfc3339();
+    let deferred = call_tool_with_config(
+        &storage,
+        "explicit-time",
+        "defer_task",
+        json!({
+            "task_id": task_id,
+            "pending_until": pending_until,
+        }),
+    );
+    assert_eq!(deferred["result"]["isError"], false);
+    assert_eq!(
+        deferred["result"]["structuredContent"],
+        json!({"task_id": task_id})
+    );
+}
+
+#[test]
+fn mcp_stdio_defer_taskは既定の固定予定ファイルが未設定なら空きとして扱う() {
+    let storage = TestStorageDirectory::new();
+    let date = Local::now()
+        .date_naive()
+        .checked_add_days(Days::new(2))
+        .unwrap();
+    let task_id = seed_defer_task(storage.path(), None);
+    let working_directory = storage.root.join("work");
+    fs::create_dir(&working_directory).unwrap();
+    let input = json!({"task_id": task_id, "pending_until_date": date.to_string()});
+    let child = mcp_command(storage.path())
+        .current_dir(&working_directory)
+        .spawn()
+        .unwrap();
+    let response = call_tool_in_process(child, "defer-default", "defer_task", Some(input.clone()));
+    assert_eq!(response["result"]["isError"], false);
+    assert_eq!(
+        response["result"]["structuredContent"]["pending_until"],
+        local_time(date, 6, 0).to_rfc3339()
+    );
+
+    fs::write(
+        working_directory.join("schronu.yaml"),
+        "busy_time_slots_yaml_path: ../Schronu-private/busy_time_slots.yaml\n",
+    )
+    .unwrap();
+    let before = persistent_storage_bytes(storage.path());
+    let child = mcp_command(storage.path())
+        .current_dir(&working_directory)
+        .env("SCHRONU_CONFIG_PATH", "schronu.yaml")
+        .spawn()
+        .unwrap();
+    let response = call_tool_in_process(
+        child,
+        "defer-explicit-default-path",
+        "defer_task",
+        Some(input),
+    );
+    assert_eq!(
+        response["result"]["structuredContent"]["error"]["code"],
+        "configuration_error"
+    );
+    assert_eq!(persistent_storage_bytes(storage.path()), before);
+}
+
+#[test]
 fn mcp_stdio_tools_call直前の現在時刻同期で期限切れpendingをtodoとして読む() {
     let storage = TestStorageDirectory::new();
     let pending_until = Local::now() + chrono::Duration::seconds(3);
@@ -1295,7 +1509,23 @@ fn mcp_stdio_filesystemへのsave失敗後は後続tool_callを拒否する() {
 }
 
 fn call_tool(storage_directory: &Path, id: &str, name: &str, arguments: Option<Value>) -> Value {
-    let mut child = spawn_mcp(storage_directory);
+    call_tool_in_process(spawn_mcp(storage_directory), id, name, arguments)
+}
+
+fn call_tool_with_config(
+    storage: &TestStorageDirectory,
+    id: &str,
+    name: &str,
+    arguments: Value,
+) -> Value {
+    let child = mcp_command(storage.path())
+        .env("SCHRONU_CONFIG_PATH", &storage.config_path)
+        .spawn()
+        .unwrap();
+    call_tool_in_process(child, id, name, Some(arguments))
+}
+
+fn call_tool_in_process(mut child: Child, id: &str, name: &str, arguments: Option<Value>) -> Value {
     let mut tool_params = json!({"name": name});
     if let Some(arguments) = arguments {
         tool_params["arguments"] = arguments;
@@ -1525,14 +1755,19 @@ fn assert_structured_tool_error(
 }
 
 fn spawn_mcp(storage_directory: &Path) -> Child {
+    mcp_command(storage_directory).spawn().unwrap()
+}
+
+fn mcp_command(storage_directory: &Path) -> Command {
     let executable = env!("CARGO_BIN_EXE_schronu-mcp");
-    Command::new(executable)
+    let mut command = Command::new(executable);
+    command
         .env("SCHRONU_STORAGE_DIR", storage_directory)
+        .env_remove("SCHRONU_CONFIG_PATH")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap()
+        .stderr(Stdio::piped());
+    command
 }
 
 fn assert_process_succeeded(output: &Output) {

@@ -242,9 +242,21 @@
     "name": "breakdown_task"
   },
   {
-    "description": "Set an existing task's pending-until time and original status to Pending. Its effective status can be Todo when the time is not in the future, and the existing deadline policy can move the pending-until time earlier.",
+    "description": "Defer an existing task using exactly one of pending_until or pending_until_date. An explicit time uses the existing deadline policy. A date searches for the first time outside weekly busy slots at or after the server-local logical day's start, within seven logical days and the deadline limit. For a date, returns the stored pending_until alongside task_id; if no time qualifies, leaves the task unchanged.",
     "inputSchema": {
       "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "pending_until"
+          ]
+        },
+        {
+          "required": [
+            "pending_until_date"
+          ]
+        }
+      ],
       "properties": {
         "pending_until": {
           "description": "The requested pending-until time as an RFC 3339 date-time with Z or a numeric UTC offset. The existing deadline policy can move it earlier.",
@@ -253,6 +265,14 @@
             "2026-08-29T01:00:00Z"
           ],
           "format": "date-time",
+          "type": "string"
+        },
+        "pending_until_date": {
+          "description": "The logical date to begin searching for the first available time, in YYYY-MM-DD format. Uses server-local time and searches up to seven logical days, including this date.",
+          "examples": [
+            "2026-08-29"
+          ],
+          "format": "date",
           "type": "string"
         },
         "task_id": {
@@ -265,8 +285,7 @@
         }
       },
       "required": [
-        "task_id",
-        "pending_until"
+        "task_id"
       ],
       "type": "object"
     },

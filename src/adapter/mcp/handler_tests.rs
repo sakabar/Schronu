@@ -3,7 +3,7 @@ use super::{
     call_complete_task as call_complete_task_with_factory,
     call_create_task as call_create_task_with_factory, call_defer_routine_task, call_defer_task,
     call_get_focus, call_get_schedule, call_get_task, call_list_tasks, call_update_task,
-    tool_input_error_response,
+    tool_input_error_response, DeferAvailability,
 };
 use crate::adapter::mcp::input::{
     BreakdownTaskInput, CompleteTaskInput, CreateTaskInput, DeferRoutineTaskInput, DeferTaskInput,
@@ -692,10 +692,12 @@ fn defer_task_handlerはtyped_uuidと時刻をapplication入力へ変換する()
     let response = call_defer_task(
         &mut repository,
         json!("typed-defer"),
-        DeferTaskInput {
-            task_id: UuidValue(task_id),
-            pending_until: Rfc3339DateTime(pending_until),
-        },
+        serde_json::from_value::<DeferTaskInput>(json!({
+            "task_id": task_id,
+            "pending_until": pending_until.to_rfc3339(),
+        }))
+        .unwrap(),
+        &DeferAvailability::empty_for_tests(),
     );
 
     assert_eq!(response["result"]["isError"], false);

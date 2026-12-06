@@ -1,19 +1,19 @@
 use super::input::{
     decode_input, BreakdownTaskInput, CompleteTaskInput, CreateTaskInput, DeferRoutineTaskInput,
-    DeferTaskInput, GetFocusInput, GetScheduleInput, GetTaskInput, ListTasksInput, ToolInputError,
-    UpdateTaskInput,
+    DeferTaskInput, DeferTaskTarget, GetFocusInput, GetScheduleInput, GetTaskInput, ListTasksInput,
+    ToolInputError, UpdateTaskInput,
 };
-use super::internal_error_response;
 use super::output::{scheduled_task_view_json, task_view_json};
 use super::protocol::{error_response, invalid_params_response, tool_result_response};
+use super::{internal_error_response, DeferAvailability};
 use crate::application::interface::TaskRepositoryTrait;
 use crate::application::schedule_use_case::get_schedule;
 use crate::application::task_use_case::{
     breakdown_task as breakdown_task_use_case, complete_task as complete_task_use_case,
     create_task as create_task_use_case, defer_routine_task as defer_routine_task_use_case,
-    defer_task as defer_task_use_case, find_repetition_duration_update_target, get_focus, get_task,
-    list_tasks_page, rename_task, set_actual_work, set_category, set_deadline, set_estimate,
-    validate_task_name, ApplicationError, TaskFactory, TaskView,
+    defer_task as defer_task_use_case, defer_task_on_date, find_repetition_duration_update_target,
+    get_focus, get_task, list_tasks_page, rename_task, set_actual_work, set_category, set_deadline,
+    set_estimate, validate_task_name, ApplicationError, TaskFactory, TaskView,
 };
 use crate::entity::task::DurationStatistics;
 use chrono::{DateTime, Local};
@@ -26,6 +26,7 @@ pub(super) fn call_tool<R: TaskRepositoryTrait>(
     request: &Value,
     operation_now: DateTime<Local>,
     factory: &mut TaskFactory<'_>,
+    availability: &DeferAvailability,
 ) -> Value {
     let params = &request["params"];
     match params["name"].as_str() {
@@ -85,7 +86,7 @@ pub(super) fn call_tool<R: TaskRepositoryTrait>(
                 Ok(input) => input,
                 Err(error) => return tool_input_error_response(id, error),
             };
-            call_defer_task(repository, id, input)
+            call_defer_task(repository, id, input, availability)
         }
         Some("defer_routine_task") => {
             let input = match decode_input::<DeferRoutineTaskInput>(&params["arguments"]) {
@@ -264,21 +265,38 @@ fn call_defer_task<R: TaskRepositoryTrait>(
     repository: &mut R,
     id: Value,
     input: DeferTaskInput,
+    availability: &DeferAvailability,
 ) -> Value {
-    let (task_id, pending_until) = input.into_parts();
+    let (task_id, target) = input.into_parts();
 
-    match defer_task_use_case(repository, task_id, pending_until) {
-        Ok(()) => {}
-        Err(ApplicationError::TaskNotFound(task_id)) => {
-            return task_not_found_response(id, task_id, Some("task_id"))
+    let result = match target {
+        DeferTaskTarget::DateTime(pending_until) => {
+            defer_task_use_case(repository, task_id, pending_until).map(|()| None)
         }
-        Err(ApplicationError::InvalidInput { field, reason }) => {
-            return invalid_input_response(id, field, reason)
+        DeferTaskTarget::Date(date) => {
+            let mut free_time_manager = match availability.load() {
+                Ok(manager) => manager,
+                Err(message) => return defer_configuration_error_response(id, &message),
+            };
+            defer_task_on_date(
+                repository,
+                task_id,
+                date,
+                &mut free_time_manager,
+                availability.end_of_day_offset_minutes,
+            )
+            .map(Some)
         }
-        Err(error) => return internal_error_response(id, &error.to_string()),
+    };
+    match result {
+        Ok(Some(pending_until)) => tool_result_response(
+            id,
+            json!({"task_id": task_id.to_string(), "pending_until": pending_until.to_rfc3339()}),
+            false,
+        ),
+        Ok(None) => tool_result_response(id, json!({"task_id": task_id.to_string()}), false),
+        Err(error) => defer_application_error_response(id, error),
     }
-
-    tool_result_response(id, json!({"task_id": task_id.to_string()}), false)
 }
 
 fn call_defer_routine_task<R: TaskRepositoryTrait>(
@@ -300,6 +318,30 @@ fn call_defer_routine_task<R: TaskRepositoryTrait>(
     }
 
     tool_result_response(id, json!({"task_id": task_id.to_string()}), false)
+}
+
+fn defer_application_error_response(id: Value, error: ApplicationError) -> Value {
+    match error {
+        ApplicationError::TaskNotFound(task_id) => {
+            task_not_found_response(id, task_id, Some("task_id"))
+        }
+        ApplicationError::InvalidInput { field, reason } => {
+            invalid_input_response(id, field, reason)
+        }
+        error => internal_error_response(id, &error.to_string()),
+    }
+}
+
+fn defer_configuration_error_response(id: Value, message: &str) -> Value {
+    tool_result_response(
+        id,
+        json!({"error": {
+            "code": "configuration_error",
+            "field": "busy_time_slots_yaml_path",
+            "message": message
+        }}),
+        true,
+    )
 }
 
 fn call_complete_task<R: TaskRepositoryTrait>(

@@ -1118,6 +1118,24 @@ fn find_defer_timeは表示日と現在日の遅い方の翌日から探す() {
 }
 
 #[test]
+fn 日付指定の当日延期は保存精度でも操作時刻より前にならない() {
+    let now = fixed_now() + Duration::milliseconds(500);
+    let task = crate::test_support::new_task_handle_at("date defer target", now).unwrap();
+    let task_id = task.get_id().unwrap();
+    let mut repository = TestTaskRepository::new(vec![task.clone()], now);
+    let pending_until = defer_task_on_date(
+        &mut repository,
+        task_id,
+        now.date_naive(),
+        &mut TestFreeTimeManager::new(24 * 60),
+        DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+    )
+    .unwrap();
+    assert_eq!(pending_until, fixed_now() + Duration::seconds(1));
+    assert_eq!(task.get_pending_until().unwrap(), pending_until);
+}
+
+#[test]
 fn plan_defer_taskは期限余裕とルーチン性でmodeを分類する() {
     let normal = crate::test_support::new_task_handle("期限内").unwrap();
     normal

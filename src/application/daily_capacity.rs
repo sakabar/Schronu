@@ -276,16 +276,22 @@ pub(crate) fn find_first_defer_time(
     free_time_manager: &mut dyn FreeTimeManagerTrait,
     end_of_day_offset_minutes: i64,
 ) -> Result<Option<DateTime<Local>>, ApplicationError> {
-    let mut start = try_logical_date_start(try_logical_date(start_from)?)?;
-    // Check the whole minute containing start_from before using the exact time.
-    let elapsed_in_first_minute = Duration::seconds(i64::from(start_from.second()))
-        + Duration::nanoseconds(i64::from(start_from.nanosecond()));
-    let first_minute = start_from
-        .checked_sub_signed(elapsed_in_first_minute)
-        .ok_or(ApplicationError::LogicalDateOutOfRange {
-            operation: "defer_search_start",
-            datetime: start_from,
-        })?;
+    find_first_defer_time_from_date(
+        try_logical_date(start_from)?,
+        start_from,
+        free_time_manager,
+        end_of_day_offset_minutes,
+    )
+}
+
+pub(crate) fn find_first_defer_time_from_date(
+    first_date: NaiveDate,
+    start_from: DateTime<Local>,
+    free_time_manager: &mut dyn FreeTimeManagerTrait,
+    end_of_day_offset_minutes: i64,
+) -> Result<Option<DateTime<Local>>, ApplicationError> {
+    let mut start = try_logical_date_start(first_date)?;
+    let first_minute = defer_minute_start(start_from, "defer_search_start")?;
 
     for _ in 0..DAYS_PER_WEEK {
         let next_start = try_next_logical_date_start(start)?;
@@ -299,6 +305,20 @@ pub(crate) fn find_first_defer_time(
         start = next_start;
     }
     Ok(None)
+}
+
+fn defer_minute_start(
+    datetime: DateTime<Local>,
+    operation: &'static str,
+) -> Result<DateTime<Local>, ApplicationError> {
+    let elapsed = Duration::seconds(i64::from(datetime.second()))
+        + Duration::nanoseconds(i64::from(datetime.nanosecond()));
+    datetime
+        .checked_sub_signed(elapsed)
+        .ok_or(ApplicationError::LogicalDateOutOfRange {
+            operation,
+            datetime,
+        })
 }
 
 #[cfg(test)]
