@@ -546,12 +546,7 @@ fn bootstrap後は保存日付を再取得し成功時だけ一覧をatomic置�
         task_display_kind: crate::TaskDisplayKind::NonRepetitive,
         deadline_display_kind: crate::DeadlineDisplayKind::None,
         is_leaf: true,
-        defer_plan: Some(crate::DeferPlan {
-            mode: crate::DeferMode::Normal,
-            requested_pending_until_epoch_ms: 1_789_386_400_000,
-            effective_pending_until_epoch_ms: None,
-            repetition_interval_days: None,
-        }),
+        defer_plan: None,
     };
     orchestrator.apply_response(
         &storage,
@@ -573,13 +568,14 @@ fn bootstrap後は保存日付を再取得し成功時だけ一覧をatomic置�
         std::slice::from_ref(&refreshed_row)
     );
     assert!(orchestrator.state().unwrap().has_scheduled_list());
+    let warnings = orchestrator.state().unwrap().all_storage_warnings();
+    assert!(warnings.is_empty(), "{warnings:?}");
     assert!(!orchestrator.background_refreshing());
     assert!(!orchestrator.server_actions_blocked());
-    let stored = load_view_state(&storage).into_state().unwrap();
-    let Some(StoredActiveList::Scheduled { rows, .. }) = stored.list else {
-        panic!("scheduled list expected");
-    };
-    assert_eq!(rows, [refreshed_row]);
+
+    let mut restored = ComponentOrchestrator::new();
+    restored.mount(&storage, 1_789_300_100_000);
+    assert_eq!(restored.state().unwrap().scheduled_rows(), [refreshed_row]);
 }
 
 #[test]
