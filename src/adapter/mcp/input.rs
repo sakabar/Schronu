@@ -522,7 +522,7 @@ pub(super) enum DeferTaskTarget {
     Date(NaiveDate),
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize)]
 #[serde(try_from = "DeferTaskInputFields")]
 pub(super) struct DeferTaskInput {
     task_id: Uuid,
@@ -541,6 +541,16 @@ struct DeferTaskInputFields {
     /// The logical date to begin searching for the first available time, in YYYY-MM-DD format. Uses server-local time and searches up to seven logical days, including this date.
     #[serde(default, deserialize_with = "deserialize_defer_date")]
     pending_until_date: OptionalValue<IsoDate>,
+}
+
+impl JsonSchema for DeferTaskInput {
+    fn schema_name() -> Cow<'static, str> {
+        DeferTaskInputFields::schema_name()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        DeferTaskInputFields::json_schema(generator)
+    }
 }
 
 fn deserialize_defer_date<'de, D>(deserializer: D) -> Result<OptionalValue<IsoDate>, D::Error>
