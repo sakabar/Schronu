@@ -1292,10 +1292,12 @@ fn execute_defer_task_planは余裕不足のルーチンを次周期へ送る() 
         Some(original_deadline + Duration::days(7))
     );
     assert_eq!(task.get_orig_status().unwrap(), Status::Pending);
+    let start_time = task.get_start_time().unwrap();
     assert_eq!(
         task.get_pending_until().unwrap(),
-        task.get_start_time().unwrap()
+        try_logical_date_start(try_logical_date(start_time).unwrap()).unwrap()
     );
+    assert_eq!(task.first_available_time().unwrap(), start_time);
 }
 
 fn routine_task_for_defer_policy(

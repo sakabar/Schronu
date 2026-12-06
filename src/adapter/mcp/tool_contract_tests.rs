@@ -1926,7 +1926,7 @@ fn defer_routine_task_次周期へ延期して1回saveする() {
     assert_eq!(child_observer.get_orig_status().unwrap(), Status::Pending);
     assert_eq!(
         child_observer.get_pending_until().unwrap(),
-        start + Duration::days(7)
+        Local.with_ymd_and_hms(2026, 8, 17, 6, 0, 0).unwrap()
     );
 }
 

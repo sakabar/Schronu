@@ -962,7 +962,7 @@ SpreadsheetのA-S列は[spreadsheet_columns.tsv](spreadsheet_columns.tsv)を正�
 
 繰り返しの開始時刻と締切時刻は、対象論理日に割り当てます。`repetition_start_time: "01:00:00"`、`repetition_deadline_time: "05:00:00"`なら、9/21分は9/22の01:00に開始可能、05:00が締切です (`days_in_advance: 0`)。`days_in_advance`は開始日だけを前倒しします。完了後の次回生成と予定の予測はこの割り当てを共有します。保存済みの各回は読み込み時に元の日時を保持します。
 
-`W`、MCPの`defer_routine_task`、Webの次周期延期は、開始と締切の論理日を反復間隔ぶん進め、親のテンプレート時刻を適用します。移動後の開始から`移動後の締切 - 見積時間 - 5分`までの最初の空きを、開始時刻とは別に`pending_until`へ保存します。日次終端後も候補に含めます。空きがなければ移動を見送ります。締切が迫ると実効statusは早めにTodoに戻る場合があります。
+`W`、MCPの`defer_routine_task`、Webの次周期延期は、開始と締切の論理日を反復間隔ぶん進め、親のテンプレート時刻を適用します。移動後の開始時刻が空いていれば、その論理日の06:00から開始時刻までの最初の空きを`pending_until`へ保存します。例えば、固定予定が07:55まで続き、開始が08:00なら、`pending_until`は07:55、`start_time`は08:00です。開始が固定予定中なら、開始以降で`移動後の締切 - 見積時間 - 5分`までの最初の空きを保存します。日次終端後も候補に含め、開始から締切上限までに空きがなければ移動を見送ります。締切が迫ると実効statusは早めにTodoに戻る場合があります。
 
 旧dataに`fixed_start`がない場合だけ、`deadline_time == start_time + estimated_work_seconds`と完全一致するタスクを従来の予定としてfixed扱いします。明示的な`fixed_start: false`は推定で上書きしません。
 

@@ -4286,7 +4286,10 @@ fn test_execute_defer_routine_親の反復間隔と任意deadline時刻で延期
             Some(expected_deadline)
         );
         assert_eq!(child.get_start_time().unwrap(), expected_start);
-        assert_eq!(child.get_pending_until().unwrap(), expected_start);
+        assert_eq!(
+            child.get_pending_until().unwrap(),
+            try_logical_date_start(expected_start.date_naive()).unwrap()
+        );
         assert_eq!(child.get_orig_status().unwrap(), Status::Pending);
         assert_eq!(focused_task_id_opt, None);
     }
@@ -4300,13 +4303,18 @@ fn interactive_routine_deferは手動延期で次周期の空きを使う() {
     let next_start = Local.with_ymd_and_hms(2026, 8, 20, 7, 0, 0).unwrap();
     let next_deadline = Local.with_ymd_and_hms(2026, 8, 20, 10, 0, 0).unwrap();
     let first_open = Local.with_ymd_and_hms(2026, 8, 20, 8, 0, 0).unwrap();
+    let open_before_start = Local.with_ymd_and_hms(2026, 8, 20, 6, 55, 0).unwrap();
 
-    for (command, busy_minutes, expected) in [
-        ("W", 60, Some((first_open, Status::Pending))),
-        ("W", 180, None),
-        ("清", 180, Some((start, Status::Todo))),
+    for (command, busy_slots, expected) in [
+        ("W", [("07:00", 60)], Some((first_open, Status::Pending))),
+        (
+            "W",
+            [("06:00", 55)],
+            Some((open_before_start, Status::Pending)),
+        ),
+        ("W", [("07:00", 180)], None),
+        ("清", [("07:00", 180)], Some((start, Status::Todo))),
     ] {
-        let busy_slots = [("07:00", busy_minutes)];
         let directory = TestStorageDir::new();
         std::fs::create_dir_all(&directory.path).unwrap();
         let busy_time_slots_path = directory.path.join("busy_time_slots.yaml");
@@ -4377,6 +4385,10 @@ fn interactive_routine_deferは手動延期で次周期の空きを使う() {
             assert_eq!(task.get_deadline_time_opt().unwrap(), Some(next_deadline));
             assert_eq!(task.get_pending_until().unwrap(), expected_pending_until);
             assert_eq!(task.get_orig_status().unwrap(), expected_status);
+            assert_eq!(
+                task.first_available_time().unwrap(),
+                next_start.max(expected_pending_until)
+            );
             assert!(!output.contains("[Error]"), "{output}");
         } else {
             assert_eq!(reloaded.repository_revision(), Some(revision_before));

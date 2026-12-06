@@ -29,11 +29,15 @@ fn new_test_task_handle(name: &str) -> TaskHandle {
     TaskHandle::with_identity(name, id, now).unwrap()
 }
 
-fn seed_routine_task(storage_directory: &Path) -> (String, DateTime<Local>, DateTime<Local>) {
+fn seed_routine_task(
+    storage_directory: &Path,
+    start_hour: u32,
+    deadline_hour: u32,
+) -> (String, DateTime<Local>, DateTime<Local>) {
     let now = Local::now().with_nanosecond(0).unwrap();
     let start_date = now.date_naive().pred_opt().unwrap();
-    let start = local_time(start_date, 1, 0);
-    let deadline = local_time(start_date, 5, 0);
+    let start = local_time(start_date, start_hour, 0);
+    let deadline = local_time(start_date, deadline_hour, 0);
     let parent_id = Uuid::new_v4();
     let parent = TaskHandle::with_identity("stdio routine parent", parent_id, now).unwrap();
     parent.set_repetition_interval_days_opt(Some(7)).unwrap();
@@ -1004,7 +1008,7 @@ fn mcp_stdio_10個のtoolをfilesystem上のrepositoryで実行し再起動後�
     );
     assert_eq!(reloaded_child["project_category"], "recovery");
 
-    let (routine_task_id, _, _) = seed_routine_task(storage.path());
+    let (routine_task_id, _, _) = seed_routine_task(storage.path(), 1, 5);
     let routine_deferred = call_tool_with_config(
         &storage,
         "defer-routine",
@@ -1047,7 +1051,7 @@ fn mcp_stdio_10個のtoolをfilesystem上のrepositoryで実行し再起動後�
 #[test]
 fn mcp_stdio_defer_routine_taskは再起動後も延期日時を保持する() {
     let storage = TestStorageDirectory::new();
-    let (task_id, deadline, start) = seed_routine_task(storage.path());
+    let (task_id, deadline, start) = seed_routine_task(storage.path(), 1, 5);
     storage.write_busy_time_slots(|_| {
         "\n      - start_time: '01:00'\n        duration_minutes: 240\n        name: recurring slot\n"
     });
@@ -1103,6 +1107,44 @@ fn mcp_stdio_defer_routine_taskは再起動後も延期日時を保持する() {
         chrono::DateTime::parse_from_rfc3339(reloaded["pending_until"].as_str().unwrap()).unwrap(),
         local_time(next_date, 2, 0)
     );
+}
+
+#[test]
+fn mcp_stdio_defer_routine_taskは開始前の空きをpendingに保存する() {
+    let storage = TestStorageDirectory::new();
+    let (task_id, _, start) = seed_routine_task(storage.path(), 8, 10);
+    storage.write_busy_time_slots(|_| {
+        "\n      - start_time: '06:00'\n        duration_minutes: 115\n        name: recurring slot\n"
+    });
+
+    let deferred = call_tool_with_config(
+        &storage,
+        "defer-routine-before-start",
+        "defer_routine_task",
+        json!({"task_id": task_id}),
+    );
+    assert_eq!(deferred["result"]["isError"], false);
+
+    let reloaded = call_tool(
+        storage.path(),
+        "routine-reloaded",
+        "get_task",
+        Some(json!({"task_id": task_id})),
+    );
+    let task = &reloaded["result"]["structuredContent"]["task"];
+    let next_date = start.date_naive().checked_add_days(Days::new(7)).unwrap();
+    assert_eq!(task["original_status"], "pending");
+    for (field, expected) in [
+        ("start_time", local_time(next_date, 8, 0)),
+        ("deadline_time", local_time(next_date, 10, 0)),
+        ("pending_until", local_time(next_date, 7, 55)),
+    ] {
+        assert_eq!(
+            DateTime::parse_from_rfc3339(task[field].as_str().unwrap()).unwrap(),
+            expected,
+            "{field}"
+        );
+    }
 }
 
 #[test]
@@ -1198,7 +1240,7 @@ fn mcp_stdio_deferの固定予定設定エラーは日付と次周期だけで�
         .checked_add_days(Days::new(2))
         .unwrap();
     let task_id = seed_defer_task(storage.path(), None);
-    let (routine_id, _, _) = seed_routine_task(storage.path());
+    let (routine_id, _, _) = seed_routine_task(storage.path(), 1, 5);
     let before = persistent_storage_bytes(storage.path());
     let busy_path = storage.busy_time_slots_path();
     fs::remove_file(&busy_path).unwrap();
