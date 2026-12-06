@@ -153,7 +153,7 @@ ScheduledTaskRow {
 
 `CopyTaskIdProvider`は画面全体で共有するcopy処理と通知を提供する。click handlerからClipboard APIの`writeText`を開始し、渡す文字列は実taskの`task_id`だけとする。成功時は「タスクIDをコピーしました」を1,500ms、API未対応・権限拒否などの失敗時は「タスクIDをコピーできませんでした」を4,000ms表示する。通知は画面下部の固定位置に置き、pointer eventやfocusを奪わず、layoutを動かさず、`role="status"`のpolite live regionで読み上げる。各操作に世代を付け、古い完了応答や消去timerが最新の通知を上書きしない。代替copy方式やmodalは追加しない。
 
-実task行は`Actual`、`task_id: Some`、`defer_plan: Some`を持つ。繰り返し予測行は`Projected`、`task_id: None`、`defer_plan: None`とし、`occurrence_key`は繰り返し元UUIDと基準deadline epoch millisecondsから安定生成する。
+実task行は`Actual`と`task_id: Some`を持つ。先送り先の空きがあれば`defer_plan: Some`、なければ`None`とする。繰り返し予測行は`Projected`、`task_id: None`、`defer_plan: None`とし、`occurrence_key`は繰り返し元UUIDと基準deadline epoch millisecondsから安定生成する。
 
 繰り返し予測は28日窓内にある同じ繰り返し元の全実体回を起点に展開する。正確なdeadlineが実体回または別起点の予測回と一致する場合は重複生成せず、実体回を優先する。
 
@@ -331,7 +331,7 @@ cardの`future_pending_date_label`はbrowserの現在時刻と保存した`start
 
 画面復元状態は別key `schronu_web.view_state.v1`へversion 3として保存する。最後に成功した`ServerSnapshot`、`ListMode`、logical dateと全rowを`Scheduled`または`Completed`でtaggedにしたactive一覧、選択tab、予定・全件・完了共通の検索文字列、日付入力文字列を1 objectとしてatomicに置換し、空一覧も有効値とする。行のキャッシュがない場合は任意の `selected_logical_date` で選択日を保存する。version 2は`Scheduled`として読み、次回保存でversion 3へ移行する。保存済みの選択tab名が現行のtabに存在しない場合は`Session`へ復元し、他の保存値を維持する。tab名が文字列でない場合は不正な画面状態として扱う。version 1、JSON破損、未知version、不正snapshot・row、read/write失敗は元valueを変更せず画面状態全体を復元しない。warningを表示して通常のbootstrapと一覧取得を行い、`work_sessions`、mutation safety、持ち歩きロックの保存やserver mutationはwrite-blockしない。「全て」の選択、`AllTaskRow`、取得状態、cursorは保存せず、reload時は未取得とする。通信中state、error、確認dialogも保存しない。
 
-version 2の旧`ScheduledTaskRow`に`occurrence`がない場合は`LegacyActual`として復元し、既存`task.task_id`と`defer_plan`をactual行の契約として検証する。新しい予測行は`Projected`、`task_id: None`、`defer_plan: None`の組だけをvalidとする。`occurrence_key`は`<source UUID>:<deadline epoch milliseconds>`のcanonical形式とし、source UUID、keyのUUID、行の`source_task_id`を一致させ、deadlineが有効なepoch millisecondsかつ行の`deadline_epoch_ms`と一致しなければview state全体を復元しない。
+`Actual`では`occurrence`と`task.task_id`のUUIDが一致することを検証し、`defer_plan`は値がある場合に検証する。version 2の旧`ScheduledTaskRow`に`occurrence`がない場合は`LegacyActual`として復元し、既存`task.task_id`と`defer_plan`の両方を必須として検証する。新しい予測行は`Projected`、`task_id: None`、`defer_plan: None`の組だけをvalidとする。`occurrence_key`は`<source UUID>:<deadline epoch milliseconds>`のcanonical形式とし、source UUID、keyのUUID、行の`source_task_id`を一致させ、deadlineが有効なepoch millisecondsかつ行の`deadline_epoch_ms`と一致しなければview state全体を復元しない。
 
 ```json
 {

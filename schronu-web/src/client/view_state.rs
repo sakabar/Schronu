@@ -256,7 +256,6 @@ fn valid_occurrence(row: &ScheduledTaskRow) -> bool {
         ScheduleOccurrence::Actual { task_id } => {
             row.task.task_id.as_deref() == Some(task_id.as_str())
                 && Uuid::parse_str(task_id).is_ok()
-                && row.defer_plan.is_some()
         }
         ScheduleOccurrence::Projected {
             occurrence_key: _,

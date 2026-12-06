@@ -18,7 +18,7 @@ use super::view_test_support::{
 };
 use crate::client::date_input::DateInputState;
 use crate::client::state::{ActiveTab, ClientEffect, ServerFailure};
-use crate::client::view_state::{load_view_state, store_view_state, StoredActiveList, ViewState};
+use crate::client::view_state::{store_view_state, StoredActiveList, ViewState};
 use crate::client::work_sessions::{KeyValueStorage, StorageError};
 use crate::{
     web_error_codes, BandDay, BandDurations, CompletedTaskRow, CreateTaskResult, LoadData, RecordSessionResult,
