@@ -1,8 +1,8 @@
 use super::{
     common_input_contract, decode_input, generated_input_schema, BreakdownTaskInput,
-    CompleteTaskInput, CreateTaskInput, DeferRoutineTaskInput, DeferTaskInput, GetFocusInput,
-    GetScheduleInput, GetTaskInput, ListTasksInput, NonNegativeI64, NullablePatch, OptionalValue,
-    ProjectCategoryValue, Rfc3339DateTime, ToolInputError, UpdateTaskInput,
+    CompleteTaskInput, CreateTaskInput, DeferRoutineTaskInput, DeferTaskInput, DeferTaskTarget,
+    GetFocusInput, GetScheduleInput, GetTaskInput, ListTasksInput, NonNegativeI64, NullablePatch,
+    OptionalValue, ProjectCategoryValue, Rfc3339DateTime, ToolInputError, UpdateTaskInput,
 };
 use crate::application::task_use_case::ApplicationError;
 use chrono::{DateTime, FixedOffset, Local, NaiveDate};
@@ -321,8 +321,20 @@ fn state_change_input_payload_and_patch_values_are_preserved() {
         "pending_until": "2026-08-20T10:00:00+09:00"
     }))
     .unwrap_or_else(|_| panic!("defer payload must decode"));
-    assert_eq!(defer.task_id.0.to_string(), task_id);
-    assert_eq!(defer.pending_until.0, expected_pending_until);
+    let (actual_task_id, target) = defer.into_parts();
+    assert_eq!(actual_task_id.to_string(), task_id);
+    assert!(matches!(target, DeferTaskTarget::DateTime(value) if value == expected_pending_until));
+
+    let defer = decode_input::<DeferTaskInput>(&json!({
+        "task_id": task_id,
+        "pending_until_date": "2026-08-20"
+    }))
+    .unwrap_or_else(|_| panic!("date-only defer payload must decode"));
+    let (actual_task_id, target) = defer.into_parts();
+    assert_eq!(actual_task_id.to_string(), task_id);
+    assert!(
+        matches!(target, DeferTaskTarget::Date(value) if value == NaiveDate::from_ymd_opt(2026, 8, 20).unwrap())
+    );
 
     let complete = decode_input::<CompleteTaskInput>(&json!({"task_id": task_id}))
         .unwrap_or_else(|_| panic!("required complete input must decode"));
@@ -398,6 +410,10 @@ fn defer_task_input_cases() -> Vec<ContractCase> {
             "required defer fields",
             json!({"task_id": task_id, "pending_until": pending_until}),
         ),
+        valid_case(
+            "date-only defer fields",
+            json!({"task_id": task_id, "pending_until_date": "2026-08-19"}),
+        ),
         schema_case(
             "missing defer task id",
             json!({"pending_until": pending_until}),
@@ -407,8 +423,32 @@ fn defer_task_input_cases() -> Vec<ContractCase> {
         schema_case(
             "missing pending until",
             json!({"task_id": task_id}),
-            "pending_until",
-            "field is required",
+            "arguments",
+            "provide exactly one of pending_until or pending_until_date",
+        ),
+        schema_case(
+            "both defer targets",
+            json!({"task_id": task_id, "pending_until": pending_until, "pending_until_date": "2026-08-19"}),
+            "arguments",
+            "provide exactly one of pending_until or pending_until_date",
+        ),
+        schema_case(
+            "pending until date is null",
+            json!({"task_id": task_id, "pending_until_date": null}),
+            "pending_until_date",
+            "must be a YYYY-MM-DD date string",
+        ),
+        semantic_case(
+            "pending until date is invalid",
+            json!({"task_id": task_id, "pending_until_date": "2026-02-30"}),
+            "pending_until_date",
+            "must be a valid calendar date in YYYY-MM-DD format",
+        ),
+        semantic_case(
+            "pending until date must use two-digit month and day",
+            json!({"task_id": task_id, "pending_until_date": "2026-8-9"}),
+            "pending_until_date",
+            "must be a valid calendar date in YYYY-MM-DD format",
         ),
         schema_case(
             "defer task id has wrong type",

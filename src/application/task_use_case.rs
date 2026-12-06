@@ -1,5 +1,6 @@
 use crate::application::daily_capacity::{
-    find_first_defer_time, try_logical_date, try_logical_date_and_time, try_logical_date_start,
+    find_first_defer_time, find_first_defer_time_from_date, find_first_free_defer_time_through,
+    try_logical_date, try_logical_date_and_time, try_logical_date_start,
 };
 use crate::application::interface::{
     FreeTimeManagerTrait, ProjectRegistrationError, TaskRepositoryTrait,
@@ -620,11 +621,65 @@ pub fn defer_task(
     pending_until: DateTime<Local>,
 ) -> Result<(), ApplicationError> {
     let task = find_task(repository, task_id)?;
+    pend_task_until(&task, pending_until)
+}
+
+fn pend_task_until(
+    task: &TaskHandle,
+    pending_until: DateTime<Local>,
+) -> Result<(), ApplicationError> {
     task.set_pending_until(pending_until)
         .map_err(ApplicationError::TaskTree)?;
     task.set_orig_status(Status::Pending)
         .map_err(ApplicationError::TaskTree)?;
     Ok(())
+}
+
+pub(crate) fn defer_task_on_date(
+    repository: &mut dyn TaskRepositoryTrait,
+    task_id: Uuid,
+    date: NaiveDate,
+    free_time_manager: &mut dyn FreeTimeManagerTrait,
+    end_of_day_offset_minutes: i64,
+) -> Result<DateTime<Local>, ApplicationError> {
+    let task = find_task(repository, task_id)?;
+    let now = repository.get_last_synced_time();
+    if date < try_logical_date(now)? {
+        return Err(ApplicationError::InvalidInput {
+            field: "pending_until_date",
+            reason: "must not be before the current logical date",
+        });
+    }
+    let mut start = try_logical_date_start(date)?.max(now);
+    let subsecond = start.timestamp_subsec_nanos();
+    if subsecond != 0 {
+        // Pending times are stored at second precision. Keep the saved time at or after now.
+        start = start
+            .checked_add_signed(Duration::nanoseconds(1_000_000_000 - i64::from(subsecond)))
+            .ok_or(ApplicationError::LogicalDateOutOfRange {
+                operation: "defer_date_search_start",
+                datetime: start,
+            })?;
+    }
+    let pending_until =
+        find_first_defer_time_from_date(date, start, free_time_manager, end_of_day_offset_minutes)?
+            .ok_or(ApplicationError::InvalidInput {
+                field: "pending_until_date",
+                reason: "no free time in the seven logical dates starting on the specified date",
+            })?;
+    let deadline_limit = task
+        .get_deadline_time_opt()
+        .map_err(ApplicationError::TaskTree)?
+        .map(|deadline| deadline_pending_limit(&task, task_id, deadline))
+        .transpose()?;
+    if deadline_limit.is_some_and(|limit| pending_until > limit) {
+        return Err(ApplicationError::InvalidInput {
+            field: "pending_until_date",
+            reason: "the first free time is after the deadline-based pending limit",
+        });
+    }
+    pend_task_until(&task, pending_until)?;
+    task.get_pending_until().map_err(ApplicationError::TaskTree)
 }
 
 pub(crate) fn find_defer_time_for_selected_date(
@@ -649,8 +704,37 @@ pub(crate) fn plan_defer_task(
     repository: &dyn TaskRepositoryTrait,
     task_id: Uuid,
     requested_pending_until: DateTime<Local>,
-) -> Result<DeferTaskPlan, ApplicationError> {
+    free_time_manager: &mut dyn FreeTimeManagerTrait,
+) -> Result<Option<DeferTaskPlan>, ApplicationError> {
+    Ok(prepare_defer_task(
+        repository,
+        task_id,
+        requested_pending_until,
+        free_time_manager,
+    )?
+    .map(|(plan, _)| plan))
+}
+
+fn prepare_defer_task(
+    repository: &dyn TaskRepositoryTrait,
+    task_id: Uuid,
+    requested_pending_until: DateTime<Local>,
+    free_time_manager: &mut dyn FreeTimeManagerTrait,
+) -> Result<Option<(DeferTaskPlan, Option<PreparedRoutineDefer>)>, ApplicationError> {
     let task = find_task(repository, task_id)?;
+    let plan = classify_defer_task(&task, task_id, requested_pending_until)?;
+    if plan.mode == DeferMode::RoutinePeriod {
+        return Ok(prepare_routine_defer(&task, task_id, free_time_manager)?
+            .map(|routine| (plan, Some(routine))));
+    }
+    Ok(Some((plan, None)))
+}
+
+fn classify_defer_task(
+    task: &TaskHandle,
+    task_id: Uuid,
+    requested_pending_until: DateTime<Local>,
+) -> Result<DeferTaskPlan, ApplicationError> {
     let deadline = task
         .get_deadline_time_opt()
         .map_err(ApplicationError::TaskTree)?;
@@ -673,18 +757,7 @@ pub(crate) fn plan_defer_task(
             repetition_interval_days: None,
         });
     };
-    let estimated_work_seconds = task
-        .get_estimated_work_seconds()
-        .map_err(ApplicationError::TaskTree)?;
-    let deadline_limit = LogicalDateTimePolicy::new(DEFAULT_END_OF_DAY_OFFSET_MINUTES)
-        .try_deadline_pending_limit(deadline, estimated_work_seconds)
-        .map_err(|source| {
-            ApplicationError::TaskTree(TaskTreeError::DeadlineCalculation {
-                task_id,
-                field: "estimated_work_seconds",
-                source,
-            })
-        })?;
+    let deadline_limit = deadline_pending_limit(task, task_id, deadline)?;
     if requested_pending_until <= deadline_limit {
         return Ok(DeferTaskPlan {
             mode: DeferMode::Normal,
@@ -714,12 +787,16 @@ pub(crate) fn execute_defer_task_plan(
     task_id: Uuid,
     requested_pending_until: Option<DateTime<Local>>,
     expected_plan: &DeferTaskPlan,
+    free_time_manager: &mut dyn FreeTimeManagerTrait,
 ) -> Result<(), ApplicationError> {
     let plan = requested_pending_until
-        .map(|pending_until| plan_defer_task(repository, task_id, pending_until))
-        .transpose()?;
-    let actual = plan.as_ref().map(|plan| plan.mode);
-    let Some(plan) = plan.filter(|plan| plan == expected_plan) else {
+        .map(|pending_until| {
+            prepare_defer_task(repository, task_id, pending_until, free_time_manager)
+        })
+        .transpose()?
+        .flatten();
+    let actual = plan.as_ref().map(|(plan, _)| plan.mode);
+    let Some((plan, routine)) = plan.filter(|(plan, _)| plan == expected_plan) else {
         return Err(ApplicationError::DeferPlanChanged {
             expected: expected_plan.mode,
             actual,
@@ -733,8 +810,30 @@ pub(crate) fn execute_defer_task_plan(
             plan.effective_pending_until
                 .expect("deadline-limited plans always have an effective pending time"),
         ),
-        DeferMode::RoutinePeriod => defer_routine_task(repository, task_id),
+        DeferMode::RoutinePeriod => apply_routine_defer(
+            &find_task(repository, task_id)?,
+            routine.expect("routine period plans always have a prepared routine defer"),
+        ),
     }
+}
+
+fn deadline_pending_limit(
+    task: &TaskHandle,
+    task_id: Uuid,
+    deadline: DateTime<Local>,
+) -> Result<DateTime<Local>, ApplicationError> {
+    let estimated_work_seconds = task
+        .get_estimated_work_seconds()
+        .map_err(ApplicationError::TaskTree)?;
+    LogicalDateTimePolicy::new(DEFAULT_END_OF_DAY_OFFSET_MINUTES)
+        .try_deadline_pending_limit(deadline, estimated_work_seconds)
+        .map_err(|source| {
+            ApplicationError::TaskTree(TaskTreeError::DeadlineCalculation {
+                task_id,
+                field: "estimated_work_seconds",
+                source,
+            })
+        })
 }
 
 pub fn defer_task_by_policy(
@@ -839,6 +938,67 @@ pub fn defer_routine_task(
     task_id: Uuid,
 ) -> Result<(), ApplicationError> {
     let task = find_task(repository, task_id)?;
+    let period = next_routine_period(&task)?;
+    task.reschedule_routine_occurrence(period.deadline, period.start, None)
+        .map_err(ApplicationError::TaskTree)
+}
+
+pub(crate) fn defer_routine_task_at_first_available(
+    repository: &mut dyn TaskRepositoryTrait,
+    task_id: Uuid,
+    free_time_manager: &mut dyn FreeTimeManagerTrait,
+) -> Result<(), ApplicationError> {
+    let task = find_task(repository, task_id)?;
+    let routine =
+        prepare_routine_defer(&task, task_id, free_time_manager)?
+            .ok_or(ApplicationError::InvalidInput {
+            field: "busy_time_slot",
+            reason:
+                "no free time between the next routine start and its deadline-based pending limit",
+        })?;
+    apply_routine_defer(&task, routine)
+}
+
+struct RoutinePeriod {
+    deadline: DateTime<Local>,
+    start: DateTime<Local>,
+}
+
+struct PreparedRoutineDefer {
+    period: RoutinePeriod,
+    pending_until: DateTime<Local>,
+}
+
+fn prepare_routine_defer(
+    task: &TaskHandle,
+    task_id: Uuid,
+    free_time_manager: &mut dyn FreeTimeManagerTrait,
+) -> Result<Option<PreparedRoutineDefer>, ApplicationError> {
+    let period = next_routine_period(task)?;
+    let limit = deadline_pending_limit(task, task_id, period.deadline)?;
+    Ok(
+        find_first_free_defer_time_through(period.start, limit, free_time_manager)?.map(
+            |pending_until| PreparedRoutineDefer {
+                period,
+                pending_until,
+            },
+        ),
+    )
+}
+
+fn apply_routine_defer(
+    task: &TaskHandle,
+    routine: PreparedRoutineDefer,
+) -> Result<(), ApplicationError> {
+    task.reschedule_routine_occurrence(
+        routine.period.deadline,
+        routine.period.start,
+        Some(routine.pending_until),
+    )
+    .map_err(ApplicationError::TaskTree)
+}
+
+fn next_routine_period(task: &TaskHandle) -> Result<RoutinePeriod, ApplicationError> {
     let orig_deadline_time = task
         .get_deadline_time_opt()
         .map_err(ApplicationError::TaskTree)?
@@ -888,13 +1048,10 @@ pub fn defer_routine_task(
         "defer_routine_start",
     )?;
 
-    task.replace_deadline_time(new_deadline_time)
-        .map_err(ApplicationError::TaskTree)?;
-    task.set_orig_status(Status::Todo)
-        .map_err(ApplicationError::TaskTree)?;
-    task.set_start_time(new_start_time)
-        .map_err(ApplicationError::TaskTree)?;
-    Ok(())
+    Ok(RoutinePeriod {
+        deadline: new_deadline_time,
+        start: new_start_time,
+    })
 }
 
 pub fn complete_task(

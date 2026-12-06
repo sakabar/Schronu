@@ -172,8 +172,14 @@ impl Default for SchronuConfig {
 }
 
 pub fn load_schronu_config(configured_path: Option<OsString>) -> Result<SchronuConfig, String> {
+    load_schronu_config_with_busy_time_slot_source(configured_path).map(|(config, _)| config)
+}
+
+pub(crate) fn load_schronu_config_with_busy_time_slot_source(
+    configured_path: Option<OsString>,
+) -> Result<(SchronuConfig, bool), String> {
     let Some(path) = configured_path else {
-        return Ok(SchronuConfig::default());
+        return Ok((SchronuConfig::default(), false));
     };
     let path = PathBuf::from(path);
     let path_text = path
@@ -184,7 +190,10 @@ pub fn load_schronu_config(configured_path: Option<OsString>) -> Result<SchronuC
     parse_schronu_config(&contents, path.parent().unwrap_or_else(|| Path::new(".")))
 }
 
-fn parse_schronu_config(contents: &str, config_directory: &Path) -> Result<SchronuConfig, String> {
+fn parse_schronu_config(
+    contents: &str,
+    config_directory: &Path,
+) -> Result<(SchronuConfig, bool), String> {
     let documents = YamlLoader::load_from_str(contents)
         .map_err(|error| format!("failed to parse config YAML: {error}"))?;
     if documents.len() != 1 {
@@ -218,7 +227,8 @@ fn parse_schronu_config(contents: &str, config_directory: &Path) -> Result<Schro
         }
         config.obsidian_vault_name = value.to_string();
     }
-    if let Some(value) = optional_string(yaml, "busy_time_slots_yaml_path")? {
+    let configured_busy_time_slots_path = optional_string(yaml, "busy_time_slots_yaml_path")?;
+    if let Some(value) = configured_busy_time_slots_path {
         if value.is_empty() {
             return Err("busy_time_slots_yaml_path must not be empty".to_string());
         }
@@ -265,7 +275,7 @@ fn parse_schronu_config(contents: &str, config_directory: &Path) -> Result<Schro
     if let Some(value) = optional_string(yaml, "default_deadline_time")? {
         config.default_deadline_time = parse_deadline_time(value)?;
     }
-    Ok(config)
+    Ok((config, configured_busy_time_slots_path.is_some()))
 }
 
 fn optional_string<'a>(yaml: &'a Yaml, key: &str) -> Result<Option<&'a str>, String> {

@@ -749,8 +749,7 @@ pub(super) fn handle_defer_command<C: DeferCommandContext + ?Sized>(
             Some(context.defer_next_week())
         }
         Command::InteractiveShortcut(InteractiveShortcut::DeferRoutine) => {
-            let _result = context.defer_routine();
-            return Ok(Some(CommandOutcome::empty(kind)));
+            Some(context.defer_routine().map_err(DeferCommandError::from))
         }
         Command::InteractiveShortcut(InteractiveShortcut::FiveYears) => {
             Some(context.defer_five_years())

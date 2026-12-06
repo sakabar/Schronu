@@ -1708,7 +1708,7 @@ fn defer_task_入力不正と未知taskでは変更もsaveもしない() {
             json!({"task_id": task_id.to_string()}),
             Some(-32602),
             "invalid_input",
-            "pending_until",
+            "arguments",
         ),
         (
             "task-id-type",
@@ -1859,10 +1859,14 @@ fn routine_task_fixture(
     deadline: Option<DateTime<Local>>,
 ) -> (TaskHandle, TaskHandle) {
     let parent = new_task_handle("routine parent").unwrap();
+    let start = fixed_now() - Duration::days(1);
     parent
         .set_repetition_interval_days_opt(repetition_interval_days)
         .unwrap();
     if repetition_interval_days.is_some() {
+        parent
+            .set_repetition_start_time_opt(Some(start.time()))
+            .unwrap();
         if let Some(deadline) = deadline {
             parent
                 .set_repetition_deadline_time_opt(Some(deadline.time()))
@@ -1871,6 +1875,7 @@ fn routine_task_fixture(
     }
     let mut child_attr = new_task_attr("routine child");
     child_attr.set_deadline_time_opt(deadline).unwrap();
+    child_attr.set_start_time(start);
     let child = parent.create_as_last_child(child_attr);
     (parent, child)
 }
@@ -1918,8 +1923,11 @@ fn defer_routine_task_次周期へ延期して1回saveする() {
         child_observer.get_start_time().unwrap(),
         start + Duration::days(7)
     );
-    assert_eq!(child_observer.get_orig_status().unwrap(), Status::Todo);
-    assert_eq!(child_observer.get_pending_until().unwrap(), pending_until);
+    assert_eq!(child_observer.get_orig_status().unwrap(), Status::Pending);
+    assert_eq!(
+        child_observer.get_pending_until().unwrap(),
+        start + Duration::days(7)
+    );
 }
 
 #[test]

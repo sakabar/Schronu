@@ -970,7 +970,7 @@ fn tools_list_initialized通知後に10個のtoolのschemaを返す() {
     );
     assert_eq!(
         property_names(tools, "defer_task"),
-        vec!["pending_until", "task_id"]
+        vec!["pending_until", "pending_until_date", "task_id"]
     );
     assert_eq!(property_names(tools, "defer_routine_task"), vec!["task_id"]);
     assert_eq!(
@@ -1000,9 +1000,10 @@ fn tools_list_initialized通知後に10個のtoolのschemaを返す() {
         required_fields(tools, "breakdown_task"),
         vec!["names", "parent_id"]
     );
+    assert_eq!(required_fields(tools, "defer_task"), vec!["task_id"]);
     assert_eq!(
-        required_fields(tools, "defer_task"),
-        vec!["pending_until", "task_id"]
+        tool(tools, "defer_task")["inputSchema"]["oneOf"],
+        json!([{"required": ["pending_until"]}, {"required": ["pending_until_date"]}])
     );
     assert_eq!(
         required_fields(tools, "defer_routine_task"),
@@ -1028,6 +1029,7 @@ fn tools_list_initialized通知後に10個のtoolのschemaを返す() {
     assert_string_property(tools, "breakdown_task", "pending_until", Some("date-time"));
     assert_string_property(tools, "defer_task", "task_id", Some("uuid"));
     assert_string_property(tools, "defer_task", "pending_until", Some("date-time"));
+    assert_string_property(tools, "defer_task", "pending_until_date", Some("date"));
     assert_string_property(tools, "defer_routine_task", "task_id", Some("uuid"));
     assert_string_property(tools, "complete_task", "task_id", Some("uuid"));
     assert_string_property(tools, "complete_task", "finished_at", Some("date-time"));

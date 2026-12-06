@@ -514,19 +514,104 @@ impl BreakdownTaskInput {
     }
 }
 
+const DEFER_TASK_DATE_REQUIRED_REASON: &str =
+    "provide exactly one of pending_until or pending_until_date";
+
+pub(super) enum DeferTaskTarget {
+    DateTime(DateTime<Local>),
+    Date(NaiveDate),
+}
+
+#[derive(Deserialize)]
+#[serde(try_from = "DeferTaskInputFields")]
+pub(super) struct DeferTaskInput {
+    task_id: Uuid,
+    target: DeferTaskTarget,
+}
+
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(super) struct DeferTaskInput {
+#[schemars(transform = require_defer_task_date)]
+struct DeferTaskInputFields {
     /// The UUID of the existing task to defer.
-    pub(super) task_id: UuidValue,
+    task_id: UuidValue,
     /// The requested pending-until time as an RFC 3339 date-time with Z or a numeric UTC offset. The existing deadline policy can move it earlier.
-    pub(super) pending_until: Rfc3339DateTime,
+    #[serde(default)]
+    pending_until: OptionalValue<Rfc3339DateTime>,
+    /// The logical date to begin searching for the first available time, in YYYY-MM-DD format. Uses server-local time and searches up to seven logical days, including this date.
+    #[serde(default, deserialize_with = "deserialize_defer_date")]
+    pending_until_date: OptionalValue<IsoDate>,
+}
+
+impl JsonSchema for DeferTaskInput {
+    fn schema_name() -> Cow<'static, str> {
+        DeferTaskInputFields::schema_name()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        DeferTaskInputFields::json_schema(generator)
+    }
+}
+
+fn deserialize_defer_date<'de, D>(deserializer: D) -> Result<OptionalValue<IsoDate>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    if let Some(text) = value.as_str() {
+        let bytes = text.as_bytes();
+        if bytes.len() != 10
+            || bytes.iter().enumerate().any(|(index, byte)| match index {
+                4 | 7 => *byte != b'-',
+                _ => !byte.is_ascii_digit(),
+            })
+        {
+            return Err(serde::de::Error::custom(format!(
+                "{SEMANTIC_ERROR_PREFIX}must be a valid calendar date in YYYY-MM-DD format"
+            )));
+        }
+    }
+    IsoDate::deserialize(value.into_deserializer())
+        .map(OptionalValue::Value)
+        .map_err(serde::de::Error::custom)
 }
 
 impl DeferTaskInput {
-    pub(super) fn into_parts(self) -> (Uuid, DateTime<Local>) {
-        (self.task_id.0, self.pending_until.0)
+    pub(super) fn into_parts(self) -> (Uuid, DeferTaskTarget) {
+        (self.task_id, self.target)
     }
+}
+
+impl TryFrom<DeferTaskInputFields> for DeferTaskInput {
+    type Error = String;
+
+    fn try_from(fields: DeferTaskInputFields) -> Result<Self, Self::Error> {
+        let target = match (fields.pending_until, fields.pending_until_date) {
+            (OptionalValue::Value(time), OptionalValue::Missing) => {
+                DeferTaskTarget::DateTime(time.0)
+            }
+            (OptionalValue::Missing, OptionalValue::Value(date)) => DeferTaskTarget::Date(date.0),
+            _ => {
+                return Err(format!(
+                    "{SCHEMA_ERROR_PREFIX}{DEFER_TASK_DATE_REQUIRED_REASON}"
+                ))
+            }
+        };
+        Ok(Self {
+            task_id: fields.task_id.0,
+            target,
+        })
+    }
+}
+
+fn require_defer_task_date(schema: &mut Schema) {
+    schema.ensure_object().insert(
+        "oneOf".to_string(),
+        serde_json::json!([
+            {"required": ["pending_until"]},
+            {"required": ["pending_until_date"]}
+        ]),
+    );
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1243,12 +1328,15 @@ fn classify_decode_error(error: serde_path_to_error::Error<serde_json::Error>) -
         };
     }
     if let Some(reason) = error_reason(&message, SCHEMA_ERROR_PREFIX) {
-        let field =
-            if reason == UPDATE_TASK_FIELD_REQUIRED_REASON && (path.is_empty() || path == ".") {
-                "arguments".to_string()
-            } else {
-                path
-            };
+        let field = if matches!(
+            reason,
+            UPDATE_TASK_FIELD_REQUIRED_REASON | DEFER_TASK_DATE_REQUIRED_REASON
+        ) && (path.is_empty() || path == ".")
+        {
+            "arguments".to_string()
+        } else {
+            path
+        };
         return ToolInputError::Schema(InvalidParams {
             field,
             reason: schema_reason(reason),
@@ -1285,6 +1373,7 @@ fn schema_reason(reason: &str) -> &'static str {
         "must be todo, pending, or done" => "must be todo, pending, or done",
         "must be a supported category or null" => "must be a supported category or null",
         UPDATE_TASK_FIELD_REQUIRED_REASON => UPDATE_TASK_FIELD_REQUIRED_REASON,
+        DEFER_TASK_DATE_REQUIRED_REASON => DEFER_TASK_DATE_REQUIRED_REASON,
         _ => "has an invalid value",
     }
 }

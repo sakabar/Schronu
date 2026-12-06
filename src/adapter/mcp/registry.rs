@@ -39,12 +39,12 @@ pub(super) fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "defer_task",
-            "description": "Set an existing task's pending-until time and original status to Pending. Its effective status can be Todo when the time is not in the future, and the existing deadline policy can move the pending-until time earlier.",
+            "description": "Defer an existing task using exactly one of pending_until or pending_until_date. An explicit time uses the existing deadline policy. A date searches for the first time outside weekly busy slots at or after the server-local logical day's start, within seven logical days and the deadline limit. For a date, returns the stored pending_until alongside task_id; if no time qualifies, leaves the task unchanged.",
             "inputSchema": generated_input_schema::<DeferTaskInput>()
         }),
         json!({
             "name": "defer_routine_task",
-            "description": "Move an existing routine task to its next repetition cycle by shifting its deadline and start time, then restore its original status to Todo. Its effective status can be Pending when the shifted start time is in the future. The task must have a deadline and a parent whose repetition interval is set.",
+            "description": "Move an existing routine task to its next repetition cycle and set it Pending until the first time outside weekly busy slots, between the shifted start and its deadline limit. If no time qualifies, leaves the task unchanged. The task must have a deadline and a parent whose repetition interval is set.",
             "inputSchema": generated_input_schema::<DeferRoutineTaskInput>()
         }),
         json!({

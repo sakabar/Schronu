@@ -1,13 +1,19 @@
+use crate::adapter::gateway::free_time_manager::FreeTimeManager;
+use crate::adapter::gateway::schronu_config::{
+    load_schronu_config_with_busy_time_slot_source, SchronuConfig,
+};
 use crate::adapter::gateway::storage_lock::{
     LockMode, StorageLock, StorageLockError, StorageLockErrorKind,
 };
-use crate::application::interface::TaskRepositoryTrait;
+use crate::application::interface::{FreeTimeManagerTrait, TaskRepositoryTrait};
 use crate::application::repository_transaction::{
     run_repository_transaction, RepositoryTransactionError,
 };
 use crate::application::task_use_case::{ApplicationError, TaskFactory};
 use chrono::{DateTime, Local};
 use serde_json::{json, Value};
+use std::ffi::OsString;
+use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 use uuid::Uuid;
@@ -36,6 +42,54 @@ pub struct McpServer<R> {
     storage_directory: Option<PathBuf>,
     lifecycle_state: LifecycleState,
     repository_state_uncertain: bool,
+    availability: DeferAvailability,
+}
+
+struct DeferAvailability {
+    busy_time_slots_path: Option<PathBuf>,
+    busy_time_slots_path_explicit: bool,
+    end_of_day_offset_minutes: i64,
+}
+
+impl DeferAvailability {
+    fn from_config(config: SchronuConfig, busy_time_slots_path_explicit: bool) -> Self {
+        Self {
+            busy_time_slots_path: Some(config.busy_time_slots_yaml_path),
+            busy_time_slots_path_explicit,
+            end_of_day_offset_minutes: config.end_of_day_offset_minutes,
+        }
+    }
+
+    fn load(&self) -> Result<FreeTimeManager, String> {
+        let mut free_time_manager = FreeTimeManager::new();
+        let Some(path) = &self.busy_time_slots_path else {
+            return Ok(free_time_manager);
+        };
+        let path_text = path.to_str().ok_or_else(|| {
+            format!(
+                "busy_time_slots_yaml_path must be valid UTF-8: {}",
+                path.display()
+            )
+        })?;
+        if let Err(error) = free_time_manager.load_busy_time_slots_from_file(path_text) {
+            let missing = error
+                .source()
+                .and_then(|source| source.downcast_ref::<io::Error>())
+                .is_some_and(|source| source.kind() == io::ErrorKind::NotFound);
+            if self.busy_time_slots_path_explicit || !missing {
+                return Err(error.to_string());
+            }
+        }
+        Ok(free_time_manager)
+    }
+
+    #[cfg(test)]
+    fn empty_for_tests() -> Self {
+        Self {
+            busy_time_slots_path: None,
+            ..Self::from_config(SchronuConfig::default(), false)
+        }
+    }
 }
 
 impl<R: TaskRepositoryTrait> McpServer<R> {
@@ -45,7 +99,15 @@ impl<R: TaskRepositoryTrait> McpServer<R> {
             storage_directory: Some(storage_directory.into()),
             lifecycle_state: LifecycleState::Uninitialized,
             repository_state_uncertain: false,
+            availability: DeferAvailability::from_config(SchronuConfig::default(), false),
         }
+    }
+
+    pub fn with_config_path(mut self, configured_path: Option<OsString>) -> Result<Self, String> {
+        let (config, busy_time_slots_path_explicit) =
+            load_schronu_config_with_busy_time_slot_source(configured_path)?;
+        self.availability = DeferAvailability::from_config(config, busy_time_slots_path_explicit);
+        Ok(self)
     }
 
     #[cfg(test)]
@@ -55,6 +117,7 @@ impl<R: TaskRepositoryTrait> McpServer<R> {
             storage_directory: None,
             lifecycle_state: LifecycleState::Uninitialized,
             repository_state_uncertain: false,
+            availability: DeferAvailability::empty_for_tests(),
         }
     }
 
@@ -108,6 +171,7 @@ impl<R: TaskRepositoryTrait> McpServer<R> {
         operation_now: DateTime<Local>,
     ) -> Value {
         let storage_directory = self.storage_directory.clone();
+        let availability = &self.availability;
         match run_repository_transaction(
             &mut self.repository,
             operation_now,
@@ -129,6 +193,7 @@ impl<R: TaskRepositoryTrait> McpServer<R> {
                     request,
                     operation_now,
                     &mut factory,
+                    availability,
                 );
                 let should_save = handler::tool_call_succeeded_with_mutation(request, &response)
                     && repository

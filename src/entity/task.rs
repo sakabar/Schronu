@@ -1530,20 +1530,29 @@ impl TaskHandle {
         })
     }
 
-    pub(crate) fn replace_deadline_time(
+    pub(crate) fn reschedule_routine_occurrence(
         &self,
         deadline_time: DateTime<Local>,
+        start_time: DateTime<Local>,
+        pending_until: Option<DateTime<Local>>,
     ) -> Result<(), TaskTreeError> {
         if self.is_repeating_task()? {
             return Err(TaskTreeError::RepeatingTaskDeadline);
         }
-        let mut updates = Vec::new();
-        let current_deadline = self
+        self.ensure_persistent_mutation_writable()?;
+        let attr = self
             .node
             .try_borrow_data()
-            .map_err(|_| TaskTreeError::Borrow)?
-            .get_deadline_time_opt()
-            .to_owned();
+            .map_err(|_| TaskTreeError::Borrow)?;
+        self.validate_deadline_calculations(
+            Some(deadline_time),
+            attr.get_estimated_work_seconds(),
+            attr.get_actual_work_seconds(),
+            "deadline_time",
+        )?;
+        let current_deadline = *attr.get_deadline_time_opt();
+        drop(attr);
+        let mut updates = Vec::new();
         if current_deadline != Some(deadline_time) {
             updates.push((self.node.clone(), deadline_time));
         }
@@ -1554,7 +1563,17 @@ impl TaskHandle {
                 &mut updates,
             )?;
         }
-        self.apply_deadline_updates(updates, "deadline_time")
+        self.apply_deadline_updates(updates, "deadline_time")?;
+        self.update(|attr| {
+            let before = (attr.orig_status, attr.start_time, attr.pending_until);
+            attr.set_orig_status(Status::Todo);
+            attr.set_start_time(start_time);
+            if let Some(pending_until) = pending_until {
+                attr.set_pending_until(pending_until);
+                attr.set_orig_status(Status::Pending);
+            }
+            before != (attr.orig_status, attr.start_time, attr.pending_until)
+        })
     }
 
     pub fn get_deadline_time_opt(&self) -> Result<Option<DateTime<Local>>, TaskTreeError> {

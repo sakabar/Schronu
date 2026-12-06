@@ -482,6 +482,7 @@ impl WebService {
                 input.task_id,
                 requested_pending_until,
                 &input.expected_plan,
+                free_time_manager,
             )
             .map_err(WebReadCoreError::Application)?;
             let snapshot = build_server_snapshot_with_offset(

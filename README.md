@@ -400,8 +400,8 @@ clientごとの設定形式に合わせて、commandと環境変数を次のよ�
 | `get_schedule` | optional: `from`、`until` | 06:00開始のローカル論理日範囲と重なるschedule segmentを返す |
 | `create_task` | `name`、optional: `estimated_work_seconds`、`pending_until` | root project taskを作成する。見積もり省略時は900秒 |
 | `breakdown_task` | `parent_id`、`names`、optional: `pending_until` | 入力順に親→子の直列taskを作り、`task_ids`を入力順に返す。指定親のdeadlineを全taskへ継承する |
-| `defer_task` | `task_id`、`pending_until` | original statusをPendingにして延期する。deadline policyにより指定時刻が早まる場合がある |
-| `defer_routine_task` | `task_id` | 親の反復間隔に従ってdeadlineと開始時刻を次周期へ移し、original statusをTodoへ戻す |
+| `defer_task` | `task_id`、`pending_until`または`pending_until_date`のどちらか一方 | 指定日時または指定論理日から探した最初の空きまでPendingにする |
+| `defer_routine_task` | `task_id` | 親の反復設定に従ってdeadlineと開始時刻を次周期へ移し、固定予定を避けた最初の空きまでPendingにする |
 | `complete_task` | `task_id`、optional: `finished_at`、`additional_actual_work_seconds` | 未完了の直接の子を持たないtaskを完了し、既存の実作業秒数へ指定値を加算する |
 | `update_task` | `task_id`と、`name`、`estimated_work_seconds`、`actual_work_seconds`、`deadline_time`、`category`、`duration_statistics`、`repetition_duration_updates_enabled`のうち1つ以上 | 名前・見積もり・実作業秒数・deadline・root projectのcategory・繰り返し所要時間統計・自動更新設定を更新する |
 
@@ -415,7 +415,13 @@ clientごとの設定形式に合わせて、commandと環境変数を次のよ�
 
 `create_task.name`と`breakdown_task.names`の各要素は、前後の空白を除いて空でない文字列にします。`123`、`+123`、`-123`のように、数字だけ、または先頭の`+`か`-`と数字だけからなる名前は指定できません。`breakdown_task.names`は1〜64件です。`estimated_work_seconds`は非負の整数秒です。`create_task`では省略時に900秒を使い、`update_task`では省略時に現在の見積もりを維持します。`pending_until`を省略するとoriginal statusはTodo、指定するとPendingです。ただし指定時刻が未来でなければ実効statusはTodoになり得ます。`breakdown_task`では作成する全taskへ同じ`pending_until`を設定し、指定親のdeadline継承によってその時刻が早まる場合があります。
 
-`defer_task`でも、指定した`pending_until`がdeadline policyによって早まる場合があり、時刻が未来でなければ実効statusはTodoになり得ます。`defer_routine_task`の対象には自身のdeadlineと親の反復間隔が必要で、移動後の開始時刻が未来なら実効statusはPendingになり得ます。`complete_task.finished_at`の省略時は操作時刻を使い、`additional_actual_work_seconds`の省略時は0を加算します。routine親のchildを完了すると次のoccurrenceを作成して親の見積もりを調整する場合があります。この補正では完了するoccurrenceとその全子孫を対象とし、各taskの実作業秒数が正ならその値を、0なら見積秒数を用いた合計を今回のみなし実績とします。保存済みの実作業秒数は補完値で上書きしません。`complete_task`は非idempotentであり、完了済みtaskへの再実行でも実作業秒数を再加算し、routine occurrenceを再作成する場合があります。
+`defer_task.pending_until`はUTC offset付きのRFC 3339日時です。指定時刻はdeadline policyによって早まる場合があり、時刻が未来でなければ実効statusはTodoになり得ます。成功時は`task_id`を返します。
+
+`defer_task.pending_until_date`はサーバーのローカル時刻で解釈する`YYYY-MM-DD`の論理日です。指定日を含む7論理日にわたり、各日の06:00から日次終端と翌日06:00の早い方までで、毎週固定の`busy_time_slot`を避けた最初の空きを探します。当日は操作時刻以降を探し、過去の論理日は入力エラーです。空きがない場合や、その時刻が`deadline - 見積時間 - 5分`を過ぎる場合は保存しません。成功時は`task_id`と、保存したRFC 3339日時の`pending_until`を返します。
+
+`defer_routine_task`の対象には自身のdeadlineと直接の親の反復間隔が必要です。日付指定延期と次周期延期では、実行時に設定先から固定予定を読み込みます。既定パスのファイルが存在しない場合は固定予定なしとして扱い、明示したファイルを読み込めない場合は設定エラーを返します。
+
+`complete_task.finished_at`の省略時は操作時刻を使い、`additional_actual_work_seconds`の省略時は0を加算します。routine親のchildを完了すると次のoccurrenceを作成して親の見積もりを調整する場合があります。この補正では完了するoccurrenceとその全子孫を対象とし、各taskの実作業秒数が正ならその値を、0なら見積秒数を用いた合計を今回のみなし実績とします。保存済みの実作業秒数は補完値で上書きしません。`complete_task`は非idempotentであり、完了済みtaskへの再実行でも実作業秒数を再加算し、routine occurrenceを再作成する場合があります。
 
 `update_task`へ複数の更新fieldを渡した場合は、見積もり、実作業秒数、deadline、category、所要時間統計、自動更新設定、名前の順に適用します。`name`だけでも指定でき、対象taskのUUIDを維持したまま名前を更新します。前後の空白やUnicode表記は入力どおり保存し、空白だけの名前、符号付きまたは符号なしのASCII整数だけの名前、Unicode control characterを含む名前、`null`は拒否します。`actual_work_seconds`は完了状態にかかわらず対象taskの実作業秒数を非負の絶対値で上書きし、`0`でリセットできます。非`null`の`deadline_time`は、未完了の対象taskと未完了の子孫に上限として適用し、既存のより早いdeadlineは維持します。対象taskが完了済みなら、対象と子孫のdeadlineを変更しません。`deadline_time: null`は対象taskだけのdeadlineを解除します。`category`は対象taskが属するroot projectへ設定され、`category: null`で解除できます。各fieldの省略時はその値を変更しません。
 
@@ -954,7 +960,9 @@ SpreadsheetのA-S列は[spreadsheet_columns.tsv](spreadsheet_columns.tsv)を正�
 
 繰り返し親taskのYAMLでは、次回taskの壁時計時刻を`repetition_start_time: "HH:MM:SS"`と`repetition_deadline_time: "HH:MM:SS"`で保存します。旧YAMLは`start_time`と`deadline_time`の時刻部分から自動移行し、`repetition_deadline_time`と旧`deadline_time`の両方を省略すると、翌暦日の`05:59:59`を使います。繰り返し親taskに通常のdeadlineは設定できません。
 
-繰り返しの開始時刻と締切時刻は、対象論理日に割り当てます。`repetition_start_time: "01:00:00"`、`repetition_deadline_time: "05:00:00"`なら、9/21分は9/22の01:00に開始可能、05:00が締切です (`days_in_advance: 0`)。`days_in_advance`は開始日だけを前倒しします。完了後の次回生成と予定の予測はこの割り当てを共有します。`W`とMCPの`defer_routine_task`は、保存された開始と締切それぞれの論理日を反復間隔ぶん進め、親のテンプレート時刻を適用します。保存済みの各回は読み込み時に元の日時を保持します。
+繰り返しの開始時刻と締切時刻は、対象論理日に割り当てます。`repetition_start_time: "01:00:00"`、`repetition_deadline_time: "05:00:00"`なら、9/21分は9/22の01:00に開始可能、05:00が締切です (`days_in_advance: 0`)。`days_in_advance`は開始日だけを前倒しします。完了後の次回生成と予定の予測はこの割り当てを共有します。保存済みの各回は読み込み時に元の日時を保持します。
+
+`W`、MCPの`defer_routine_task`、Webの次周期延期は、開始と締切の論理日を反復間隔ぶん進め、親のテンプレート時刻を適用します。移動後の開始から`移動後の締切 - 見積時間 - 5分`までの最初の空きを、開始時刻とは別に`pending_until`へ保存します。日次終端後も候補に含めます。空きがなければ移動を見送ります。締切が迫ると実効statusは早めにTodoに戻る場合があります。
 
 旧dataに`fixed_start`がない場合だけ、`deadline_time == start_time + estimated_work_seconds`と完全一致するタスクを従来の予定としてfixed扱いします。明示的な`fixed_start: false`は推定で上書きしません。
 

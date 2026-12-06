@@ -1,9 +1,10 @@
 use super::{
     call_breakdown_task as call_breakdown_task_with_factory,
     call_complete_task as call_complete_task_with_factory,
-    call_create_task as call_create_task_with_factory, call_defer_routine_task, call_defer_task,
+    call_create_task as call_create_task_with_factory,
+    call_defer_routine_task as call_defer_routine_task_with_availability, call_defer_task,
     call_get_focus, call_get_schedule, call_get_task, call_list_tasks, call_update_task,
-    tool_input_error_response,
+    tool_input_error_response, DeferAvailability,
 };
 use crate::adapter::mcp::input::{
     BreakdownTaskInput, CompleteTaskInput, CreateTaskInput, DeferRoutineTaskInput, DeferTaskInput,
@@ -42,6 +43,19 @@ fn call_breakdown_task(
     let mut next_id = Uuid::new_v4;
     let mut factory = TaskFactory::new(fixed_now(), &mut next_id);
     call_breakdown_task_with_factory(repository, id, input, &mut factory)
+}
+
+fn call_defer_routine_task(
+    repository: &mut RecordingRepository,
+    id: Value,
+    input: DeferRoutineTaskInput,
+) -> Value {
+    call_defer_routine_task_with_availability(
+        repository,
+        id,
+        input,
+        &DeferAvailability::empty_for_tests(),
+    )
 }
 
 fn call_complete_task(
@@ -692,10 +706,12 @@ fn defer_task_handlerはtyped_uuidと時刻をapplication入力へ変換する()
     let response = call_defer_task(
         &mut repository,
         json!("typed-defer"),
-        DeferTaskInput {
-            task_id: UuidValue(task_id),
-            pending_until: Rfc3339DateTime(pending_until),
-        },
+        serde_json::from_value::<DeferTaskInput>(json!({
+            "task_id": task_id,
+            "pending_until": pending_until.to_rfc3339(),
+        }))
+        .unwrap(),
+        &DeferAvailability::empty_for_tests(),
     );
 
     assert_eq!(response["result"]["isError"], false);
@@ -712,13 +728,18 @@ fn defer_task_handlerはtyped_uuidと時刻をapplication入力へ変換する()
 #[test]
 fn defer_routine_task_handlerはtyped_uuidで次周期へ延期する() {
     let deadline = fixed_now() + Duration::hours(2);
+    let start = fixed_now() - Duration::days(1);
     let parent = new_task_handle("routine parent").unwrap();
     parent.set_repetition_interval_days_opt(Some(7)).unwrap();
     parent
         .set_repetition_deadline_time_opt(Some(deadline.time()))
         .unwrap();
+    parent
+        .set_repetition_start_time_opt(Some(start.time()))
+        .unwrap();
     let mut child_attr = crate::test_support::new_task_attr("routine child");
     child_attr.set_deadline_time_opt(Some(deadline)).unwrap();
+    child_attr.set_start_time(start);
     child_attr.set_orig_status(Status::Pending);
     let child = parent.create_as_last_child(child_attr);
     let task_id = child.get_id().unwrap();
@@ -744,7 +765,7 @@ fn defer_routine_task_handlerはtyped_uuidで次周期へ延期する() {
         child.get_deadline_time_opt().unwrap(),
         Some(deadline + Duration::days(7))
     );
-    assert_eq!(child.get_orig_status().unwrap(), Status::Todo);
+    assert_eq!(child.get_orig_status().unwrap(), Status::Pending);
     assert_eq!(save_count.get(), 0);
 }
 

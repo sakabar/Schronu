@@ -1118,6 +1118,24 @@ fn find_defer_timeは表示日と現在日の遅い方の翌日から探す() {
 }
 
 #[test]
+fn 日付指定の当日延期は保存精度でも操作時刻より前にならない() {
+    let now = fixed_now() + Duration::milliseconds(500);
+    let task = crate::test_support::new_task_handle_at("date defer target", now).unwrap();
+    let task_id = task.get_id().unwrap();
+    let mut repository = TestTaskRepository::new(vec![task.clone()], now);
+    let pending_until = defer_task_on_date(
+        &mut repository,
+        task_id,
+        now.date_naive(),
+        &mut TestFreeTimeManager::new(24 * 60),
+        DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+    )
+    .unwrap();
+    assert_eq!(pending_until, fixed_now() + Duration::seconds(1));
+    assert_eq!(task.get_pending_until().unwrap(), pending_until);
+}
+
+#[test]
 fn plan_defer_taskは期限余裕とルーチン性でmodeを分類する() {
     let normal = crate::test_support::new_task_handle("期限内").unwrap();
     normal
@@ -1141,20 +1159,40 @@ fn plan_defer_taskは期限余裕とルーチン性でmodeを分類する() {
 
     let requested = Local.with_ymd_and_hms(2026, 8, 12, 6, 0, 0).unwrap();
     let repository = TestTaskRepository::new(vec![normal.clone(), limited.clone()], fixed_now());
+    let mut free_time = TestFreeTimeManager::new(24 * 60);
     assert_eq!(
-        plan_defer_task(&repository, normal.get_id().unwrap(), requested)
-            .unwrap()
-            .mode,
+        plan_defer_task(
+            &repository,
+            normal.get_id().unwrap(),
+            requested,
+            &mut free_time
+        )
+        .unwrap()
+        .unwrap()
+        .mode,
         DeferMode::Normal
     );
-    let limited_plan = plan_defer_task(&repository, limited.get_id().unwrap(), requested).unwrap();
+    let limited_plan = plan_defer_task(
+        &repository,
+        limited.get_id().unwrap(),
+        requested,
+        &mut free_time,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(limited_plan.mode, DeferMode::DeadlineLimited);
     assert_eq!(
         limited_plan.effective_pending_until,
         Some(Local.with_ymd_and_hms(2026, 8, 12, 5, 59, 59).unwrap())
     );
-    let routine_plan =
-        plan_defer_task(&routine_repository, routine.get_id().unwrap(), requested).unwrap();
+    let routine_plan = plan_defer_task(
+        &routine_repository,
+        routine.get_id().unwrap(),
+        requested,
+        &mut free_time,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(routine_plan.mode, DeferMode::RoutinePeriod);
     assert_eq!(routine_plan.repetition_interval_days, Some(7));
 }
@@ -1183,6 +1221,7 @@ fn execute_defer_task_planはmode変更時にtaskを変更しない() {
             task_id,
             Some(expected_plan.requested_pending_until),
             &expected_plan,
+            &mut TestFreeTimeManager::new(24 * 60),
         ),
         Err(ApplicationError::DeferPlanChanged {
             expected: DeferMode::Normal,
@@ -1212,6 +1251,7 @@ fn execute_defer_task_planは同じmodeでも延期先変更時にtaskを変更�
             task_id,
             Some(Local.with_ymd_and_hms(2026, 8, 12, 6, 0, 0).unwrap()),
             &stale_plan,
+            &mut TestFreeTimeManager::new(24 * 60),
         ),
         Err(ApplicationError::DeferPlanChanged {
             expected: DeferMode::Normal,
@@ -1229,12 +1269,21 @@ fn execute_defer_task_planは余裕不足のルーチンを次周期へ送る() 
     task.set_estimated_work_seconds(15 * 60).unwrap();
 
     let requested = Local.with_ymd_and_hms(2026, 8, 12, 6, 0, 0).unwrap();
-    let expected_plan = plan_defer_task(&repository, task.get_id().unwrap(), requested).unwrap();
+    let mut free_time = TestFreeTimeManager::new(24 * 60);
+    let expected_plan = plan_defer_task(
+        &repository,
+        task.get_id().unwrap(),
+        requested,
+        &mut free_time,
+    )
+    .unwrap()
+    .unwrap();
     execute_defer_task_plan(
         &mut repository,
         task.get_id().unwrap(),
         Some(requested),
         &expected_plan,
+        &mut free_time,
     )
     .unwrap();
 
@@ -1242,7 +1291,11 @@ fn execute_defer_task_planは余裕不足のルーチンを次周期へ送る() 
         task.get_deadline_time_opt().unwrap(),
         Some(original_deadline + Duration::days(7))
     );
-    assert_eq!(task.get_orig_status().unwrap(), Status::Todo);
+    assert_eq!(task.get_orig_status().unwrap(), Status::Pending);
+    assert_eq!(
+        task.get_pending_until().unwrap(),
+        task.get_start_time().unwrap()
+    );
 }
 
 fn routine_task_for_defer_policy(
@@ -1254,11 +1307,66 @@ fn routine_task_for_defer_policy(
     parent
         .set_repetition_deadline_time_opt(Some(deadline.time()))
         .unwrap();
+    let start = deadline - Duration::days(1);
+    parent
+        .set_repetition_start_time_opt(Some(start.time()))
+        .unwrap();
     let mut child_attr = crate::test_support::new_task_attr("ルーチン延期");
     child_attr.set_deadline_time_opt(Some(deadline)).unwrap();
+    child_attr.set_start_time(start);
     let child = parent.create_as_last_child(child_attr);
     let repository = TestTaskRepository::new(vec![parent], now);
     (child, repository)
+}
+
+#[test]
+fn 次周期延期は日次終端後の締切上限ちょうどの空きを使い締切優先も維持する() {
+    let start = Local.with_ymd_and_hms(2026, 8, 10, 23, 0, 0).unwrap();
+    let deadline = Local.with_ymd_and_hms(2026, 8, 11, 2, 0, 0).unwrap();
+    let next_start = start + Duration::days(7);
+    let next_deadline = deadline + Duration::days(7);
+    let limit = next_deadline - Duration::minutes(20);
+    let parent = crate::test_support::new_task_handle("routine template").unwrap();
+    parent.set_repetition_interval_days_opt(Some(7)).unwrap();
+    parent
+        .set_repetition_start_time_opt(Some(start.time()))
+        .unwrap();
+    parent
+        .set_repetition_deadline_time_opt(Some(deadline.time()))
+        .unwrap();
+    let mut attr = crate::test_support::new_task_attr_at("routine occurrence", fixed_now());
+    attr.set_start_time(start);
+    attr.set_deadline_time_opt(Some(deadline)).unwrap();
+    attr.set_estimated_work_seconds(15 * 60);
+    let task = parent.create_as_last_child(attr);
+    let task_id = task.get_id().unwrap();
+    let mut repository = TestTaskRepository::new(vec![parent], fixed_now());
+
+    let before = task.snapshot().unwrap();
+    let revision = task.get_persistent_mutation_revision().unwrap();
+    let mut blocked =
+        TestFreeTimeManager::with_blocked_interval(0, next_start, limit + Duration::minutes(1));
+    assert!(matches!(
+        defer_routine_task_at_first_available(&mut repository, task_id, &mut blocked),
+        Err(ApplicationError::InvalidInput {
+            field: "busy_time_slot",
+            ..
+        })
+    ));
+    assert_eq!(task.snapshot().unwrap(), before);
+    assert_eq!(task.get_persistent_mutation_revision().unwrap(), revision);
+
+    let mut free_at_limit = TestFreeTimeManager::with_blocked_interval(0, next_start, limit);
+    defer_routine_task_at_first_available(&mut repository, task_id, &mut free_at_limit).unwrap();
+    assert_eq!(task.get_start_time().unwrap(), next_start);
+    assert_eq!(task.get_deadline_time_opt().unwrap(), Some(next_deadline));
+    assert_eq!(task.get_pending_until().unwrap(), limit);
+    assert_eq!(task.get_orig_status().unwrap(), Status::Pending);
+    assert_eq!(task.get_status().unwrap(), Status::Pending);
+
+    task.sync_clock(next_deadline - Duration::hours(1)).unwrap();
+    assert_eq!(task.get_status().unwrap(), Status::Todo);
+    assert_eq!(task.get_pending_until().unwrap(), limit);
 }
 
 #[test]
