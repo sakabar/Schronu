@@ -271,6 +271,30 @@ pub fn try_logical_date_end(
     resolve_local_datetime(naive, policy.logical_date_end(date))
 }
 
+pub(crate) fn find_defer_time_on_date(
+    date: NaiveDate,
+    now: DateTime<Local>,
+    free_time_manager: &mut dyn FreeTimeManagerTrait,
+    end_of_day_offset_minutes: i64,
+) -> Result<Option<DateTime<Local>>, ApplicationError> {
+    let day_start = try_logical_date_start(date)?;
+    if date < try_logical_date(now)? {
+        // Past dates skip availability and use the specified date's 06:00:01.
+        return day_start
+            .checked_add_signed(Duration::seconds(1))
+            .map(Some)
+            .ok_or(ApplicationError::LogicalDateOutOfRange {
+                operation: "defer_date",
+                datetime: day_start,
+            });
+    }
+    find_first_defer_time(
+        day_start.max(now),
+        free_time_manager,
+        end_of_day_offset_minutes,
+    )
+}
+
 pub(crate) fn find_first_defer_time(
     start_from: DateTime<Local>,
     free_time_manager: &mut dyn FreeTimeManagerTrait,

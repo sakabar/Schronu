@@ -1,6 +1,7 @@
 use crate::application::daily_capacity::{
-    find_first_defer_time, find_first_defer_time_from_date, find_first_free_defer_time_through,
-    try_logical_date, try_logical_date_and_time, try_logical_date_start,
+    find_defer_time_on_date, find_first_defer_time, find_first_defer_time_from_date,
+    find_first_free_defer_time_through, try_logical_date, try_logical_date_and_time,
+    try_logical_date_start,
 };
 use crate::application::interface::{
     FreeTimeManagerTrait, ProjectRegistrationError, TaskRepositoryTrait,
@@ -1175,22 +1176,8 @@ fn prepare_repetition_pending(
     end_of_day_offset_minutes: i64,
 ) -> Result<(), ApplicationError> {
     let date = try_logical_date(*task_attr.get_start_time())?;
-    let day_start = try_logical_date_start(date)?;
-    let pending_until = if date < try_logical_date(now)? {
-        // Match an explicit past date in the CLI's date-based defer command.
-        Some(day_start.checked_add_signed(Duration::seconds(1)).ok_or(
-            ApplicationError::LogicalDateOutOfRange {
-                operation: "defer_date",
-                datetime: day_start,
-            },
-        )?)
-    } else {
-        find_first_defer_time(
-            day_start.max(now),
-            free_time_manager,
-            end_of_day_offset_minutes,
-        )?
-    };
+    let pending_until =
+        find_defer_time_on_date(date, now, free_time_manager, end_of_day_offset_minutes)?;
     if let Some(pending_until) = pending_until {
         TaskAttr::validate_deadline_calculations(
             *task_attr.get_id(),

@@ -17,7 +17,7 @@ use super::view::{
 use crate::adapter::gateway::schronu_config::SchronuConfig;
 use crate::application::completed_task_report::build_completed_task_report;
 use crate::application::daily_capacity::{
-    find_first_defer_time, try_local_date_and_time, try_logical_date, try_logical_date_and_time,
+    find_defer_time_on_date, try_local_date_and_time, try_logical_date, try_logical_date_and_time,
     try_logical_date_start, try_next_logical_date_start,
 };
 use crate::application::flatten_use_case::{
@@ -1227,13 +1227,12 @@ impl RuntimeDeferCommandContext<'_> {
         }
     }
 
-    fn defer_at_first_available(
-        &mut self,
-        start_from: DateTime<Local>,
-    ) -> Result<(), DeferCommandError> {
+    fn defer_on_logical_date(&mut self, date: NaiveDate) -> Result<(), DeferCommandError> {
+        let now = self.task_repository.get_last_synced_time();
         defer_focused_task(self.task_repository, self.focused_task_id_opt, || {
-            find_first_defer_time(
-                start_from,
+            find_defer_time_on_date(
+                date,
+                now,
                 self.free_time_manager,
                 self.config.end_of_day_offset_minutes,
             )?
@@ -1255,29 +1254,23 @@ impl DeferCommandContext for RuntimeDeferCommandContext<'_> {
 
         let now = self.task_repository.get_last_synced_time();
         let target_start = defer_logical_date_target(now, amount)?;
-        self.defer_at_first_available(target_start)
+        self.defer_on_logical_date(target_start.date_naive())
     }
 
     fn defer_on_date(&mut self, date: &DeferDate) -> Result<(), DeferCommandError> {
         let now = self.task_repository.get_last_synced_time();
-        let start_from = match date {
+        let target_date = match date {
             DeferDate::Tomorrow => return self.defer_next_morning(),
             DeferDate::Weekday(weekday) => {
                 return self.defer(days_until_defer_weekday(now, *weekday)?, "日");
             }
             DeferDate::MonthDay(value) => match resolve_upcoming_mmdd(value, now)? {
-                Some(start) => start,
+                Some(start) => start.date_naive(),
                 None => return self.defer_expression(std::slice::from_ref(value)),
             },
-            DeferDate::CalendarDate(date) => {
-                let start = try_logical_date_start(*date)?;
-                if *date < try_logical_date(now)? {
-                    return self.defer(seconds_until_defer_date(now, start)?, "秒");
-                }
-                start.max(now)
-            }
+            DeferDate::CalendarDate(date) => *date,
         };
-        self.defer_at_first_available(start_from)
+        self.defer_on_logical_date(target_date)
     }
 
     fn defer_expression(&mut self, values: &[String]) -> Result<(), DeferCommandError> {
