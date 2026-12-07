@@ -6,14 +6,16 @@ use super::input::{
 use super::output::{scheduled_task_view_json, task_view_json};
 use super::protocol::{error_response, invalid_params_response, tool_result_response};
 use super::{internal_error_response, DeferAvailability};
+use crate::adapter::gateway::free_time_manager::FreeTimeManager;
 use crate::application::interface::TaskRepositoryTrait;
 use crate::application::schedule_use_case::get_schedule;
 use crate::application::task_use_case::{
     breakdown_task as breakdown_task_use_case, complete_task as complete_task_use_case,
     create_task as create_task_use_case, defer_routine_task_at_first_available,
     defer_task as defer_task_use_case, defer_task_on_date, find_repetition_duration_update_target,
-    get_focus, get_task, list_tasks_page, rename_task, set_actual_work, set_category, set_deadline,
-    set_estimate, validate_task_name, ApplicationError, TaskFactory, TaskView,
+    get_focus, get_task, list_tasks_page, recurring_occurrence_source, rename_task,
+    set_actual_work, set_category, set_deadline, set_estimate, validate_task_name,
+    ApplicationError, TaskFactory, TaskView,
 };
 use crate::entity::task::DurationStatistics;
 use chrono::{DateTime, Local};
@@ -100,7 +102,7 @@ pub(super) fn call_tool<R: TaskRepositoryTrait>(
                 Ok(input) => input,
                 Err(error) => return tool_input_error_response(id, error),
             };
-            call_complete_task(repository, id, input, operation_now, factory)
+            call_complete_task(repository, id, input, operation_now, factory, availability)
         }
         Some("update_task") => {
             let input = match decode_input::<UpdateTaskInput>(&params["arguments"]) {
@@ -347,10 +349,32 @@ fn call_complete_task<R: TaskRepositoryTrait>(
     input: CompleteTaskInput,
     operation_now: DateTime<Local>,
     factory: &mut TaskFactory<'_>,
+    availability: &DeferAvailability,
 ) -> Value {
     let input = input.into_application(operation_now);
     let task_id = input.task_id;
-    let output = match complete_task_use_case(repository, input, factory) {
+    let requires_availability = repository
+        .get_by_id(task_id)
+        .map_err(ApplicationError::TaskTree)
+        .and_then(|task| match task {
+            Some(task) => recurring_occurrence_source(&task).map(|source| source.is_some()),
+            None => Ok(false),
+        });
+    let mut free_time_manager = match requires_availability {
+        Ok(true) => match availability.load() {
+            Ok(manager) => manager,
+            Err(message) => return defer_configuration_error_response(id, &message),
+        },
+        Ok(false) => FreeTimeManager::new(),
+        Err(error) => return internal_error_response(id, &error.to_string()),
+    };
+    let output = match complete_task_use_case(
+        repository,
+        input,
+        factory,
+        &mut free_time_manager,
+        availability.end_of_day_offset_minutes,
+    ) {
         Ok(output) => output,
         Err(ApplicationError::TaskNotFound(task_id)) => {
             return task_not_found_response(id, task_id, Some("task_id"))

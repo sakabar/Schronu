@@ -129,6 +129,8 @@ fn apply_completion(
     input: CompleteTaskInput,
     exclude_from_duration_statistics: bool,
     operation_now: DateTime<Local>,
+    free_time_manager: &mut FreeTimeManager,
+    end_of_day_offset_minutes: i64,
 ) -> Result<CompleteTaskOutput, ApplicationError> {
     let task_id = input.task_id;
     let mut next_id = Uuid::new_v4;
@@ -138,6 +140,8 @@ fn apply_completion(
         input,
         exclude_from_duration_statistics,
         &mut factory,
+        free_time_manager,
+        end_of_day_offset_minutes,
     )?;
     ensure_completed_estimate(repository, task_id)?;
     Ok(completed)
@@ -509,6 +513,8 @@ impl WebService {
                 input,
                 exclude_from_duration_statistics,
                 operation_now,
+                free_time_manager,
+                offset,
             )
             .map_err(WebReadCoreError::Application)?;
             let data = completed

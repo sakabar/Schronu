@@ -296,6 +296,8 @@ mod output_contract_tests;
 #[cfg(test)]
 mod protocol_contract_tests;
 #[cfg(test)]
+mod repetition_pending_contract_tests;
+#[cfg(test)]
 mod task_name_contract_tests;
 #[cfg(test)]
 mod test_support;

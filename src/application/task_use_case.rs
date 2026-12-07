@@ -1,6 +1,7 @@
 use crate::application::daily_capacity::{
-    find_first_defer_time, find_first_defer_time_from_date, find_first_free_defer_time_through,
-    try_logical_date, try_logical_date_and_time, try_logical_date_start,
+    find_defer_time_on_date, find_first_defer_time, find_first_defer_time_from_date,
+    find_first_free_defer_time_through, try_logical_date, try_logical_date_and_time,
+    try_logical_date_start,
 };
 use crate::application::interface::{
     FreeTimeManagerTrait, ProjectRegistrationError, TaskRepositoryTrait,
@@ -1066,8 +1067,17 @@ pub fn complete_task(
     repository: &mut dyn TaskRepositoryTrait,
     input: CompleteTaskInput,
     factory: &mut TaskFactory<'_>,
+    free_time_manager: &mut dyn FreeTimeManagerTrait,
+    end_of_day_offset_minutes: i64,
 ) -> Result<CompleteTaskOutput, ApplicationError> {
-    complete_task_with_sample_exclusion(repository, input, false, factory)
+    complete_task_with_sample_exclusion(
+        repository,
+        input,
+        false,
+        factory,
+        free_time_manager,
+        end_of_day_offset_minutes,
+    )
 }
 
 pub(crate) fn complete_task_with_sample_exclusion(
@@ -1075,6 +1085,8 @@ pub(crate) fn complete_task_with_sample_exclusion(
     input: CompleteTaskInput,
     exclude_from_duration_statistics: bool,
     factory: &mut TaskFactory<'_>,
+    free_time_manager: &mut dyn FreeTimeManagerTrait,
+    end_of_day_offset_minutes: i64,
 ) -> Result<CompleteTaskOutput, ApplicationError> {
     let task = find_task(repository, input.task_id)?;
     if input.expected_actual_work_seconds.is_some()
@@ -1101,15 +1113,21 @@ pub(crate) fn complete_task_with_sample_exclusion(
     )?;
 
     let prospective_next_focus_task_id = prospective_next_focus_task_id(&task)?;
-    let next_repetition_task = prepare_next_repetition_task(
+    let mut next_repetition_task = prepare_next_repetition_task(
         &task,
         actual_work_seconds,
         input.finished_at,
         exclude_from_duration_statistics,
         factory,
     )?;
-    if let Some(prepared) = &next_repetition_task {
+    if let Some(prepared) = &mut next_repetition_task {
         ensure_task_ids_available(repository, [prepared.task_id])?;
+        prepare_repetition_pending(
+            &mut prepared.task_attr,
+            repository.get_last_synced_time(),
+            free_time_manager,
+            end_of_day_offset_minutes,
+        )?;
     }
     let next_focus_task_id = if next_repetition_task.is_some() {
         None
@@ -1149,6 +1167,30 @@ pub(crate) fn complete_task_with_sample_exclusion(
         next_focus_task_id,
         next_repetition_task_id,
     })
+}
+
+fn prepare_repetition_pending(
+    task_attr: &mut TaskAttr,
+    now: DateTime<Local>,
+    free_time_manager: &mut dyn FreeTimeManagerTrait,
+    end_of_day_offset_minutes: i64,
+) -> Result<(), ApplicationError> {
+    let date = try_logical_date(*task_attr.get_start_time())?;
+    let pending_until =
+        find_defer_time_on_date(date, now, free_time_manager, end_of_day_offset_minutes)?;
+    if let Some(pending_until) = pending_until {
+        TaskAttr::validate_deadline_calculations(
+            *task_attr.get_id(),
+            *task_attr.get_deadline_time_opt(),
+            task_attr.get_estimated_work_seconds(),
+            task_attr.get_actual_work_seconds(),
+            "pending_until",
+        )
+        .map_err(ApplicationError::TaskTree)?;
+        task_attr.set_pending_until(pending_until);
+        task_attr.set_orig_status(Status::Pending);
+    }
+    Ok(())
 }
 
 fn prospective_next_focus_task_id(task: &TaskHandle) -> Result<Option<Uuid>, ApplicationError> {
@@ -1729,3 +1771,7 @@ mod tests;
 #[cfg(test)]
 #[path = "task_use_case_timezone_tests.rs"]
 mod timezone_tests;
+
+#[cfg(test)]
+#[path = "repetition_pending_tests.rs"]
+mod repetition_pending_tests;

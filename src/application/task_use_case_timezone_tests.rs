@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_support::TestTaskRepository;
+use crate::test_support::{TestFreeTimeManager, TestTaskRepository};
 use chrono::{Local, NaiveDate, TimeZone};
 use std::cell::Cell;
 use std::process::Command;
@@ -100,6 +100,8 @@ fn next_repetition_child(
             expected_actual_work_seconds: None,
         },
         &mut factory,
+        &mut TestFreeTimeManager::new(24 * 60),
+        DEFAULT_END_OF_DAY_OFFSET_MINUTES,
     )
     .unwrap();
 
@@ -201,6 +203,8 @@ fn assert_complete_task_calendar_error(
                 expected_actual_work_seconds: None,
             },
             &mut factory,
+            &mut TestFreeTimeManager::new(24 * 60),
+            DEFAULT_END_OF_DAY_OFFSET_MINUTES,
         ),
         Err(expected_error)
     );

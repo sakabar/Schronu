@@ -199,7 +199,7 @@ impl WebService {
         request: OfflineOperationDto,
     ) -> Result<(), WebReadError> {
         let write = request.prepare(now)?;
-        self.run_mutation_at(now, |repository, _, _| {
+        self.run_mutation_at(now, |repository, free_time_manager, offset| {
             match repository
                 .stage_offline_receipt(request.operation_id, &request)
                 .map_err(WebReadCoreError::ReceiptStorage)?
@@ -224,8 +224,15 @@ impl WebService {
                 SessionWrite::Complete(input) => {
                     let exclude_from_duration_statistics =
                         request.kind == OfflineOperationKind::CompleteWithoutRecording;
-                    apply_completion(repository, input, exclude_from_duration_statistics, now)
-                        .map(|_| ())
+                    apply_completion(
+                        repository,
+                        input,
+                        exclude_from_duration_statistics,
+                        now,
+                        free_time_manager,
+                        offset,
+                    )
+                    .map(|_| ())
                 }
             }
             .map_err(WebReadCoreError::Application)?;

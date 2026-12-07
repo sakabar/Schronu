@@ -1727,6 +1727,10 @@ fn interactive_application(
 include!("runtime_contract_tests.rs");
 
 #[cfg(test)]
+#[path = "repetition_pending_contract_tests.rs"]
+mod repetition_pending_contract_tests;
+
+#[cfg(test)]
 #[path = "rename_contract_tests.rs"]
 mod rename_contract_tests;
 
