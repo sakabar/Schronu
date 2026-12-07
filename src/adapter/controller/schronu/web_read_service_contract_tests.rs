@@ -2467,6 +2467,9 @@ mod offline;
 #[path = "web_repetition_skip_contract_tests.rs"]
 mod repetition_skip;
 
+#[path = "web_repetition_pending_contract_tests.rs"]
+mod repetition_pending;
+
 #[test]
 fn rho_historyは当日の分割予定を一度だけ数え設定の終端と拘束分を返す() {
     let observed = Local.with_ymd_and_hms(2026, 9, 5, 6, 0, 0).unwrap();

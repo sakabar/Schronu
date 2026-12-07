@@ -1358,6 +1358,8 @@ fn test_legacy_repetition_fixed_shape_is_inherited_by_next_occurrence() {
             expected_actual_work_seconds: None,
         },
         &mut factory,
+        &mut crate::test_support::TestFreeTimeManager::new(24 * 60),
+        crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
     )
     .unwrap();
 
@@ -1676,10 +1678,19 @@ fn repetition_skips_roundtrip_and_control_completion_generation() {
         let current = source.get_children().unwrap().remove(0);
         let mut repository = TestTaskRepository::new(vec![source.clone()], yaml_test_now());
         let mut next_id = Uuid::new_v4;
-        complete_task(&mut repository, CompleteTaskInput {
-            task_id: current.get_id().unwrap(), finished_at: yaml_test_now(),
-            additional_actual_work_seconds: 0, expected_actual_work_seconds: None,
-        }, &mut TaskFactory::new(yaml_test_now(), &mut next_id)).unwrap();
+        complete_task(
+            &mut repository,
+            CompleteTaskInput {
+                task_id: current.get_id().unwrap(),
+                finished_at: yaml_test_now(),
+                additional_actual_work_seconds: 0,
+                expected_actual_work_seconds: None,
+            },
+            &mut TaskFactory::new(yaml_test_now(), &mut next_id),
+            &mut crate::test_support::TestFreeTimeManager::new(24 * 60),
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        )
+        .unwrap();
         let next = source.get_children().unwrap().into_iter().find(|task| task.get_status().unwrap() != Status::Done).unwrap();
         let deadline = Local.with_ymd_and_hms(2026, 9, expected_day, 18, 0, 0).unwrap();
         assert_eq!(next.get_deadline_time_opt().unwrap(), Some(deadline));

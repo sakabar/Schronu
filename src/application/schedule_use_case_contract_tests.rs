@@ -523,6 +523,8 @@ fn overnight_daily_repetition_advances_and_matches_the_materialized_occurrence()
                 expected_actual_work_seconds: None,
             },
             &mut TaskFactory::new(now, &mut generate_id),
+            &mut crate::test_support::TestFreeTimeManager::new(24 * 60),
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
         )
         .unwrap();
         let next = parent.get_by_id(next_id).unwrap().unwrap();
@@ -756,6 +758,8 @@ fn complete_task後はcompletion基準の新しい実体回から重複なく再
             expected_actual_work_seconds: None,
         },
         &mut factory,
+        &mut crate::test_support::TestFreeTimeManager::new(24 * 60),
+        crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
     )
     .unwrap();
     let next_id = output.next_repetition_task_id.unwrap();

@@ -66,7 +66,14 @@ fn call_complete_task(
     let operation_now = fixed_now();
     let mut next_id = Uuid::new_v4;
     let mut factory = TaskFactory::new(operation_now, &mut next_id);
-    call_complete_task_with_factory(repository, id, input, operation_now, &mut factory)
+    call_complete_task_with_factory(
+        repository,
+        id,
+        input,
+        operation_now,
+        &mut factory,
+        &DeferAvailability::empty_for_tests(),
+    )
 }
 
 fn assert_application_datetime_error_metadata(expected: ApplicationError) {

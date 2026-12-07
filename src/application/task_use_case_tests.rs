@@ -62,7 +62,13 @@ fn complete_task_with_fresh_factory(
 ) -> Result<CompleteTaskOutput, ApplicationError> {
     let mut next_id = Uuid::new_v4;
     let mut factory = TaskFactory::new(fixed_now(), &mut next_id);
-    complete_task(repository, input, &mut factory)
+    complete_task(
+        repository,
+        input,
+        &mut factory,
+        &mut TestFreeTimeManager::new(24 * 60),
+        DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+    )
 }
 
 #[test]
@@ -1752,6 +1758,8 @@ fn complete_task_expected実績が不一致なら反復taskを準備せず何も
             expected_actual_work_seconds: Some(59),
         },
         &mut factory,
+        &mut TestFreeTimeManager::new(24 * 60),
+        DEFAULT_END_OF_DAY_OFFSET_MINUTES,
     );
 
     assert_eq!(
@@ -1825,6 +1833,8 @@ fn complete_task_反復なしではtask_factoryのidを消費しない() {
             expected_actual_work_seconds: None,
         },
         &mut factory,
+        &mut TestFreeTimeManager::new(24 * 60),
+        DEFAULT_END_OF_DAY_OFFSET_MINUTES,
     )
     .unwrap();
 
@@ -1917,6 +1927,8 @@ fn complete_task_反復anchorの次論理日計算不能をerrorにして変更�
                 expected_actual_work_seconds: None,
             },
             &mut factory,
+            &mut TestFreeTimeManager::new(24 * 60),
+            DEFAULT_END_OF_DAY_OFFSET_MINUTES,
         )
     }));
 
@@ -2001,6 +2013,8 @@ fn complete_task_反復見積補正のoverflowをerrorにして変更しない()
                 expected_actual_work_seconds: None,
             },
             &mut factory,
+            &mut TestFreeTimeManager::new(24 * 60),
+            DEFAULT_END_OF_DAY_OFFSET_MINUTES,
         )
     }));
 
@@ -2085,6 +2099,8 @@ fn complete_task_focus先読み失敗でtaskと反復親を変更しない() {
                 expected_actual_work_seconds: None,
             },
             &mut factory,
+            &mut TestFreeTimeManager::new(24 * 60),
+            DEFAULT_END_OF_DAY_OFFSET_MINUTES,
         )
     });
 
@@ -2176,6 +2192,8 @@ fn complete_task_唯一の反復子から次回taskを生成したらfocusを返
             expected_actual_work_seconds: None,
         },
         &mut factory,
+        &mut TestFreeTimeManager::new(24 * 60),
+        DEFAULT_END_OF_DAY_OFFSET_MINUTES,
     )
     .unwrap();
 
@@ -2260,6 +2278,8 @@ fn complete_task_繰り返しtaskを生成して見積もりを補正する() {
             expected_actual_work_seconds: None,
         },
         &mut factory,
+        &mut TestFreeTimeManager::new(24 * 60),
+        DEFAULT_END_OF_DAY_OFFSET_MINUTES,
     )
     .unwrap();
     let after_completion = Local::now();
@@ -2482,6 +2502,8 @@ fn complete_task_反復child追加のhierarchy_grant失敗で全状態を変更�
                 expected_actual_work_seconds: None,
             },
             &mut factory,
+            &mut TestFreeTimeManager::new(24 * 60),
+            DEFAULT_END_OF_DAY_OFFSET_MINUTES,
         )
     });
 
@@ -2544,6 +2566,8 @@ fn complete_task_反復taskのuuidが既存taskと衝突する場合は変更し
             expected_actual_work_seconds: None,
         },
         &mut factory,
+        &mut TestFreeTimeManager::new(24 * 60),
+        DEFAULT_END_OF_DAY_OFFSET_MINUTES,
     );
 
     assert!(matches!(
@@ -2592,6 +2616,8 @@ fn complete_task_反復taskはoperation固定のidentityを使う() {
             expected_actual_work_seconds: None,
         },
         &mut factory,
+        &mut TestFreeTimeManager::new(24 * 60),
+        DEFAULT_END_OF_DAY_OFFSET_MINUTES,
     )
     .unwrap();
 

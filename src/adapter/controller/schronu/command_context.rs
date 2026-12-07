@@ -1805,6 +1805,8 @@ impl FinishPlacementCommandContext for CliCommandContext<'_, '_, '_> {
             input,
             exclude_from_duration_statistics,
             self.task_factory,
+            self.free_time_manager,
+            self.config.end_of_day_offset_minutes,
         )
         .map(|output| output.next_focus_task_id)
     }
