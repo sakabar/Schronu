@@ -193,7 +193,7 @@ fn オフライン日別負荷は十四日すべての行から選択日を開�
     let listeners = class_click_listeners(dom.render_immediate_to_vec().edits, "load-day");
     let html = dioxus::ssr::render(&dom);
     assert!(html.contains("2026-11-25から14日の負荷"));
-    assert!(html.contains("8日目以降は予定の保存範囲外"));
+    assert!(html.contains("<div class=\"load-horizon-divider\">7日後以降は予定の保存範囲外</div>"));
     assert_eq!(html.matches("予定の明細は保存範囲外です。").count(), 7);
     let refresh = html
         .split_once("class=\"load-refresh\"")
@@ -253,7 +253,7 @@ fn 日別負荷の超過は余差を除き帯の余差と空きを維持する()
 }
 
 #[test]
-fn 日別負荷は開始曜日にかかわらず八日目の直前に区切りを表示する() {
+fn 日別負荷は開始曜日にかかわらず七日後の直前に区切りを表示する() {
     for (day, earlier_in_week) in [(25, 2), (30, 0)] {
         let mut dom = VirtualDom::new_with_props(
             fourteen_day_root,
@@ -265,8 +265,8 @@ fn 日別負荷は開始曜日にかかわらず八日目の直前に区切り�
         dom.rebuild_to_vec();
         let html = dioxus::ssr::render(&dom);
         let (before, after) = html
-            .split_once("<div class=\"load-horizon-divider\">8日目以降</div>")
-            .expect("日別負荷に8日目以降の区切りが必要");
+            .split_once("<div class=\"load-horizon-divider\">7日後以降</div>")
+            .expect("日別負荷に7日後以降の区切りが必要");
         let day_button = "<button class=\"load-day";
         assert_eq!(before.matches(day_button).count(), 7);
         assert_eq!(after.matches(day_button).count(), 7);

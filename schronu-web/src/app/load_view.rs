@@ -253,7 +253,7 @@ pub(crate) fn LoadView(
                                     for (day_index, row) in week.iter().cloned().enumerate() {
                                         if week_start + day_index == 7 {
                                             div { class: "load-horizon-divider",
-                                                if offline_last_schedule_date.is_some() { "8日目以降は予定の保存範囲外" } else { "8日目以降" }
+                                                if offline_last_schedule_date.is_some() { "7日後以降は予定の保存範囲外" } else { "7日後以降" }
                                             }
                                         }
                                         BandDayRow {
