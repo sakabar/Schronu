@@ -844,7 +844,6 @@ fn is_carry_lock_mutation(action: &ComponentAction) -> bool {
             | ComponentAction::SetRepetitionSkip(_)
             | ComponentAction::DeferTask { .. }
             | ComponentAction::CreateTask(_)
-            | ComponentAction::AddSession { .. }
             | ComponentAction::RestartSessionWithoutRecording(_)
             | ComponentAction::DiscardSession(_)
             | ComponentAction::RecordSession(_)

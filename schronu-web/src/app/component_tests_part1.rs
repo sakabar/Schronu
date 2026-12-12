@@ -1589,34 +1589,40 @@ fn 一覧のセッション追加が拒否された場合は一覧tabに留ま�
         assert_eq!(state.active_tab(), ActiveTab::List);
         assert_eq!(task_name_filter, "絞り込み中");
     }
+}
 
-    reduce_component_action_at(
-        &mut state,
-        &storage,
-        1_000,
-        ComponentAction::EnableCarryLock,
-    );
-    let mut task_name_filter = "ロック中".to_owned();
-    let previous_session_count = state.sessions().len();
-    let effect = reduce_component_action_at(
-        &mut state,
-        &storage,
-        1_001,
-        ComponentAction::AddSession {
-            task: task(COMPLETE_ID),
-            is_leaf: true,
-        },
-    );
-    reset_task_name_filter_after_session_add(
-        &mut task_name_filter,
-        previous_session_count,
-        state.sessions().len(),
-    );
+#[test]
+fn ロック中の一覧追加は複数件を保存しロックを維持してセッションへ移る() {
+    let storage = MemoryStorage::default();
+    let mut client = ComponentOrchestrator::new();
+    client.mount(&storage, 1_000);
+    client.action(&storage, 1_000, ComponentAction::EnableCarryLock);
 
-    assert_eq!(effect, ClientEffect::None);
-    assert_eq!(state.sessions().len(), 1);
-    assert_eq!(state.active_tab(), ActiveTab::List);
-    assert_eq!(task_name_filter, "ロック中");
+    for (count, id) in [(1, RECORD_ID), (2, COMPLETE_ID)] {
+        let now = 1_000 + count as u64;
+        client.action(&storage, now, ComponentAction::SwitchTab(ActiveTab::List));
+        client.edit_task_name_filter(&storage, "task".to_owned());
+        let effect = client.start_session_from_list(&storage, now, task(id), true);
+        let state = client.state().unwrap();
+        assert_eq!(effect, ClientEffect::None);
+        assert_eq!(state.sessions().len(), count);
+        assert!(state.carry_lock_locked());
+        assert_eq!(state.active_tab(), ActiveTab::Session);
+        assert!(client.task_name_filter().is_empty());
+    }
+
+    let (mut restored, _) = initialize_client(&storage, 2_000);
+    assert!(restored.carry_lock_locked());
+    assert_eq!(restored.sessions(), client.state().unwrap().sessions());
+    for action in [
+        ComponentAction::RecordSession(RECORD_ID.to_owned()),
+        ComponentAction::CompleteSession(COMPLETE_ID.to_owned()),
+    ] {
+        assert_eq!(
+            reduce_component_action_at(&mut restored, &storage, 2_001, action),
+            ClientEffect::None
+        );
+    }
 }
 
 #[test]
@@ -1667,10 +1673,6 @@ fn 持ち歩きロックはguard対象actionの期限を延長し最初のsessio
     for action in [
         ComponentAction::AutoSession,
         ComponentAction::TimedAutoSession(30),
-        ComponentAction::AddSession {
-            task: task(RECORD_ID),
-            is_leaf: true,
-        },
         ComponentAction::RestartSessionWithoutRecording(RECORD_ID.to_owned()),
         ComponentAction::DiscardSession(RECORD_ID.to_owned()),
         ComponentAction::RecordSession(RECORD_ID.to_owned()),
@@ -1689,10 +1691,6 @@ fn 持ち歩きロックはguard対象actionの期限を延長し最初のsessio
     for action in [
         ComponentAction::AutoSession,
         ComponentAction::TimedAutoSession(30),
-        ComponentAction::AddSession {
-            task: task(RECORD_ID),
-            is_leaf: true,
-        },
         ComponentAction::RestartSessionWithoutRecording(RECORD_ID.to_owned()),
         ComponentAction::DiscardSession(RECORD_ID.to_owned()),
         ComponentAction::RecordSession(RECORD_ID.to_owned()),
@@ -1717,16 +1715,12 @@ fn 持ち歩きロックはguard対象actionの期限を延長し最初のsessio
             ComponentAction::ArmCarryLock,
         );
 
-        let adds_first_session =
-            matches!(&action, ComponentAction::AddSession { is_leaf: true, .. });
         let _ = reduce_component_action_at(&mut action_state, &action_storage, 2_001, action);
 
-        let expected = if adds_first_session {
-            crate::client::carry_lock::CarryLockMode::Locked
-        } else {
+        assert_eq!(
+            action_state.carry_lock_mode(),
             crate::client::carry_lock::CarryLockMode::ArmedUntil(17_001)
-        };
-        assert_eq!(action_state.carry_lock_mode(), expected);
+        );
     }
 
     reduce_component_action_at(&mut state, &storage, 2_000, ComponentAction::ArmCarryLock);
@@ -1821,8 +1815,8 @@ fn 持ち歩きロックはguard対象actionの期限を延長し最初のsessio
     );
     assert_eq!(
         failing_state.carry_lock_mode(),
-        crate::client::carry_lock::CarryLockMode::ArmedUntil(18_000),
-        "localStorage失敗でもdispatch時点から期限を延長する"
+        crate::client::carry_lock::CarryLockMode::ArmedUntil(17_000),
+        "一覧からの追加は保存失敗時も期限を延長しない"
     );
 }
 
@@ -1859,7 +1853,7 @@ fn 一時許可中に一覧から最初のsessionを追加すると即時再ロ�
 }
 
 #[test]
-fn sessionが0件から1件へ増えない追加では一時許可を維持する() {
+fn 一覧追加の重複と2件目と保存失敗では一時許可の期限を延長しない() {
     let storage = MemoryStorage::default();
     let (mut state, _) = initialize_client(&storage, 1_000);
     reduce_component_action_at(
@@ -1891,7 +1885,7 @@ fn sessionが0件から1件へ増えない追加では一時許可を維持す�
     assert_eq!(state.sessions().len(), 1);
     assert_eq!(
         state.carry_lock_mode(),
-        crate::client::carry_lock::CarryLockMode::ArmedUntil(17_001)
+        crate::client::carry_lock::CarryLockMode::ArmedUntil(17_000)
     );
 
     reduce_component_action_at(
@@ -1906,7 +1900,7 @@ fn sessionが0件から1件へ増えない追加では一時許可を維持す�
     assert_eq!(state.sessions().len(), 2);
     assert_eq!(
         state.carry_lock_mode(),
-        crate::client::carry_lock::CarryLockMode::ArmedUntil(17_002)
+        crate::client::carry_lock::CarryLockMode::ArmedUntil(17_000)
     );
 
     let failing_storage = MemoryStorage::failing_writes();
@@ -1935,7 +1929,7 @@ fn sessionが0件から1件へ増えない追加では一時許可を維持す�
     assert!(failing_state.sessions().is_empty());
     assert_eq!(
         failing_state.carry_lock_mode(),
-        crate::client::carry_lock::CarryLockMode::ArmedUntil(17_001)
+        crate::client::carry_lock::CarryLockMode::ArmedUntil(17_000)
     );
 }
 

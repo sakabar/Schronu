@@ -160,7 +160,13 @@ pub(super) fn OfflineView(
     let state = Rc::new(state);
     let for_actions = state.clone();
     let on_action = use_callback(move |action: Action| {
-        if !authorize.call(()) {
+        if matches!(action, Action::Start(_)) {
+            if busy {
+                return;
+            }
+            lock.write()
+                .observe_monotonic_time(browser_monotonic_now_ms());
+        } else if !authorize.call(()) {
             return;
         }
         let now = browser_now_epoch_ms();
@@ -225,7 +231,7 @@ pub(super) fn OfflineView(
                 }
                 Sessions { state: state.clone(), offset_at, blocked, busy, authorize, on_action }
             } else if active_tab == ActiveTab::List {
-                Schedule { state: state.clone(), date: selected_date.clone(), view, list_selection, date_error, deviation_order, completed_ascending, timezone, today, current_logical_date, blocked, on_action,
+                Schedule { state: state.clone(), date: selected_date.clone(), view, list_selection, date_error, deviation_order, completed_ascending, timezone, today, current_logical_date, busy, on_action,
                     on_select: select_date,
                     on_select_date,
                     on_date_input_change,

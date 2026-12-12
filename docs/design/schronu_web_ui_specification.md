@@ -717,11 +717,13 @@ display_sleep = BASE_SLEEP_MINUTES * 60 + display_buffer
 
 `CarryLockState`は`Normal`、`Locked`、`ArmedUntil(monotonic_deadline_ms)`を持つ。`ArmedUntil`は`Performance.now()`相当の単調時計を基準に15秒後を期限とし、セッション経過時間などに使う壁時計とは分離する。一時許可の残り秒数も単調時計から算出する。単調時計が後退した場合も安全側へ倒して`Locked`へ戻す。即時再ロックは`ArmedUntil`の期限と最後の単調時計観測値をmemoryから破棄して`Locked`へ戻し、保存済みの`enabled: true`とwarningは変更しない。
 
-すべてのcomponent actionは同じreducerを通し、reducerはaction処理前に期限を観測する。`AutoSession`、`AddSession`、`DiscardSession`、`RecordSession`、`CompleteSession`、`CompleteSessionWithoutRecording`、`ResumeCompletionConflict`、`ConfirmCompletionConflict`、`ConfirmRepositoryChecked`を変更操作とする。`Locked`ではこれらをeffectなしで拒否し、`ArmedUntil`ではdispatch時点の単調時刻から15秒後へ期限を更新してから処理する。成功、失敗、local stateが実際に変化したかには依存しない。ただし、最初のsession追加成功後は後述の即時再ロックを優先する。tab切替、tick、日付選択とresponse適用では期限を更新しない。
+すべてのcomponent actionは同じreducerを通し、reducerはaction処理前に期限を観測する。`AutoSession`、`DiscardSession`、`RecordSession`、`CompleteSession`、`CompleteSessionWithoutRecording`、`ResumeCompletionConflict`、`ConfirmCompletionConflict`、`ConfirmRepositoryChecked`などの封印対象操作は、`Locked`ではeffectなしで拒否し、`ArmedUntil`ではdispatch時点の単調時刻から15秒後へ期限を更新してから処理する。成功、失敗、local stateが実際に変化したかには依存しない。tab切替、tick、日付選択とresponse適用では期限を更新しない。
+
+一覧からの手動追加は、オンラインの`AddSession`、オフラインの`Action::Start`ともに封印対象から除く。`Locked`のまま追加でき、`ArmedUntil`では成否にかかわらず期限を延長しない。
 
 `RelockCarryLock`は変更操作ではなく、期限観測後にmutation guardより前で処理する。`ArmedUntil`だけを`Locked`へ戻し、`Normal`と`Locked`ではno-opとする。
 
-一時許可中に一覧または自動選定からsessionの追加が成功し、件数が0件から1件になった場合は、追加のdispatchによる15秒期限の更新より優先し、追加成功後に`Locked`へ戻す。追加前後の件数がこの遷移に一致しない場合は一時許可を維持する。この再ロックはmemory上の期限だけを破棄し、保存済みの`enabled: true`とwarningを変更しない。
+一時許可中に一覧または自動選定からsessionの追加が成功し、件数が0件から1件になった場合は、直ちに`Locked`へ戻す。追加前後の件数がこの遷移に一致しない場合は一時許可を維持する。この再ロックはmemory上の期限だけを破棄し、保存済みの`enabled: true`とwarningを変更しない。
 
 ## 7. UI behavior
 
@@ -788,7 +790,7 @@ SSR初期HTMLとbrowser側のhydration前表示は、同じ非blockingな復元s
 - 予定・完了一覧とρ推移で、非公開の`DateNavigation`による曜日button、日付入力、入力errorの描画とCSSを共有する。一覧では日付button直下、task table直上に日付入力とtask名検索を並べる。全幅で`154px minmax(0, 1fr)`の2列gridとし、間隔は8px、coarse pointerでは左列を162pxにする。日付入力と「→」のsubmit buttonは1pxの外枠を共有し、入力幅116px、button幅は通常36px、coarse pointerでは44pxとする。移動buttonのARIA名は「入力した日付を表示」とする。検索非表示時も日付欄は固定幅で左に置く。日付errorはformの外、検索の後ろへ置き、2列全体にまたがる追加行として表示する。正常時は追加行を生成しない。
 - 日付入力は「全て」選択中も表示する。`M/D`と`YYYY/M/D`を受け、Enterと内包する「→」buttonのどちらでも送信する。空または空白だけなら何もせず、不正入力は`aria-invalid`と説明要素でfieldに関連付けたerrorを表示する。妥当な入力は`YYYY/M/D`へ正規化し、日付buttonを選択した場合は入力とerrorを消去する。編集結果はview stateへ保存してreload後も復元し、妥当な送信だけ既存の日付選択経路へ正規化済み`YYYY-MM-DD`を渡して日付別選択へ切り替える。
 - オンラインの日別負荷の日付rowを選ぶと、予定一覧へ移って対象日の `list_tasks` を1回送る。予定一覧の日付buttonで対象日を選択できる場合は日付欄を空にし、範囲外なら `YYYY/M/D` を入れる。共有検索文字列を維持し、日付欄のerrorを消去して選択日と日付欄をview stateへ保存する。
-- task名検索文字列は日付別と「全て」で共有してview stateへ保存し、日付・tab切替とreloadで維持する。一覧からセッションをlocalStorageへ追加できた場合だけ共有検索文字列を空へ戻し、選択日と日付入力は維持する。追加の保存失敗、重複、rank非0、持ち歩きロックによる拒否時は検索文字列も維持する。
+- task名検索文字列は日付別と「全て」で共有してview stateへ保存し、日付・tab切替とreloadで維持する。一覧からセッションをlocalStorageへ追加できた場合だけ共有検索文字列を空へ戻し、選択日と日付入力は維持する。保存失敗、重複、rank非0による拒否時は検索文字列も維持する。
 - 入力の前後空白を除外して小文字化し、task名を小文字化した文字列への部分一致で取得済みrowを即時に絞り込む。空または空白だけなら全rowを表示し、Unicode正規化と全角・半角変換は行わない。同一occurrenceの複数segmentは一致する全rowを残し、新しい日付のresponseにも保持中の条件を適用する。
 - 全件検索は日付別検索と共有する文字列と同じ純粋helperを使い、表示できる取得結果がある場合に表示する。両一覧の往復、全件無効化後、reload後も文字列を維持する。一致する全行を描画し、検索をclearすると取得済みの全行を描画する。
 - オンライン・オフライン共通の一覧画面は、mount時にAndroid・iPad・iPhoneのいずれかと判定した場合、検索欄への自動focusを抑える。UAの`Android`・`iPad`・`iPhone`に加え、デスクトップ表示向けに`navigator.platform`が`MacIntel`かつ`maxTouchPoints > 1`ならiPad、`Linux armv81`かつ`maxTouchPoints > 0`ならAndroid、`iPhone`ならiPhoneと判定する。その他の環境はタッチ対応PCを含め、mountごとに自動focusを1回分保持する。検索欄がmount済みで、通常通信やオフライン準備による`inert`が解除された時点で`set_focus(true)`を呼ぶ。予定・全件・完了でこの状態を共有し、tab再選択、日付変更、一覧mode切替を同じmount内で処理する。
@@ -805,7 +807,7 @@ SSR初期HTMLとbrowser側のhydration前表示は、同じ非blockingな復元s
 - `is_leaf == true`の実task rowだけに「セッション」buttonを表示する。`is_leaf == false`のrowとprojected rowではセッションbuttonとそのclick listenerを生成せず、client stateへ手動追加要求が直接渡されても拒否する。projected rowはrankと`is_leaf`にかかわらず操作不可とする。
 - 日付別・全件一覧の`ScheduledTask`はoptionalな`start_time_epoch_ms`を持つ。serverはtask本体の`start_time`をepoch millisecondsで返し、予定segment開始時刻とは区別する。browserは既存の1秒tickの現在epoch millisecondsと比較し、`start_time_epoch_ms > now`の場合だけ黄色背景`--session-start-future`、枠線`--session-start-future-border`、文字`--ink`にし、hover時は背景を`--session-start-future-hover`にする。開始時刻前の配色の値は`main.css`の`:root`を正本とする。同値・過去は従来の緑(`--green: #27845e`、hoverは`--green-dark: #196846`)とし、緑のbuttonの文字は白を維持する。時計後退時も再判定し、通信・追加timerは不要とする。旧responseやcacheでfieldが欠落した場合は緑とし、disabled・追加済み表示・操作条件は維持する。
 - 「セッション」click時はrowのtask snapshotと`is_leaf`、client現在時刻からsessionを作り、localStorageへ保存する。追加成功後はtask名検索文字列を空にして取得済みrowへの絞り込みを解除し、セッションtabへ切り替え、更新後のview stateを保存する。追加前後のsession件数が増えた場合だけ成功とし、server通信は行わない。
-- 全件一覧と日付別一覧のどちらからセッションを追加しても、成功時だけ共有検索文字列を空にする。
+- オンライン・オフラインともに日付別一覧と「全て」の「＋」は、持ち歩きロック中も有効とし、追加成功時だけ共有検索文字列を空にする。オフラインの保存・同期中は「＋」を無効化し、操作を受け付けない。
 - 持ち歩きロックの一時許可中に一覧からの追加成功で件数が0件から1件になった場合は、セッションtabへの切替とともに即時再ロックする。
 - `work_sessions`に同一UUIDがあれば、そのUUIDの全rowでbuttonをdisabledにする。全幅で追加済みを「✓」で示し、ARIA labelも追加済みであることを表す。
 - 全件一覧ではoccurrence identity(actualは`task_id`、projectedは`occurrence_key`)と`schedule_date`、`segment_index`を組み合わせてrow keyとし、同一occurrenceの複数segmentを個別に描画する。予定列は`YYYY/MM/DD(曜)`とする。葉行の操作cellには「＋/✓」だけを置き、先送りを描画しない。親行はclick listenerのない空の操作cellとする。
@@ -1010,7 +1012,7 @@ server操作ごとに`operation_now`は1回だけ取得し、経過秒算出、�
 - 各endpointの成功型がsnapshotを持ち、error型がsnapshotを持たず、clientがerror時に直前snapshotを維持することを検証する。
 - error codeごとの`retry_advice`がerror表と一致し、`manual_check`では同一requestをそのまま再送しないことを検証する。完了実績競合だけは明示確認後に期待実績を置換した新requestを送る。
 - 持ち歩きロックのkeyなし・正常値・不正JSON・未知version・読込失敗、元value維持、memory-first有効化、storage-first解除、一時許可非永続化を検証する。
-- 単調時計による15秒境界と時計後退、閲覧操作と確認キャンセルでは期限を維持し、全変更操作のdispatchごとに成否を問わず期限を15秒後へ更新することを検証する。完了実績競合の再完了と計測再開も同じguardを通す。
+- 単調時計による15秒境界と時計後退で再ロックすることを検証する。閲覧操作、確認キャンセル、一覧からのセッション追加では期限を延長せず、封印対象操作のdispatchごとに成否を問わず期限を15秒後へ更新することを検証する。完了実績競合の再完了と計測再開も同じguardを通す。
 - 一時許可中に一覧と自動選定の各経路で最初のsessionを追加すると即時再ロックし、追加失敗、重複、自動選定結果なし、server error、1件以上からの追加では一時許可を維持することを検証する。
 - actionとresponseの製品orchestrator経路で、最後のsession削除成功時だけセッションtabから一覧tabへ移ることを検証する。複数session、server失敗、localStorage削除失敗、他tab表示中では遷移しないことも固定する。
 - 全件状態の未取得、取得中、取得済み、取得失敗、無効状態を検証する。page連結中は公開せず、最終成功でだけ原子的に公開し、途中失敗時にbufferを破棄してretryが`cursor: None`から始まることを固定する。
@@ -1052,7 +1054,7 @@ server操作ごとに`operation_now`は1回だけ取得し、経過秒算出、�
 - 全件取得を除く利用者起点のserver通信では全画面待機表示と背面の`inert`が即時に有効になり、最後のresponseまで維持されることを確認する。全件取得とreload背景更新ではoverlayを出さず、前者は一覧内statusとtab切替中のpage継続、後者はstale表示、再試行、成功時だけの一覧置換、失敗時維持、local操作許可とserver依存操作の二重guardを確認する。
 - 持ち歩きロックbarのsticky表示、3状態、残り秒表示、`aria-live`対象、通常モードへの確認付き復帰を確認する。`Locked`では状態文言が44px以上の長押しbutton内にあり、独立した状態blockがなく、解除`details`だけが次の行にあることと、34rem以下でも汎用縦積み規則を適用しないことをcomponent testとCSS contract testで固定する。
 - pointer・Space・Enterの1.0秒長押し成立と、pointerup・leave・cancel・blur・window scroll・短いkeyupでの中断を確認する。
-- ロック中も画面表示・更新、scroll、tab切替、日付選択、一覧取得が機能し、全変更操作が無効になることを確認する。破棄完了の確認は一時許可を消費せず確定時に消費し、完了実績競合の再完了・計測再開は新たな許可を消費することを確認する。
+- ロック中も画面表示・更新、scroll、tab切替、日付選択、一覧取得が機能し、封印対象操作が無効になることを確認する。オンライン・オフラインの日付別一覧と「全て」で「＋」から計測を開始でき、セッションtabへの遷移後もロックが続くことを確認する。破棄完了の確認は一時許可を消費せず確定時に消費し、完了実績競合の再完了・計測再開は新たな許可を消費することを確認する。
 - 2件以上の同時計測とreload復元を確認する。
 - 端末設定、日本時間、地域の切り替えでepochの表示時刻が変わり、日をまたぐ表示に月日がつくことを確認する。reload後の設定復元と、一覧の日付が日本時間のserver返却値に従うことを確認する。
 - UI表示文字列を検索し、「フォーカス」が存在しないことを確認する。

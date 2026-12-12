@@ -101,6 +101,7 @@ pub fn ListView(
     filter_text: String,
     #[props(default)] all_tasks_status: Option<AllTasksViewStatus>,
     #[props(default)] matching_task_count: Option<usize>,
+    #[props(default)] session_start_blocked: bool,
     #[props(default)] mutations_locked: bool,
     #[props(default)] mutation_globally_blocked: bool,
     #[props(default)] server_actions_blocked: bool,
@@ -114,6 +115,8 @@ pub fn ListView(
     on_filter_change: EventHandler<String>,
 ) -> Element {
     let offline = offline_row_status.is_some();
+    let server_mutations_blocked =
+        offline || mutations_locked || mutation_globally_blocked || server_actions_blocked;
     let search_available = matching_task_count.is_some()
         || all_tasks_status
             .as_ref()
@@ -202,9 +205,8 @@ pub fn ListView(
                                     status: row.task.task_id.as_ref().and_then(|id| offline_row_status.as_ref()?.get(id).copied()),
                                     skip_request: if offline { None } else { skip_request_for_row(&row.occurrence, &repetition_skip_sources) },
                                     row,
-                                    mutations_locked,
-                                    mutation_globally_blocked,
-                                    server_actions_blocked: server_actions_blocked || offline,
+                                    session_start_blocked,
+                                    server_mutations_blocked,
                                     on_start_session,
                                     on_defer_task,
                                     on_repetition_skip,
@@ -691,9 +693,8 @@ fn TaskRow(
     row: ListRowViewModel,
     show_separators: bool,
     active: bool,
-    mutations_locked: bool,
-    mutation_globally_blocked: bool,
-    server_actions_blocked: bool,
+    session_start_blocked: bool,
+    server_mutations_blocked: bool,
     on_start_session: EventHandler<(SessionTask, bool)>,
     skip_request: Option<crate::RepetitionSkipRequest>,
     on_repetition_skip: EventHandler<crate::RepetitionSkipRequest>,
@@ -752,6 +753,8 @@ fn TaskRow(
         "session-start"
     };
     let button_text = if active { "✓" } else { "＋" };
+    let start_disabled = active || session_start_blocked;
+    let defer_disabled = active || server_mutations_blocked;
     let task = row.task.actionable_task();
     let defer_task_id = row.task.task_id.clone();
     let defer_task_id_on_confirm = defer_task_id.clone();
@@ -803,8 +806,8 @@ fn TaskRow(
                 if is_projected && skip_request.is_some() {
                     button { class: "task-skip-menu", r#type: "button",
                         aria_label: format!("{}: 見込みの操作", task_name), aria_expanded: confirming_skip(),
-                        disabled: mutations_locked || mutation_globally_blocked || server_actions_blocked,
-                        onclick: move |_| if !mutations_locked && !mutation_globally_blocked && !server_actions_blocked { confirming_skip.toggle(); },
+                        disabled: server_mutations_blocked,
+                        onclick: move |_| if !server_mutations_blocked { confirming_skip.toggle(); },
                         "⋯"
                     }
                 }
@@ -816,9 +819,9 @@ fn TaskRow(
                         class: start_class,
                         r#type: "button",
                         aria_label: button_label,
-                        disabled: active || mutations_locked,
+                        disabled: start_disabled,
                         onclick: move |_| {
-                            if !active && !mutations_locked {
+                            if !start_disabled {
                                 on_start_session.call((task.clone(), is_leaf));
                             }
                         },
@@ -831,9 +834,9 @@ fn TaskRow(
                             class: "task-defer",
                             r#type: "button",
                             aria_label: format!("{}: 先送り", task_name),
-                            disabled: active || mutations_locked || mutation_globally_blocked || server_actions_blocked,
+                            disabled: defer_disabled,
                             onclick: move |_| {
-                                if !active && !mutations_locked && !mutation_globally_blocked && !server_actions_blocked {
+                                if !defer_disabled {
                                     if defer_confirmation.is_some() {
                                         confirming_defer.set(true);
                                     } else {
@@ -917,7 +920,7 @@ fn TaskRow(
         if confirming_skip() {
             if let Some(request) = skip_request {
                 SkipConfirmation { request, task_name: task_name.clone(), deadline_label: deadline.to_owned(),
-                    blocked: mutations_locked || mutation_globally_blocked || server_actions_blocked,
+                    blocked: server_mutations_blocked,
                     on_cancel: move |_| confirming_skip.set(false),
                     on_change: move |request| { confirming_skip.set(false); on_repetition_skip.call(request); },
                 }
@@ -945,9 +948,9 @@ fn TaskRow(
                             button {
                                 class: "task-defer-confirm",
                                 r#type: "button",
-                                disabled: active || mutations_locked || mutation_globally_blocked || server_actions_blocked,
+                                disabled: defer_disabled,
                                 onclick: move |_| {
-                                    if !active && !mutations_locked && !mutation_globally_blocked && !server_actions_blocked {
+                                    if !defer_disabled {
                                         confirming_defer.set(false);
                                         if let (Some(task_id), Some(plan)) = (
                                             defer_task_id_on_confirm.clone(),
