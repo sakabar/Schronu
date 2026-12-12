@@ -87,8 +87,13 @@ fn session_start_color_uses_task_time_with_inclusive_boundary_in_both_lists() {
 }
 
 #[test]
-fn future_session_start_preserves_active_and_lock_guards() {
-    for (active, locked) in [(true, false), (false, true)] {
+fn future_session_start_allows_locked_lists_but_rejects_active_tasks() {
+    for (active, locked, all) in [
+        (true, false, false),
+        (true, true, true),
+        (false, true, false),
+        (false, true, true),
+    ] {
         let mut task_row = row("color-task", false, true);
         task_row.task.start_time_epoch_ms = Some(1_001);
         task_row.defer_plan = None;
@@ -98,7 +103,7 @@ fn future_session_start_preserves_active_and_lock_guards() {
             StartColorProps {
                 rows: vec![task_row],
                 now_epoch_ms: 1_000,
-                all: false,
+                all,
                 locked,
                 active,
                 events: events.clone(),
@@ -107,11 +112,20 @@ fn future_session_start_preserves_active_and_lock_guards() {
         let listeners = rebuild_with_click_listeners(&mut dom);
         let html = dioxus::ssr::render(&dom);
         assert!(html.contains("class=\"session-start is-future\""), "{html}");
-        assert!(html.contains("disabled=true"), "{html}");
+        let label = if active {
+            "セッション追加済み"
+        } else {
+            "セッションに追加"
+        };
+        assert_eq!(
+            html.contains(&format!("{label}\" disabled=true")),
+            active,
+            "{html}"
+        );
         for id in listeners {
             dispatch_click(&dom, id);
         }
-        assert!(events.lock().unwrap().is_empty());
+        assert_eq!(events.lock().unwrap().len(), usize::from(!active));
     }
 }
 

@@ -123,7 +123,7 @@ fn mutation_safety全体停止は先送りbuttonを無効化する() {
 }
 
 #[test]
-fn carry_lockはsession追加と先送りを無効化し日付選択は維持する() {
+fn carry_lock中もsession追加と日付選択は可能で先送りは拒否する() {
     let events = Arc::new(Mutex::new(Vec::new()));
     let mut dom = VirtualDom::new_with_props(
         root,
@@ -147,6 +147,7 @@ fn carry_lockはsession追加と先送りを無効化し日付選択は維持す
     fn locked_root(props: RootProps) -> Element {
         let date_events = Arc::clone(&props.events);
         let task_events = Arc::clone(&props.events);
+        let defer_events = Arc::clone(&props.events);
         rsx! {
             ListView {
                 dates: props.dates,
@@ -163,7 +164,7 @@ fn carry_lockはsession追加と先送りを無効化し日付選択は維持す
                     .lock()
                     .unwrap()
                     .push(format!("task:{}:{is_leaf}", task.task_id)),
-                on_defer_task: move |_| {},
+                on_defer_task: move |_| defer_events.lock().unwrap().push("defer".to_owned()),
                 on_filter_change: move |filter: String| props.events
                     .lock()
                     .unwrap()
@@ -186,17 +187,23 @@ fn carry_lockはsession追加と先送りを無効化し日付選択は維持す
             events: Arc::clone(&events),
         },
     );
-    let ids = rebuild_with_click_listeners(&mut locked);
+    locked.rebuild_in_place();
     let html = dioxus::ssr::render(&locked);
-    assert!(
-        html.contains("class=\"session-start\"") && html.contains("disabled=true"),
-        "{html}"
-    );
+    assert!(html.contains("task task-id: セッションに追加\""), "{html}");
+    assert!(!html.contains("セッションに追加\" disabled=true"), "{html}");
     assert!(html.contains("先送り\" disabled=true"), "{html}");
-    for id in ids {
-        dispatch_click(&locked, id);
+    click_control(&locked, Control::Attribute("title", "2026-09-12"));
+    for label in [
+        "task task-id: セッションに追加",
+        "task task-id: 先送り",
+        "task parent: 先送り",
+    ] {
+        click_control(&locked, Control::Attribute("aria-label", label));
     }
-    assert_eq!(*events.lock().unwrap(), ["date:2026-09-12"]);
+    assert_eq!(
+        *events.lock().unwrap(),
+        ["date:2026-09-12", "task:task-id:true"]
+    );
 }
 
 fn build(props: RootProps) -> (VirtualDom, Vec<dioxus::dioxus_core::ElementId>) {

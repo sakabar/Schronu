@@ -308,6 +308,21 @@ async function savedSchedule(page) {
     assert.doesNotMatch(await page.evaluate("document.body.innerText"), /準備完了|準備が完了しました/);
 }
 
+async function lockFromList(page) {
+    await page.click("セッション");
+    await page.click("持ち歩きロック");
+    await page.show("操作ロック中");
+    await page.click("一覧");
+}
+
+async function startWhileLocked(page, name, expectedSessions = 1) {
+    await page.click(name + ": セッションに追加");
+    await page.show("操作ロック中");
+    await page.show("記録して完了");
+    assert.equal(await page.evaluate("document.querySelectorAll('.session-card').length"), expectedSessions);
+    assert.equal(await page.evaluate("document.querySelectorAll('.session-actions button:enabled').length"), 0);
+}
+
 async function selectSavedDate(page, date) {
     await page.click(date);
     await until("selected " + date, () => page.evaluate(
@@ -446,10 +461,9 @@ test("offline session opens a saved URL while locked after a cold restart", {
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
             await savedSchedule(page);
             await selectSavedTaskDate(page);
-            await page.click(taskName + ": セッションに追加");
-            await page.show("記録して完了");
-            await page.click("持ち歩きロック");
-            await page.show("操作ロック中");
+            await lockFromList(page);
+            await startWhileLocked(page, taskName);
+            assert.equal(page.apiRequestCount(), 0);
         }, { offlineAtStartup: true });
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
             await page.show("操作ロック中");
@@ -687,8 +701,10 @@ test("offline schedule, cold timer restoration and replay of a committed split",
                 if (await page.evaluate("Boolean(document.querySelector('.task-list-view .session-start'))")) break;
             }
             for (const width of [320, 412, 1024]) onlineLayouts.set(width, await scheduleLayout(page, width));
-            await page.click(taskName + ": セッションに追加");
-            await page.show("記録して完了");
+            await lockFromList(page);
+            await startWhileLocked(page, taskName);
+            await page.click("通常モードへ戻す");
+            await page.click("確認して解除");
             for (const width of [320, 412, 834, 1024]) sessionLayouts.set(width, await sessionLayout(page, width));
             await page.click("計測を破棄して解除");
             await page.setViewport(412);
@@ -702,7 +718,13 @@ test("offline schedule, cold timer restoration and replay of a committed split",
             assert.equal(await page.evaluate("document.querySelector('.task-table').getBoundingClientRect().top"), toolbarTop);
             await page.click("設定");
             await page.click("完了");
-            await page.sync();
+            await page.whileResponseHeld("/api/web_prepare_offline", () => page.sync(), async () => {
+                await page.click("予定");
+                await page.click("全て");
+                await until("session start disabled during sync", () => page.evaluate(
+                    "document.querySelector('.all-task-table .session-start')?.disabled"));
+                await page.click("完了");
+            });
             await page.show("同期しました");
             await until("online background", () => page.evaluate("getComputedStyle(document.body).backgroundColor === 'rgb(245, 248, 246)'"));
             await page.click("一覧");
@@ -1100,6 +1122,8 @@ test("all tasks shows every acquired row without an extra display action", {
             await page.click("全て");
             await expectRows("cached all rows on return", allRows);
             assert.equal(page.requestCount(endpoint), 2);
+            await lockFromList(page);
+            await startWhileLocked(page, "Display fixture 501");
         });
     } finally {
         try { await server?.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }
@@ -1189,12 +1213,18 @@ test("offline all tasks shows only the saved week without requests", {
             await page.evaluate("document.querySelector('.load-day:not(:disabled)').click()");
             await until("offline daily table after load date", () => page.evaluate("Boolean(document.querySelector('.task-table:not(.all-task-table)'))"));
             await selectAll();
-            await page.click("セッション");
-            await page.click("持ち歩きロック");
-            await page.click("一覧");
-            await until("session starts locked in offline all", () => page.evaluate(`Boolean(
-                document.querySelector('.all-task-table .session-start:disabled')) &&
-                [...document.querySelectorAll('.all-task-table .session-start')].every(button => button.disabled)`));
+            await lockFromList(page);
+            await savedSchedule(page);
+            await filterBy("fixture 001");
+            await until("filtered first task while locked", () => page.evaluate(
+                "document.querySelector('.all-task-table .task-heading')?.getAttribute('aria-label') === 'タスク 1件'"));
+            await startWhileLocked(page, "Display fixture 001");
+            await page.waitForSyncDisabled(true);
+            await page.show("未送信0件");
+            await page.click("設定");
+            assert.equal(await page.evaluate("document.querySelector('.task-name-filter-input').value"), "");
+            assert(await page.evaluate(`document.querySelector(
+                '.all-task-table .session-start[aria-label="Display fixture 001: セッション追加済み"]')?.disabled`));
             assert.equal(page.apiRequestCount(), calls);
         }, { offlineAtStartup: true });
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
@@ -1202,12 +1232,11 @@ test("offline all tasks shows only the saved week without requests", {
             assert.equal(await page.evaluate("document.querySelector('.all-task-table')"), null);
             await page.click("全て");
             await until("offline all after restart", () => page.evaluate("document.querySelectorAll('.all-task-table .task-row').length >= 501"));
-            await page.click("セッション");
+            await startWhileLocked(page, "Display fixture 501", 2);
             await page.click("通常モードへ戻す");
             await page.click("確認して解除");
-            await page.click("一覧");
-            await page.click("Display fixture 501: セッションに追加");
-            await page.show("記録して完了");
+            await page.click("Display fixture 001: 計測を破棄して解除");
+            await until("only the second session remains", () => page.evaluate("document.querySelectorAll('.session-card').length === 1"));
             await page.click("計測を破棄して完了");
             await page.click("Display fixture 501: 計測を破棄して完了を確定");
             await savedSchedule(page);
