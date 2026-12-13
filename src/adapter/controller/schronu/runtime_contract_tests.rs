@@ -858,7 +858,7 @@ fn test_error_display_modelはcommand_errorをwriter固有newlineで表示する
 }
 
 #[test]
-fn test_execute_空_日付指定は指定日の予定開始時刻でtodoをpendingにする() {
+fn test_execute_空_日付指定は終点前に着手できるtodoをpendingにする() {
     let now = Local.with_ymd_and_hms(2026, 8, 14, 12, 0, 0).unwrap();
     let schronu_day_start = Local.with_ymd_and_hms(2026, 8, 15, 6, 0, 0).unwrap();
     let task = new_test_task_handle("日付指定の空対象").unwrap();
@@ -1034,7 +1034,7 @@ fn test_execute_集_曜日selector範囲外を情報付きerrorにして変更�
 }
 
 #[test]
-fn test_execute_空_日付指定はpending_untilの半開区間だけを変更する() {
+fn test_execute_空_日付指定は終点前に着手できるpendingの保留期限を延ばす() {
     let now = Local.with_ymd_and_hms(2026, 8, 14, 12, 0, 0).unwrap();
     let schronu_day_start = Local.with_ymd_and_hms(2026, 8, 15, 6, 0, 0).unwrap();
     let task = new_test_task_handle("日付指定のpending対象").unwrap();
