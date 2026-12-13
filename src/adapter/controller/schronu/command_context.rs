@@ -39,7 +39,7 @@ use crate::entity::task::{
 };
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
 use regex::Regex;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use uuid::Uuid;
 
 const MAX_ARRANGE_ESTIMATED_WORK_MINUTES: i64 = 1439;
@@ -259,38 +259,31 @@ pub(super) fn parse_dated_clear_or_gather_time_range(
     Ok((schronu_day_start < end).then_some((schronu_day_start, end)))
 }
 
-fn scheduled_leaf_starts_on_schronu_day(
+fn scheduled_leaves_on_schronu_day(
     task_repository: &dyn TaskRepositoryTrait,
     schronu_day_start: DateTime<Local>,
-) -> Result<HashMap<Uuid, Vec<DateTime<Local>>>, ApplicationError> {
-    let mut leaf_task_ids = HashSet::new();
-    for project in task_repository.get_all_projects() {
-        for task in extract_leaf_tasks_from_project_with_pending(project)
-            .map_err(ApplicationError::TaskTree)?
-        {
-            leaf_task_ids.insert(task.get_id().map_err(ApplicationError::TaskTree)?);
-        }
-    }
-
-    let mut starts = HashMap::new();
+) -> Result<Vec<TaskHandle>, ApplicationError> {
+    let mut seen_ids = HashSet::new();
+    let mut leaves = Vec::new();
     for scheduled in get_schedule(task_repository)? {
         let Some(task_id) = scheduled.actual_task_id() else {
             continue;
         };
-        if !leaf_task_ids.contains(&task_id) {
+        if !scheduled.is_leaf() {
             continue;
         }
         let scheduled_day_start =
             try_logical_date_start(try_logical_date(scheduled.scheduled_start)?)?;
-        if scheduled_day_start != schronu_day_start {
+        if scheduled_day_start != schronu_day_start || !seen_ids.insert(task_id) {
             continue;
         }
-        starts
-            .entry(task_id)
-            .or_insert_with(Vec::new)
-            .push(scheduled.scheduled_start);
+        let task = task_repository
+            .get_by_id(task_id)
+            .map_err(ApplicationError::TaskTree)?
+            .ok_or(ApplicationError::TaskNotFound(task_id))?;
+        leaves.push(task);
     }
-    Ok(starts)
+    Ok(leaves)
 }
 
 fn execute_clear_or_gather(
@@ -364,54 +357,29 @@ fn execute_clear_or_gather(
             else {
                 return Ok(());
             };
-            let scheduled_starts =
-                scheduled_leaf_starts_on_schronu_day(task_repository, schronu_day_start)?;
-
-            for project_root_task in task_repository.get_all_projects() {
-                for leaf_task in extract_leaf_tasks_from_project_with_pending(project_root_task)
-                    .map_err(ApplicationError::TaskTree)?
-                {
-                    let scheduled_starts_opt = scheduled_starts
-                        .get(&leaf_task.get_id().map_err(ApplicationError::TaskTree)?);
-                    let orig_status = leaf_task
-                        .get_orig_status()
-                        .map_err(ApplicationError::TaskTree)?;
-                    let pending_until = leaf_task
-                        .get_pending_until()
-                        .map_err(ApplicationError::TaskTree)?;
-                    match kind {
-                        CommandKind::Clear => {
-                            let todo_is_scheduled_in_range = orig_status == Status::Todo
-                                && scheduled_starts_opt.is_some_and(|starts| {
-                                    starts.iter().any(|scheduled_start| {
-                                        schronu_day_start <= *scheduled_start
-                                            && *scheduled_start < end
-                                    })
-                                });
-                            let pending_is_in_range = orig_status == Status::Pending
-                                && scheduled_starts_opt.is_some()
-                                && schronu_day_start <= pending_until
-                                && pending_until < end;
-                            if todo_is_scheduled_in_range || pending_is_in_range {
-                                leaf_task
-                                    .set_orig_status(Status::Pending)
-                                    .map_err(ApplicationError::TaskTree)?;
-                                leaf_task
-                                    .set_pending_until(end)
-                                    .map_err(ApplicationError::TaskTree)?;
-                            }
-                        }
-                        CommandKind::Gather
-                            if orig_status == Status::Pending
-                                && scheduled_starts_opt.is_some()
-                                && pending_until <= end =>
-                        {
-                            leaf_task
-                                .set_pending_until(schronu_day_start)
-                                .map_err(ApplicationError::TaskTree)?;
-                        }
-                        _ => {}
+            for task in scheduled_leaves_on_schronu_day(task_repository, schronu_day_start)? {
+                let available_at = task
+                    .first_available_time()
+                    .map_err(ApplicationError::TaskTree)?;
+                match kind {
+                    CommandKind::Clear if available_at < end => {
+                        task.set_orig_status(Status::Pending)
+                            .map_err(ApplicationError::TaskTree)?;
+                        task.set_pending_until(end)
+                            .map_err(ApplicationError::TaskTree)?;
                     }
+                    CommandKind::Gather
+                        if task
+                            .get_pending_until()
+                            .map_err(ApplicationError::TaskTree)?
+                            <= end
+                            && task.get_orig_status().map_err(ApplicationError::TaskTree)?
+                                == Status::Pending =>
+                    {
+                        task.set_pending_until(schronu_day_start)
+                            .map_err(ApplicationError::TaskTree)?;
+                    }
+                    _ => {}
                 }
             }
         }
