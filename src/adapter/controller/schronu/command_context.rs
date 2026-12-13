@@ -1282,9 +1282,7 @@ impl DeferCommandContext for RuntimeDeferCommandContext<'_> {
     }
 
     fn defer_next_week(&mut self) -> Result<(), DeferCommandError> {
-        let now = self.task_repository.get_last_synced_time();
-        let seconds = seconds_until_next_logical_date_start_with_offset(now, 86400 * 6 + 1)?;
-        self.defer(seconds, "秒")
+        self.defer(7, "日")
     }
 
     fn defer_routine(&mut self) -> Result<(), ApplicationError> {

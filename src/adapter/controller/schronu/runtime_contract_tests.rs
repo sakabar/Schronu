@@ -3602,6 +3602,12 @@ fn test_defer_対話の日数と日付指定は最初の空き時刻まで保留
         ("後 3日", boundary, first_open + Duration::days(3)),
         ("後 3 日", boundary, first_open + Duration::days(3)),
         ("defer 3 days", boundary, first_open + Duration::days(3)),
+        ("後 7日", before_boundary, first_open + Duration::days(6)),
+        ("w", before_boundary, first_open + Duration::days(6)),
+        ("後 7日", boundary, first_open + Duration::days(7)),
+        ("w", boundary, first_open + Duration::days(7)),
+        ("後 7日", after_boundary, first_open + Duration::days(7)),
+        ("w", after_boundary, first_open + Duration::days(7)),
         ("後 火", before_boundary, first_open),
         ("後 火", boundary, first_open + Duration::days(7)),
         ("後 8/11", before_boundary, first_open),
@@ -3648,6 +3654,42 @@ fn test_defer_対話の日数と日付指定は最初の空き時刻まで保留
         );
         assert_eq!(task.get_pending_until().unwrap(), expected, "{command}");
         assert_eq!(focus, None, "{command}");
+    }
+}
+
+#[test]
+fn test_defer_対話のwと7日指定は空きがない週にエラーを表示して状態を維持する() {
+    let now = Local.with_ymd_and_hms(2026, 8, 11, 12, 0, 0).unwrap();
+    for command in ["後 7日", "w"] {
+        let task = crate::test_support::new_task_handle_at("延期対象", now).unwrap();
+        let task_id = task.get_id().unwrap();
+        let original = task.snapshot().unwrap();
+        let mut repository = TestTaskRepository::new(task.clone(), now);
+        repository.highest_priority_leaf_task_id_opt = None;
+        let mut focus = Some(task_id);
+        let mut stdout = TestWriter::new_for_pipe();
+
+        execute_interactive_command(
+            &mut stdout,
+            &mut repository,
+            &mut TestFreeTimeManager::with_free_minutes(0),
+            &mut focus,
+            &now,
+            &mut FocusSelectionMode::highest_priority(),
+            None,
+            now,
+            command,
+        )
+        .unwrap();
+
+        let output = stdout.into_string();
+        assert!(output.contains("[Error]"), "{command}: {output}");
+        assert!(
+            output.contains("延期先の7論理日に空き時間がありません"),
+            "{command}: {output}"
+        );
+        assert_eq!(task.snapshot().unwrap(), original, "{command}");
+        assert_eq!(focus, Some(task_id), "{command}");
     }
 }
 
