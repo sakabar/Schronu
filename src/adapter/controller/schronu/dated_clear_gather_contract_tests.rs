@@ -62,7 +62,7 @@ fn 空と集は優先度で午後に配置されたタスクも一度で処理�
 }
 
 #[test]
-fn 空は終点開始のtodoと終点後にしか着手できないpendingを維持する() {
+fn 空と集は終点開始のtodoと終点後にしか着手できないpendingを維持する() {
     for (start, until) in [(13, None), (15, Some(12)), (9, Some(15))] {
         let task = new_task_handle_at("着手可能時刻の境界", at(15, start)).unwrap();
         if let Some(hour) = until {
@@ -72,9 +72,16 @@ fn 空は終点開始のtodoと終点後にしか着手できないpendingを維
         let mut repository = repository_with(vec![task.clone()]);
         let before = task.snapshot().unwrap();
 
-        run(&mut repository, "clear 13:00 8/15");
-        assert_eq!(task.snapshot().unwrap(), before, "start={start}");
-        assert_eq!(task.get_start_time().unwrap(), at(15, start));
+        for command in ["gather 13:00 8/15", "clear 13:00 8/15"] {
+            run(&mut repository, command);
+            assert_eq!(
+                task.get_pending_until().unwrap(),
+                *before.attr().get_pending_until(),
+                "{command} start={start}"
+            );
+            assert_eq!(task.snapshot().unwrap(), before, "{command}");
+            assert_eq!(task.get_start_time().unwrap(), at(15, start));
+        }
     }
 }
 

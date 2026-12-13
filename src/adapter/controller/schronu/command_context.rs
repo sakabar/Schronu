@@ -369,10 +369,7 @@ fn execute_clear_or_gather(
                             .map_err(ApplicationError::TaskTree)?;
                     }
                     CommandKind::Gather
-                        if task
-                            .get_pending_until()
-                            .map_err(ApplicationError::TaskTree)?
-                            <= end
+                        if available_at <= end
                             && task.get_orig_status().map_err(ApplicationError::TaskTree)?
                                 == Status::Pending =>
                     {
