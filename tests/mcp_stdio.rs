@@ -255,7 +255,7 @@ fn mcp_stdio_stdoutにinitializeとtools_listのjson_rpc応答だけを出力す
     assert_eq!(responses[1]["id"], "tools-list");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        10
+        11
     );
 }
 
@@ -359,7 +359,7 @@ fn mcp_stdio_不正なinitialize_request後も同一processで正常に初期化
     assert_eq!(responses[2]["id"], "tools-after-valid-initialize");
     assert_eq!(
         responses[2]["result"]["tools"].as_array().unwrap().len(),
-        10
+        11
     );
 }
 
@@ -1889,4 +1889,141 @@ fn wait_for_child(child: &mut Child) -> (std::process::ExitStatus, bool) {
         }
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[test]
+fn fill_leewayは親の保留変更を再承認し親子をまとめて永続化する() {
+    let storage = TestStorageDirectory::new();
+    let now = Local::now().with_nanosecond(0).unwrap();
+    let target = now.date_naive() + Days::new(2);
+    let source = target + Days::new(1);
+    let start = local_time(target, 6, 0);
+    let parent = TaskHandle::with_identity("後続作業", Uuid::new_v4(), now).unwrap();
+    parent.set_start_time(start).unwrap();
+    parent.set_estimated_work_seconds(4 * 3600).unwrap();
+    let child_id = Uuid::new_v4();
+    let mut child = TaskAttr::with_identity("先行作業", child_id, now);
+    child.set_start_time(start);
+    child.set_estimated_work_seconds(1800);
+    child.set_pending_until(local_time(source, 6, 0));
+    child.set_orig_status(Status::Pending);
+    parent.create_child(child).unwrap();
+    let anchor = TaskHandle::with_identity("対象日作業", Uuid::new_v4(), now).unwrap();
+    anchor.set_start_time(start).unwrap();
+    anchor.set_estimated_work_seconds(10 * 3600).unwrap();
+    let mut repo = TaskRepository::new(storage.path().to_str().unwrap());
+    repo.sync_clock(now).unwrap();
+    repo.load().unwrap();
+    repo.start_new_project(parent.clone()).unwrap();
+    repo.start_new_project(anchor).unwrap();
+    repo.save().unwrap();
+    let before = persistent_storage_bytes(storage.path());
+    let call =
+        |args| call_tool_with_config(&storage, "fill", "fill_leeway", args)["result"].clone();
+    let preview = || call(json!({"dist_date":target}))["structuredContent"].clone();
+    let apply = |plan: &Value| call(json!({"dist_date":target,"approved_plan":plan["plan_id"]}));
+    let first = preview();
+    assert_eq!(
+        first["moves"][0]["parent_deferral"]["task_id"],
+        json!(parent.get_id().unwrap()),
+        "{first}"
+    );
+    assert_eq!(first["moves"][0]["task_id"], json!(child_id));
+    assert_eq!(
+        first["moves"][0]["parent_deferral"]["pending_until"],
+        json!(local_time(source, 6, 0))
+    );
+    storage.write_busy_time_slots(|day| if day==source.weekday() {
+        "\n      - start_time: '06:00'\n        duration_minutes: 30\n        name: recurring slot\n"
+    }else{" []\n"});
+    let second = preview();
+    assert_eq!(
+        second["moves"][0]["parent_deferral"]["pending_until"],
+        json!(local_time(source, 6, 30))
+    );
+    assert_ne!(first["plan_id"], second["plan_id"]);
+    assert_eq!(apply(&first)["isError"], true);
+    assert_eq!(persistent_storage_bytes(storage.path()), before);
+    assert_eq!(apply(&second)["structuredContent"]["applied"], true);
+    let mut reloaded = TaskRepository::new(storage.path().to_str().unwrap());
+    reloaded.sync_clock(now).unwrap();
+    reloaded.load().unwrap();
+    let saved_parent = reloaded
+        .get_by_id(parent.get_id().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved_parent.get_orig_status().unwrap(), Status::Pending);
+    assert_eq!(
+        saved_parent.get_pending_until().unwrap(),
+        local_time(source, 6, 30)
+    );
+    let saved_child = reloaded.get_by_id(child_id).unwrap().unwrap();
+    assert_eq!(
+        saved_child.get_pending_until().unwrap().date_naive(),
+        target
+    );
+    assert_eq!(preview()["before_seconds"], second["after_seconds"]);
+}
+
+#[test]
+fn fill_leewayは一度保留した親を翌日に前倒しし最終案だけを保存する() {
+    let storage = TestStorageDirectory::new();
+    let now = Local::now().with_nanosecond(0).unwrap();
+    let first = now.date_naive() + Days::new(2);
+    let next = first + Days::new(1);
+    let source = next + Days::new(2);
+    let mut repo = TaskRepository::new(storage.path().to_str().unwrap());
+    repo.sync_clock(now).unwrap();
+    repo.load().unwrap();
+    for (date, hours) in [(first, 10), (next, 2)] {
+        let anchor = TaskHandle::with_identity("既存作業", Uuid::new_v4(), now).unwrap();
+        anchor.set_start_time(local_time(date, 6, 0)).unwrap();
+        anchor.set_estimated_work_seconds(hours * 3600).unwrap();
+        repo.start_new_project(anchor).unwrap();
+    }
+    let parent_id = Uuid::new_v4();
+    let parent = TaskHandle::with_identity("親作業", parent_id, now).unwrap();
+    parent.set_start_time(local_time(first, 6, 0)).unwrap();
+    parent.set_estimated_work_seconds(4 * 3600).unwrap();
+    let child_id = Uuid::new_v4();
+    let mut child = TaskAttr::with_identity("子作業", child_id, now);
+    child.set_start_time(local_time(first, 6, 0));
+    child.set_estimated_work_seconds(1800);
+    child.set_pending_until(local_time(source, 6, 0));
+    child.set_orig_status(Status::Pending);
+    parent.create_child(child).unwrap();
+    repo.start_new_project(parent).unwrap();
+    repo.save().unwrap();
+    let call = |args| {
+        call_tool_with_config(&storage, "fill", "fill_leeway", args)["result"]["structuredContent"]
+            .clone()
+    };
+    let initial = call(json!({"dist_date":first}));
+    assert_eq!(
+        initial["moves"][0]["parent_deferral"]["task_id"],
+        json!(parent_id)
+    );
+    let plan = call(json!({"dist_date":next}));
+    assert_eq!(plan["moves"].as_array().unwrap().len(), 2, "{plan}");
+    assert!(plan["moves"][0].get("parent_deferral").is_none());
+    for (i, (id, date)) in [(child_id, first), (parent_id, next)]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(plan["moves"][i]["task_id"], json!(id));
+        assert_eq!(plan["moves"][i]["dist_date"], json!(date));
+    }
+    let applied = call(json!({"dist_date":next,"approved_plan":plan["plan_id"]}));
+    assert_eq!(applied["applied"], true);
+    assert_eq!(applied["moves"], plan["moves"]);
+    repo.load().unwrap();
+    for (id, date) in [(child_id, first), (parent_id, next)] {
+        let task = repo.get_by_id(id).unwrap().unwrap();
+        assert_eq!(task.get_orig_status().unwrap(), Status::Pending);
+        assert_eq!(task.get_pending_until().unwrap().date_naive(), date);
+    }
+    assert_eq!(
+        call(json!({"dist_date":next}))["before_seconds"],
+        plan["after_seconds"]
+    );
 }

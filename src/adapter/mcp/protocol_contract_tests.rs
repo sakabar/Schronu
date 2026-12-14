@@ -886,7 +886,7 @@ fn tools_list_initialized通知前は拒否する() {
 }
 
 #[test]
-fn tools_list_initialized通知後に10個のtoolのschemaを返す() {
+fn tools_list_initialized通知後に11個のtoolのschemaを返す() {
     let mut server = McpServer::new(TaskRepository::new(""));
     server.handle_request(initialize_request()).unwrap();
     assert_eq!(
@@ -931,6 +931,7 @@ fn tools_list_initialized通知後に10個のtoolのschemaを返す() {
         "defer_routine_task",
         "complete_task",
         "update_task",
+        "fill_leeway",
     ];
     expected_names.sort_unstable();
     assert_eq!(names, expected_names);

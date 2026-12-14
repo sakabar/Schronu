@@ -168,6 +168,31 @@
     "name": "get_schedule"
   },
   {
+    "description": "Preview pulling only non-recurring tasks forward from the nearest eligible later days within the 28-day calendar, from today through dist_date inclusive. A move may include parent_deferral to hold its direct parent until the original day. Only after user approval, repeat with the returned plan_id in approved_plan to save the same moves.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "approved_plan": {
+          "description": "Omit to preview. Supply the returned plan_id only after approval.",
+          "type": "string"
+        },
+        "dist_date": {
+          "description": "Inclusive final target logical date (YYYY-MM-DD), today through today + 27.",
+          "examples": [
+            "2026-08-29"
+          ],
+          "format": "date",
+          "type": "string"
+        }
+      },
+      "required": [
+        "dist_date"
+      ],
+      "type": "object"
+    },
+    "name": "fill_leeway"
+  },
+  {
     "description": "Create a new root project task. Its original status is Todo when pending_until is omitted and Pending when provided; if that time is not in the future, its effective status can be Todo.",
     "inputSchema": {
       "additionalProperties": false,

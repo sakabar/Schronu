@@ -316,7 +316,7 @@ cargo bench --locked --features benchmarking --bench scheduling -- stress flatte
 
 ## MCP server
 
-Schronuは、ローカルのMCP clientから10個のtask toolを利用できるstdio serverを提供します。network transportや認証機能は持ちません。
+Schronuは、ローカルのMCP clientから11個のtask toolを利用できるstdio serverを提供します。network transportや認証機能は持ちません。
 
 ### buildと起動
 
@@ -394,7 +394,7 @@ clientごとの設定形式に合わせて、commandと環境変数を次のよ�
 
 ### 利用可能なtool
 
-一般の日時fieldは、`2026-08-29T10:00:00+09:00`または`2026-08-29T01:00:00Z`のように、numeric UTC offsetまたは`Z`を含むRFC 3339で指定します。例外として、`get_schedule.from`と`get_schedule.until`だけは、時刻やtimezoneを含まない`YYYY-MM-DD`形式の日付です。task IDはUUID(例: `80d7db87-324e-4e8d-a5b7-ff78cd5bf39a`)で指定します。categoryは`earning`、`sustaining`、`recovery`、`investment`、`consumption`のいずれかです。
+一般の日時fieldは、`2026-08-29T10:00:00+09:00`または`2026-08-29T01:00:00Z`のように、numeric UTC offsetまたは`Z`を含むRFC 3339で指定します。`get_schedule.from`、`get_schedule.until`、`defer_task.pending_until_date`、`fill_leeway.dist_date`は、時刻やtimezoneを含まない`YYYY-MM-DD`形式の日付です。task IDはUUID(例: `80d7db87-324e-4e8d-a5b7-ff78cd5bf39a`)で指定します。categoryは`earning`、`sustaining`、`recovery`、`investment`、`consumption`のいずれかです。
 
 | tool | 主な入力 | 動作 |
 | --- | --- | --- |
@@ -402,6 +402,7 @@ clientごとの設定形式に合わせて、commandと環境変数を次のよ�
 | `get_task` | `task_id` | UUIDで指定した既存taskの詳細を返す |
 | `list_tasks` | optional: `period`、`statuses`、`categories`、`query`、`root_task_id`、`limit`、`cursor`、`unbounded` | project treeのpre-orderでtaskをpage取得し、指定したfilterで絞り込む |
 | `get_schedule` | optional: `from`、`until` | 06:00開始のローカル論理日範囲と重なるschedule segmentを返す |
+| `fill_leeway` | `dist_date`、optional: `approved_plan` | 指定日までの余差累を調整する前倒し案を試算し、承認済みの案を再検証して反映する |
 | `create_task` | `name`、optional: `estimated_work_seconds`、`pending_until` | root project taskを作成する。見積もり省略時は900秒 |
 | `breakdown_task` | `parent_id`、`names`、optional: `pending_until` | 入力順に親→子の直列taskを作り、`task_ids`を入力順に返す。指定親のdeadlineを全taskへ継承する |
 | `defer_task` | `task_id`、`pending_until`または`pending_until_date`のどちらか一方 | 指定日時または指定論理日から探した最初の空きまでPendingにする |
