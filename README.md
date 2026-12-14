@@ -392,6 +392,21 @@ clientごとの設定形式に合わせて、commandと環境変数を次のよ�
 }
 ```
 
+### 余差累を調整するSkill
+
+[schronu-fill-leeway](skills/schronu-fill-leeway/SKILL.md)は、今日から指定日までの各論理日を順に見て、後日のタスクを前倒しする案を提示します。上記のMCP serverをビルドして接続し、リポジトリ直下で次を実行すると他のプロジェクトからも利用できます。既存の同名Skillがある場合は先にリンク先を確認してください。
+
+```shell
+mkdir -p ~/.agents/skills
+ln -s "$PWD/skills/schronu-fill-leeway" ~/.agents/skills/schronu-fill-leeway
+```
+
+例として `$schronu-fill-leeway dist_date=2026-12-25` は、今日から12/25までを調整します。移動先の最終日も移動元も「暦」と同じ今日から28日以内です。移動元は指定日より後も含みます。
+
+Skillは近い日の単発タスクから順に前倒しを試算します。未完了の子がある親も、予定上で全ての子が終わってから実行できれば候補になります。移動対象に連動してその親まで前倒しされ、移動先の余差累が0以上になる場合は、親を移動対象の元の予定日まで保留する案も試します。試算では保存しません。親の保留を含む移動案を承認すると、MCPが再計算し、案が一致した場合にまとめて保存します。案が変わった場合は再承認が必要です。
+
+選定規則、親タスクの保留、余差累の判定、MCPの入出力については[fill_leewayの設計](docs/design/fill_leeway.md)を参照してください。
+
 ### 利用可能なtool
 
 一般の日時fieldは、`2026-08-29T10:00:00+09:00`または`2026-08-29T01:00:00Z`のように、numeric UTC offsetまたは`Z`を含むRFC 3339で指定します。`get_schedule.from`、`get_schedule.until`、`defer_task.pending_until_date`、`fill_leeway.dist_date`は、時刻やtimezoneを含まない`YYYY-MM-DD`形式の日付です。task IDはUUID(例: `80d7db87-324e-4e8d-a5b7-ff78cd5bf39a`)で指定します。categoryは`earning`、`sustaining`、`recovery`、`investment`、`consumption`のいずれかです。

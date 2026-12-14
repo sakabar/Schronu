@@ -1,0 +1,10 @@
+interface:
+  display_name: "Schronuの余差累調整"
+  short_description: "今日から指定日までの余差累を見て、近い日の単発タスクを前倒しする案を作ります"
+  default_prompt: "$schronu-fill-leeway で今週末までの余差累を調整する案を見せてください。"
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "schronu"
+      description: "fill_leeway を提供する Schronu MCP server"
+      transport: "stdio"
