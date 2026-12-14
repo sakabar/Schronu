@@ -243,3 +243,51 @@ fn fill_leewayは三段の単発を順に前倒しし中段の親も保留でき
         assert_eq!(ids, expected);
     }
 }
+
+#[test]
+fn 前倒しと親保留は後と同じ状態を一件ずつ反映する() {
+    use crate::application::task_use_case::defer_task;
+
+    let (repo, parent, child, source) = fixture(60, 20);
+    let now = repo.get_last_synced_time();
+    let revision = parent.get_persistent_mutation_revision().unwrap();
+    let plan = plan(
+        &repo,
+        &mut TestFreeTimeManager::new(100),
+        now.date_naive(),
+        END_OF_DAY_OFFSET_MINUTES,
+    )
+    .unwrap();
+    assert_eq!(plan.moves.len(), 1);
+    assert_eq!(plan.parent_deferrals.len(), 1);
+    assert_eq!(parent.get_persistent_mutation_revision().unwrap(), revision);
+    assert_eq!(child.get_pending_until().unwrap(), source);
+    assert_eq!(parent.get_orig_status().unwrap(), Status::Todo);
+    apply(&repo, &plan).unwrap();
+
+    let (mut direct, direct_parent, direct_child, _) = fixture(60, 20);
+    let direct_revision = direct_parent.get_persistent_mutation_revision().unwrap();
+    for (actual, expected) in [(&child, &direct_child), (&parent, &direct_parent)] {
+        let until = actual.get_pending_until().unwrap();
+        defer_task(&mut direct, expected.get_id().unwrap(), until).unwrap();
+        assert_eq!(
+            actual.get_orig_status().unwrap(),
+            expected.get_orig_status().unwrap()
+        );
+        assert_eq!(actual.get_status().unwrap(), expected.get_status().unwrap());
+        assert_eq!(until, expected.get_pending_until().unwrap());
+        assert_eq!(
+            actual.get_start_time().unwrap(),
+            expected.get_start_time().unwrap()
+        );
+    }
+    assert_eq!(parent.get_pending_until().unwrap(), source);
+    assert_eq!(
+        parent.get_persistent_mutation_revision().unwrap() - revision,
+        2
+    );
+    assert_eq!(
+        direct_parent.get_persistent_mutation_revision().unwrap() - direct_revision,
+        2
+    );
+}

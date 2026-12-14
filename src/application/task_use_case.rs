@@ -625,15 +625,12 @@ pub fn defer_task(
     pend_task_until(&task, pending_until)
 }
 
-fn pend_task_until(
+pub(super) fn pend_task_until(
     task: &TaskHandle,
     pending_until: DateTime<Local>,
 ) -> Result<(), ApplicationError> {
-    task.set_pending_until(pending_until)
-        .map_err(ApplicationError::TaskTree)?;
-    task.set_orig_status(Status::Pending)
-        .map_err(ApplicationError::TaskTree)?;
-    Ok(())
+    task.set_pending_state(Status::Pending, pending_until)
+        .map_err(ApplicationError::TaskTree)
 }
 
 pub(crate) fn defer_task_on_date(

@@ -1,5 +1,6 @@
 use super::*;
 use crate::application::daily_capacity::{DailyLoadAccumulator, DailyLoadDayInput};
+use crate::application::task_use_case::pend_task_until;
 use crate::entity::task::TaskHandle;
 use std::collections::BTreeMap;
 
@@ -211,10 +212,7 @@ fn defer_parent(
         }
     }
     let original = PendingChange::snapshot(parent)?;
-    original
-        .task
-        .set_pending_state(Status::Pending, until)
-        .map_err(ApplicationError::TaskTree)?;
+    pend_task_until(&original.task, until)?;
     Ok(Some((
         original,
         ParentDeferral {
@@ -367,10 +365,7 @@ pub(crate) fn simulate(
                     continue;
                 }
                 let original_task = PendingChange::snapshot(lookup(repo, c.task_id)?)?;
-                original_task
-                    .task
-                    .set_pending_state(Status::Pending, at)
-                    .map_err(ApplicationError::TaskTree)?;
+                pend_task_until(&original_task.task, at)?;
                 let mut trial =
                     get_schedule_with_first_available_time_overrides(repo, &HashMap::new())?;
                 let mut loads = calendar.loads(&trial, None)?;
@@ -459,11 +454,11 @@ pub(crate) fn apply(repo: &dyn TaskRepositoryTrait, plan: &Plan) -> Result<(), A
         .map(|&(id, until)| Ok((PendingChange::snapshot(lookup(repo, id)?)?, until)))
         .collect::<Result<Vec<_>, ApplicationError>>()?;
     for (index, (original, until)) in changes.iter().enumerate() {
-        if let Err(error) = original.task.set_pending_state(Status::Pending, *until) {
+        if let Err(error) = pend_task_until(&original.task, *until) {
             for (previous, _) in changes[..index].iter().rev() {
                 previous.restore()?;
             }
-            return Err(ApplicationError::TaskTree(error));
+            return Err(error);
         }
     }
     Ok(())
