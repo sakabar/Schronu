@@ -1,3 +1,4 @@
+use super::schedule_source::ScheduleSource;
 use crate::application::daily_capacity::{try_logical_date, try_next_logical_date_start};
 use crate::application::interface::TaskRepositoryTrait;
 use crate::application::projected_recurrence::append_projected_repetition_candidates;
@@ -234,7 +235,7 @@ pub fn select_scheduled_task_within_minutes(
 }
 
 pub(crate) fn get_schedule_with_task_first_available_time(
-    repository: &dyn TaskRepositoryTrait,
+    repository: &(impl ScheduleSource + ?Sized),
     task_id: Uuid,
     first_available_time: DateTime<Local>,
 ) -> Result<Vec<ScheduledTaskView>, ApplicationError> {
@@ -245,7 +246,7 @@ pub(crate) fn get_schedule_with_task_first_available_time(
 }
 
 pub(crate) fn get_schedule_with_first_available_time_overrides(
-    repository: &dyn TaskRepositoryTrait,
+    repository: &(impl ScheduleSource + ?Sized),
     first_available_time_overrides: &HashMap<Uuid, DateTime<Local>>,
 ) -> Result<Vec<ScheduledTaskView>, ApplicationError> {
     let context = build_schedule_context(repository)?;
@@ -253,16 +254,16 @@ pub(crate) fn get_schedule_with_first_available_time_overrides(
 }
 
 pub(crate) fn build_schedule_context(
-    repository: &dyn TaskRepositoryTrait,
+    repository: &(impl ScheduleSource + ?Sized),
 ) -> Result<ScheduleContext, ApplicationError> {
-    for project_root in repository.get_all_projects() {
+    for project_root in repository.roots() {
         project_root
             .snapshot()
             .map_err(ApplicationError::TaskTree)?;
     }
     Ok(ScheduleContext {
         candidates: build_schedule_candidates(repository)?,
-        last_synced_time: repository.get_last_synced_time(),
+        last_synced_time: repository.now(),
     })
 }
 
@@ -308,14 +309,14 @@ pub(crate) fn get_schedule_from_context_with_overrides(
 }
 
 fn build_schedule_candidates(
-    repository: &dyn TaskRepositoryTrait,
+    repository: &(impl ScheduleSource + ?Sized),
 ) -> Result<Vec<TaskScheduleCandidate>, ApplicationError> {
-    let last_synced_time = repository.get_last_synced_time();
+    let last_synced_time = repository.now();
     let mut task_schedule_attributes: HashMap<Uuid, TaskScheduleAttributes> = HashMap::new();
     let mut child_ids_by_parent_id: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
     let mut subtree_contains_repeating_task_by_id = HashMap::new();
 
-    for project_root in repository.get_all_projects() {
+    for project_root in repository.roots() {
         for leaf in extract_leaf_tasks_from_project_with_pending(project_root)
             .map_err(ApplicationError::TaskTree)?
         {
@@ -369,7 +370,7 @@ fn build_schedule_candidates(
                 datetime: first_available_time,
             })?;
         let Some(task) = repository
-            .get_by_id(id)
+            .lookup_task(id)
             .map_err(ApplicationError::TaskTree)?
         else {
             continue;

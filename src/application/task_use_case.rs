@@ -818,7 +818,7 @@ pub(crate) fn execute_defer_task_plan(
     }
 }
 
-fn deadline_pending_limit(
+pub(super) fn deadline_pending_limit(
     task: &TaskHandle,
     task_id: Uuid,
     deadline: DateTime<Local>,

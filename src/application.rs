@@ -11,6 +11,7 @@ mod projected_recurrence;
 pub mod repetition_skip;
 pub mod repository_transaction;
 pub mod routine_load;
+mod schedule_source;
 pub mod schedule_use_case;
 mod scheduled_capacity;
 mod scheduling_instrumentation;

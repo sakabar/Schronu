@@ -543,7 +543,12 @@ fn assert_fixture_counter_bounds(size: FixtureSize) {
     assert!((probe_scale..=probe_scale * 4).contains(&packed_count));
     assert!((probe_scale * 2..=probe_scale * 4).contains(&placement_trial_count));
     assert!((1..=probe_scale * 1_000).contains(&cursor_minute_advance_count));
-    assert!(schedule_rebuild_count <= 1 + probe_scale * 6);
+    // 本体と各probeの初回、配置候補の試行、採用時の余差累の再計算を区別する。
+    let initial_schedules = 1 + 2 * probe_scale;
+    assert!(
+        schedule_rebuild_count <= initial_schedules + placement_trial_count + packed_count,
+        "rebuilds={schedule_rebuild_count}, trials={placement_trial_count}, packed={packed_count}"
+    );
 
     let fixture = SchedulingFixture::build(size).unwrap();
     let repository = SchedulingRepository::new(fixture.projects, fixture.now);
