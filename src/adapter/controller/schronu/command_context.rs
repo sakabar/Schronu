@@ -24,7 +24,7 @@ use crate::application::flatten_use_case::{
     flatten_tasks_with_end_of_day_offset_minutes, FlattenResult,
 };
 use crate::application::interface::{FreeTimeManagerTrait, TaskRepositoryTrait};
-use crate::application::pack_use_case::{pack_tasks_with_end_of_day_offset_minutes, PackResult};
+use crate::application::pack_use_case::fill_leeway;
 use crate::application::schedule_use_case::get_schedule;
 use crate::application::task_use_case::{
     add_actual_work, breakdown_task, complete_task_with_sample_exclusion, complete_work_slice,
@@ -1808,12 +1808,21 @@ impl FinishPlacementCommandContext for CliCommandContext<'_, '_, '_> {
         *self.focused_task_id_opt = task_id_opt;
     }
 
-    fn pack(&mut self) -> Result<PackResult, ApplicationError> {
-        pack_tasks_with_end_of_day_offset_minutes(
+    fn pack(
+        &mut self,
+        last: NaiveDate,
+        preview: bool,
+    ) -> Result<fill_leeway::Plan, ApplicationError> {
+        let plan = fill_leeway::plan(
             self.task_repository,
             self.free_time_manager,
+            last,
             self.config.end_of_day_offset_minutes,
-        )
+        )?;
+        if !preview {
+            fill_leeway::apply(self.task_repository, &plan)?;
+        }
+        Ok(plan)
     }
 
     fn flatten(&mut self) -> Result<FlattenResult, ApplicationError> {

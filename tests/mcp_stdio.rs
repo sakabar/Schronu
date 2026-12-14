@@ -2027,3 +2027,94 @@ fn fill_leewayは一度保留した親を翌日に前倒しし最終案だけを
         plan["after_seconds"]
     );
 }
+
+#[test]
+fn 詰とfill_leewayは同一条件で移動と親保留と余差累が一致する() {
+    let cli = TestStorageDirectory::new();
+    let mcp = TestStorageDirectory::new();
+    let now = Local::now().with_nanosecond(0).unwrap();
+    let date = now.date_naive() + Days::new(2);
+    let source = date + Days::new(3);
+    let start = local_time(date, 6, 0);
+    let parent_id = Uuid::new_v4();
+    let child_id = Uuid::new_v4();
+    let anchor_id = Uuid::new_v4();
+    for storage in [&cli, &mcp] {
+        let mut repo = TaskRepository::new(storage.path().to_str().unwrap());
+        repo.sync_clock(now).unwrap();
+        repo.load().unwrap();
+        let parent = TaskHandle::with_identity("後続作業", parent_id, now).unwrap();
+        parent.set_start_time(start).unwrap();
+        parent.set_estimated_work_seconds(4 * 3600).unwrap();
+        let mut child = TaskAttr::with_identity("先行作業", child_id, now);
+        child.set_start_time(start);
+        child.set_estimated_work_seconds(1800);
+        child.set_pending_until(local_time(source, 6, 0));
+        child.set_orig_status(Status::Pending);
+        parent.create_child(child).unwrap();
+        let anchor = TaskHandle::with_identity("対象日作業", anchor_id, now).unwrap();
+        anchor.set_start_time(start).unwrap();
+        anchor.set_estimated_work_seconds(10 * 3600).unwrap();
+        repo.start_new_project(parent).unwrap();
+        repo.start_new_project(anchor).unwrap();
+        repo.save().unwrap();
+    }
+    let call = |storage: &TestStorageDirectory, args| {
+        call_tool_with_config(storage, "fill", "fill_leeway", args)["result"]["structuredContent"]
+            .clone()
+    };
+    let plan = call(&mcp, json!({"dist_date":date}));
+    assert_eq!(plan["moves"][0]["task_id"], json!(child_id));
+    assert_eq!(
+        plan["moves"][0]["parent_deferral"]["task_id"],
+        json!(parent_id)
+    );
+    let original = persistent_storage_bytes(cli.path());
+    for alias in ["詰", "pack"] {
+        let output = cli
+            .cli_command()
+            .args([alias, &date.to_string(), "preview"])
+            .output()
+            .unwrap();
+        assert_process_succeeded(&output);
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            text.contains(&format!("詰\t{source}\t{date}\t00:30")),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("親保留\t{source} 06:00\t{parent_id}")),
+            "{text}"
+        );
+        assert!(text.contains(&child_id.to_string()));
+        assert!(text.contains("保存していません"));
+        assert_eq!(persistent_storage_bytes(cli.path()), original);
+    }
+    let output = cli
+        .cli_command()
+        .args(["詰", &date.to_string()])
+        .output()
+        .unwrap();
+    assert_process_succeeded(&output);
+    assert_eq!(
+        call(
+            &mcp,
+            json!({"dist_date":date,"approved_plan":plan["plan_id"]})
+        )["applied"],
+        true
+    );
+    for id in [parent_id, child_id] {
+        let read = |storage| {
+            call_tool_with_config(storage, "task", "get_task", json!({"task_id":id}))["result"]
+                ["structuredContent"]["task"]
+                .clone()
+        };
+        assert_eq!(read(&cli), read(&mcp));
+    }
+    for storage in [&cli, &mcp] {
+        assert_eq!(
+            call(storage, json!({"dist_date":date}))["before_seconds"],
+            plan["after_seconds"]
+        );
+    }
+}
