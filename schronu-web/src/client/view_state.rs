@@ -52,6 +52,31 @@ pub struct ViewState {
 }
 
 impl ViewState {
+    #[cfg(any(test, all(feature = "web", target_arch = "wasm32")))]
+    pub(crate) fn return_to_today_after_session_removal(
+        &mut self,
+        previous: usize,
+        current: usize,
+        now: i64,
+    ) -> bool {
+        if !self
+            .active_tab
+            .returns_to_list_after_session_removal(previous, current)
+        {
+            return false;
+        }
+        self.active_tab = ActiveTab::List;
+        self.list_mode = ListMode::Scheduled;
+        self.list = None;
+        self.selected_logical_date = Some(
+            super::local_time::jst_logical_date(now)
+                .map(|day| day.to_string())
+                .unwrap_or_else(|| self.snapshot.logical_date.clone()),
+        );
+        self.date_input_text.clear();
+        true
+    }
+
     pub(crate) fn selected_date(&self) -> Option<&str> {
         match &self.list {
             Some(

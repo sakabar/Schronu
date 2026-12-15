@@ -437,7 +437,15 @@ impl ComponentOrchestrator {
         let Some(state) = self.state.as_mut() else {
             return ClientEffect::None;
         };
+        let previous_session_count = state.sessions().len();
+        let previous_tab = state.active_tab();
         let effect = reduce_component_action_at(state, storage, monotonic_now_ms, action);
+        if previous_tab
+            .returns_to_list_after_session_removal(previous_session_count, state.sessions().len())
+            && state.active_tab() == ActiveTab::List
+        {
+            self.date_input.clear();
+        }
         if let (true, ClientEffect::ListTasks { request, .. }) = (selecting_load_date, &effect) {
             let has_date_button = state
                 .date_buttons()
@@ -563,10 +571,19 @@ impl ComponentOrchestrator {
             ) if expected == request_id
         );
         let effect = self.state.as_mut().map_or(ClientEffect::None, |state| {
+            let previous_tab = state.active_tab();
             let previous_session_count = state.sessions().len();
             let effect = apply_response(state, storage, response, background_list);
             relock_after_first_session_added(state, previous_session_count);
-            switch_to_list_after_last_session_removed(state, previous_session_count);
+            let effect =
+                switch_to_list_after_last_session_removed(state, previous_session_count, effect);
+            if previous_tab.returns_to_list_after_session_removal(
+                previous_session_count,
+                state.sessions().len(),
+            ) && state.active_tab() == ActiveTab::List
+            {
+                self.date_input.clear();
+            }
             effect
         });
         if background_load {
@@ -814,8 +831,7 @@ pub(crate) fn reduce_component_action_at<S: KeyValueStorage>(
         | ComponentAction::DisableCarryLock => ClientEffect::None,
     };
     relock_after_first_session_added(state, previous_session_count);
-    switch_to_list_after_last_session_removed(state, previous_session_count);
-    effect
+    switch_to_list_after_last_session_removed(state, previous_session_count, effect)
 }
 
 fn relock_after_first_session_added(state: &mut ClientState, previous_session_count: usize) {
@@ -827,12 +843,16 @@ fn relock_after_first_session_added(state: &mut ClientState, previous_session_co
 fn switch_to_list_after_last_session_removed(
     state: &mut ClientState,
     previous_session_count: usize,
-) {
-    if state.active_tab() == ActiveTab::Session
-        && previous_session_count > state.sessions().len()
-        && state.sessions().is_empty()
+    effect: ClientEffect,
+) -> ClientEffect {
+    if state
+        .active_tab()
+        .returns_to_list_after_session_removal(previous_session_count, state.sessions().len())
     {
-        state.switch_tab(ActiveTab::List);
+        // Replace the mutation's list refresh before dispatching any server request.
+        state.show_today_schedule()
+    } else {
+        effect
     }
 }
 

@@ -547,7 +547,7 @@ fn all生rowは検索後に表示上限までだけprojectionする() {
 }
 
 #[test]
-fn 全件自動再取得は背景通信で入力を保持し失敗後の再試行は先頭から始まる() {
+fn セッションが残る場合の全件自動再取得は背景通信で入力を保持し失敗後の再試行は先頭から始まる() {
     use crate::client::state::{DisplayError, Operation, ServerFailure};
     let storage = MemoryStorage::default();
     let mut client = ComponentOrchestrator::new();
@@ -596,6 +596,17 @@ fn 全件自動再取得は背景通信で入力を保持し失敗後の再試�
         0,
         ComponentAction::AddSession {
             task: task.clone(),
+            is_leaf: true,
+        },
+    );
+    client.action(
+        &storage,
+        0,
+        ComponentAction::AddSession {
+            task: SessionTask {
+                task_id: "00000000-0000-4000-8000-000000000002".to_owned(),
+                ..task.clone()
+            },
             is_leaf: true,
         },
     );

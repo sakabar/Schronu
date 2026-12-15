@@ -880,3 +880,62 @@ fn 表示復元は初回だけ朝六時で日を選び範囲外の明示日を�
     saved.date_input_text = "11/1".into();
     assert_eq!(state.restore_view(Some(saved.clone()), boundary), saved);
 }
+
+#[test]
+fn オフラインの最後のセッション終了は朝六時を基準に今日の予定へ戻る() {
+    let boundary = chrono::DateTime::parse_from_rfc3339("2026-11-18T06:00:00+09:00")
+        .unwrap()
+        .timestamp_millis();
+    for (now, expected) in [(boundary - 1, "2026-11-17"), (boundary, "2026-11-18")] {
+        for kind in [
+            None,
+            Some(OfflineOperationKind::Record),
+            Some(OfflineOperationKind::Complete),
+            Some(OfflineOperationKind::CompleteWithoutRecording),
+        ] {
+            let mut state = sample();
+            state.start(TASK, boundary - 60_000).unwrap();
+            let mut view = state.restore_view(None, now);
+            view.active_tab = ActiveTab::Session;
+            view.list_mode = ListMode::Completed;
+            view.selected_logical_date = Some("2026-11-01".into());
+            view.date_input_text = "11/1".into();
+            view.task_name_filter = "検索条件".into();
+            let previous = state.sessions.len();
+            if let Some(kind) = kind {
+                state.finish(TASK, kind, now, "operation".into()).unwrap();
+            } else {
+                state.release(TASK);
+            }
+            assert!(view.return_to_today_after_session_removal(
+                previous,
+                state.sessions.len(),
+                now
+            ));
+            assert_eq!(view.active_tab, ActiveTab::List);
+            assert_eq!(view.list_mode, ListMode::Scheduled);
+            assert_eq!(view.selected_date(), Some(expected));
+            assert!(view.date_input_text.is_empty());
+            assert_eq!(view.task_name_filter, "検索条件");
+        }
+    }
+}
+
+#[test]
+fn オフラインは残存セッションと他tabでは選択日を維持する() {
+    let state = family();
+    for (tab, previous, current) in [
+        (ActiveTab::Session, 2, 1),
+        (ActiveTab::Session, 0, 0),
+        (ActiveTab::Session, 1, 1),
+        (ActiveTab::List, 1, 0),
+        (ActiveTab::Load, 1, 0),
+    ] {
+        let mut view = state.restore_view(None, state.bundle.snapshot.observed_at_epoch_ms);
+        view.active_tab = tab;
+        view.selected_logical_date = Some("2026-11-01".into());
+        let before = view.clone();
+        assert!(!view.return_to_today_after_session_removal(previous, current, 0));
+        assert_eq!(view, before);
+    }
+}

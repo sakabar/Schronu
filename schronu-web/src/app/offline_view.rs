@@ -140,8 +140,13 @@ pub(super) fn OfflineView(
                 lock.write().relock();
             }
             switch_tab.call(ActiveTab::Session);
-        } else if previous > 0 && count == 0 && view.peek().active_tab == ActiveTab::Session {
-            switch_tab.call(ActiveTab::List);
+        } else if view.write().return_to_today_after_session_removal(
+            previous,
+            count,
+            browser_now_epoch_ms(),
+        ) {
+            list_selection.set(ListSelection::Date);
+            date_error.set(None);
         }
         previous_count.set(count);
     }));
