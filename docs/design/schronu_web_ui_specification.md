@@ -709,7 +709,7 @@ display_sleep = BASE_SLEEP_MINUTES * 60 + display_buffer
 - index 1: `曜 明日`
 - index 2..7: `曜`
 
-完了modeは同じ日をindex 0として過去方向へ8日分を生成し、index 0を`曜 今日`、index 1を`曜 昨日`、index 2..7を曜日だけで表示する。各buttonは表示labelとは別に具体的な`YYYY-MM-DD`を保持する。新しいserver responseでlogical dateが変わった場合はactive modeに応じてbuttonを再生成する。4種類のセッション終了成功後は選択中のlogical dateを維持し、未選択なら最新snapshotのlogical dateを選んでactive modeの一覧を自動実行する。
+完了modeは同じ日をindex 0として過去方向へ8日分を生成し、index 0を`曜 今日`、index 1を`曜 昨日`、index 2..7を曜日だけで表示する。各buttonは表示labelとは別に具体的な`YYYY-MM-DD`を保持する。新しいserver responseでlogical dateが変わった場合はactive modeに応じてbuttonを再生成する。4種類のセッション終了成功後は選択中のlogical dateを維持し、未選択なら最新snapshotのlogical dateを選んでactive modeの一覧を自動実行する。ただし最後のセッション終了で一覧へ自動遷移する場合は、今日の予定一覧へ差し替える。
 
 日付文字列入力はpage内だけの`DateInputState`に保持し、`M/D`または`YYYY/M/D`のASCII数字とslashだけを受け付ける。前後空白は除去する。年省略時は予定modeで現在logical date以上、完了modeで現在logical date以下となる最初の有効なcalendar日付を採用する。同じ月日は当日として扱い、`2/29`はmodeの方向にある直近の閏年までboundedに探索する。Chrono範囲を越えた場合はvalidation errorとする。明示年は未来日を含め指定年を維持する。妥当な入力は表示用`YYYY/M/D`とwire用`YYYY-MM-DD`へ正規化し、不正な形式・calendar日付・範囲overflowは型付きerrorとする。
 
@@ -735,8 +735,8 @@ display_sleep = BASE_SLEEP_MINUTES * 60 + display_buffer
 4. 保存tabがなければ初期tabを「セッション」とする。
 5. viewport下端へ「セッション」「一覧」「負荷」「作成」の4tabを固定し、選択中だけ上端の緑indicatorと`aria-pressed: true`を付ける。各buttonは均等幅とし、操作高はdesktopで44px以上、46rem以下で40px以上とする。
 6. tab barはsafe areaをpaddingへ含め、全幅かつ最大82remで中央配置する。本文末尾にはbar高、safe area、余白の合計を確保し、通信中overlayより低い`z-index`にする。
-7. 完了modeから別tabを経た一覧tabへの再進入は、予定modeへ戻し、選択中のlogical dateの`list_tasks`を1回送る。作成成功後の一覧tab進入でも選択日の`list_tasks`を1回送る。その他のメインtab切替ではserver操作を行わず、未取得表示または直前の負荷dataを維持する。選択中の1画面だけをDOMへ描画する。負荷画面では通常モードで「日別負荷」、オフラインモードで「ρ推移」を初期表示する。負荷3タブの表示はlocal stateだけで切り替える。タイトルとtoolbarは描画せず、持ち歩きロックbarとbufferはセッションtabだけに表示する。持ち歩きロックstateとmutation guardはtabにかかわらず有効にする。
-8. セッションtab表示中にセッション件数が実際に減少して0件になった場合は、既存のtab切替処理で一覧tabへ移る。件数不変、セッションが残る場合、一覧・作成・負荷tab表示中は強制遷移しない。
+7. 完了modeから別tabを経た一覧tabへの手動の再進入は、予定modeへ戻し、選択中のlogical dateの`list_tasks`を1回送る。作成成功後の一覧tab進入でも選択日の`list_tasks`を1回送る。その他のメインtab切替ではserver操作を行わず、未取得表示または直前の負荷dataを維持する。選択中の1画面だけをDOMへ描画する。負荷画面では通常モードで「日別負荷」、オフラインモードで「ρ推移」を初期表示する。負荷3タブの表示はlocal stateだけで切り替える。タイトルとtoolbarは描画せず、持ち歩きロックbarとbufferはセッションtabだけに表示する。持ち歩きロックstateとmutation guardはtabにかかわらず有効にする。
+8. セッションtab表示中にセッション件数が実際に減少して0件になった場合は、今日の論理日の予定一覧へ移り、日付入力とerrorをclearし、「全て」からも日付別へ戻す。今日の基準はオンラインでは応答適用後の最新snapshot、オフラインでは現在時刻のJST朝06:00区切りとする。完了・記録・破棄の終了後の一覧取得は今日の予定一覧へ差し替え、repository確認による終了でも1回取得する。オフラインでは保存済みの今日の行を表示し、通信しない。件数不変、セッションが残る場合、一覧・作成・負荷tab表示中は強制遷移しない。
 9. browserの`keydown`で`Ctrl+Shift+←`または`Ctrl+Shift+H`を受けた時は左へ、`Ctrl+Shift+→`または`Ctrl+Shift+L`を受けた時は右へ、現在のtabを基準に表示順で移動し、両端で回り込む。HとLのキー値は大文字・小文字の両方を受け付ける。オンライン・オフラインともに`textarea`と、`type`が未指定または`text`・`search`・`number`の`input`にフォーカスがある時も受け付ける。日付ピッカーやチェックボックスなどの`input`、`select`、`contenteditable`の編集領域、IME変換中は各キー操作を優先する。処理済みイベント、AltやMetaとの併用、復元中、全面の通信中overlay表示中はtab切替を抑止する。ショートカットを処理するイベントだけ既定動作を抑止し、tab buttonと同じ切替処理を呼ぶ。
 10. 作成フォームの「作成日」はラジオグループとし、初期値は「7日後の論理日で作成」とする。成功時は名前と見積をクリアして初期値に戻し、失敗時は入力と選択を保持する。
 
@@ -782,9 +782,9 @@ SSR初期HTMLとbrowser側のhydration前表示は、同じ非blockingな復元s
 
 ### 7.3 一覧画面
 
-- 一覧上部に「予定」「完了」の均等幅segmented controlを置き、`aria-selected`と`aria-pressed`を付ける。初期値は予定とする。mode切替は利用者起点readとして全面overlayの対象にし、選択中の日付を対応endpointへ1回送る。「全て」から完了へ切り替える場合だけsnapshotの現在logical dateへ戻す。完了modeからセッション、負荷を経て一覧へ戻る場合は選択日を維持して予定modeへ戻し、予定一覧を1回取得する。一覧tabの再選択と一覧tab表示中のreloadではmodeを維持する。
+- 一覧上部に「予定」「完了」の均等幅segmented controlを置き、`aria-selected`と`aria-pressed`を付ける。初期値は予定とする。mode切替は利用者起点readとして全面overlayの対象にし、選択中の日付を対応endpointへ1回送る。「全て」から完了へ切り替える場合だけsnapshotの現在logical dateへ戻す。完了modeからセッション、負荷を経て手動で一覧へ戻る場合は選択日を維持して予定modeへ戻し、予定一覧を1回取得する。一覧tabの再選択と一覧tab表示中のreloadではmodeを維持する。
 - 曜日button群の先頭に「全て」を置く。日付別buttonは従来の8日分を維持し、「全て」と選択中の日付を`aria-pressed`で区別する。
-- 「全て」を初めて選択した時と無効化後の再選択時に全件取得を開始する。「全て」選択中のmutation成功後は日付別取得終了から自動再取得を連鎖する。取得中は一覧内に「全てのタスクを取得中です。」を表示し、失敗時はerror messageと「再試行」、無効化時は「タスクが更新されました。自動再取得を待っています。」を表示し、「更新」buttonは置かない。失敗時の自動再試行は行わない。手動更新中または失敗時に直前の取得結果があれば、検索とtableを維持する。
+- 「全て」を初めて選択した時と無効化後の再選択時に全件取得を開始する。「全て」選択中のmutation成功後は日付別取得終了から自動再取得を連鎖する。ただし最後のセッション終了で一覧へ自動遷移する場合は全件選択を解除し、今日の予定一覧だけを取得する。取得中は一覧内に「全てのタスクを取得中です。」を表示し、失敗時はerror messageと「再試行」、無効化時は「タスクが更新されました。自動再取得を待っています。」を表示し、「更新」buttonは置かない。失敗時の自動再試行は行わない。手動更新中または失敗時に直前の取得結果があれば、検索とtableを維持する。
 - 全件取得は全面overlayを出さない。取得中もtab、日付button、日付入力を操作でき、日付別の取得を開始すると古い全件応答と後続pageを無効化する。取得完了後に戻った場合はmemory上の結果を描画する。
 - 日付button click時と4種類のセッション終了成功後にactive modeの一覧endpointを送る。
 - 予定・完了一覧とρ推移で、非公開の`DateNavigation`による曜日button、日付入力、入力errorの描画とCSSを共有する。一覧では日付button直下、task table直上に日付入力とtask名検索を並べる。全幅で`154px minmax(0, 1fr)`の2列gridとし、間隔は8px、coarse pointerでは左列を162pxにする。日付入力と「→」のsubmit buttonは1pxの外枠を共有し、入力幅116px、button幅は通常36px、coarse pointerでは44pxとする。移動buttonのARIA名は「入力した日付を表示」とする。検索非表示時も日付欄は固定幅で左に置く。日付errorはformの外、検索の後ろへ置き、2列全体にまたがる追加行として表示する。正常時は追加行を生成しない。

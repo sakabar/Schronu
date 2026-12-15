@@ -38,6 +38,17 @@ pub enum ActiveTab {
     Load,
 }
 
+impl ActiveTab {
+    #[cfg(any(test, all(feature = "web", target_arch = "wasm32")))]
+    pub(crate) fn returns_to_list_after_session_removal(
+        self,
+        previous: usize,
+        current: usize,
+    ) -> bool {
+        self == Self::Session && previous > 0 && current == 0
+    }
+}
+
 impl<'de> Deserialize<'de> for ActiveTab {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let tab = String::deserialize(deserializer)?;
@@ -445,6 +456,31 @@ impl ClientState {
             &session_intervals,
         );
         Some(timing.display_buffer_seconds + frozen_credit_seconds)
+    }
+
+    #[cfg(any(
+        all(test, any(feature = "web", feature = "server")),
+        all(feature = "web", target_arch = "wasm32")
+    ))]
+    pub(crate) fn show_today_schedule(&mut self) -> ClientEffect {
+        self.active_tab = ActiveTab::List;
+        if self.read.list_mode != ListMode::Scheduled {
+            self.read.has_list = false;
+        }
+        self.read.list_mode = ListMode::Scheduled;
+        self.read.list_stale_after_create = false;
+        self.read.completed_report = None;
+        self.all_tasks.selection = ListSelection::Date;
+        let Some(date) = self
+            .snapshot()
+            .map(|snapshot| snapshot.logical_date.clone())
+        else {
+            return ClientEffect::None;
+        };
+        self.read.date_buttons =
+            super::date_buttons::logical_date_buttons_for_mode(&date, ListMode::Scheduled)
+                .unwrap_or_default();
+        self.select_logical_date(&date)
     }
 
     pub fn switch_tab(&mut self, tab: ActiveTab) -> ClientEffect {

@@ -1231,14 +1231,14 @@ fn session削除失敗と他tabでは一覧へ強制遷移しない() {
     assert_eq!(blocked.state().unwrap().sessions().len(), 1);
 
     storage_failure.set_fail_writes(false);
-    assert_eq!(
+    assert!(matches!(
         blocked.action(
             &storage_failure,
             2_001,
             ComponentAction::ConfirmRepositoryChecked,
         ),
-        ClientEffect::None
-    );
+        ClientEffect::ListTasks { request, .. } if request.logical_date == "2026-09-05"
+    ));
     assert!(blocked.state().unwrap().sessions().is_empty());
     assert_eq!(blocked.state().unwrap().active_tab(), ActiveTab::List);
 
@@ -1461,5 +1461,104 @@ fn complete_response_starts_parent_at_receipt_and_keeps_session_tab() {
         assert_eq!(state.sessions().len(), 1);
         assert_eq!(state.sessions()[0].task_id, COMPLETE_ID);
         assert_eq!(state.sessions()[0].started_at_epoch_ms, 9_123);
+    }
+}
+
+#[test]
+fn 最後のセッション終了は選択日にかかわらず最新の今日の予定一覧へ戻る() {
+    for date in ["2026-09-01", "2026-09-12"] {
+        for selection in 0..3 {
+            let mode = if selection == 1 {
+                crate::client::state::ListMode::Completed
+            } else {
+                crate::client::state::ListMode::Scheduled
+            };
+            for operation in 0..4 {
+                let storage = MemoryStorage::default();
+                let mut client = mounted_orchestrator(&storage);
+                client.action(&storage, 1_500, ComponentAction::SwitchListMode(mode));
+                client.action(&storage, 1_500, ComponentAction::SelectDate(date.into()));
+                if selection == 2 {
+                    client.action(&storage, 1_500, ComponentAction::SelectAllTasks);
+                }
+                client.edit_date_input(&storage, "2026/9/12".into());
+                add_session(&mut client, &storage, RECORD_ID);
+                let action = match operation {
+                    0 => ComponentAction::DiscardSession(RECORD_ID.into()),
+                    1 => ComponentAction::RecordSession(RECORD_ID.into()),
+                    2 => ComponentAction::CompleteSession(RECORD_ID.into()),
+                    _ => ComponentAction::CompleteSessionWithoutRecording(RECORD_ID.into()),
+                };
+                let effect = client.action(&storage, 2_000, action);
+                let expected_day = if operation == 0 {
+                    "2026-09-05"
+                } else {
+                    "2026-09-06"
+                };
+                let effect = if operation == 0 {
+                    effect
+                } else {
+                    let request_id = mutation_request_id(&effect);
+                    let mut snapshot = snapshot(3_000);
+                    snapshot.logical_date = expected_day.into();
+                    let response = if operation == 1 {
+                        ClientResponse::RecordSession {
+                            request_id,
+                            result: Ok(WebSuccess {
+                                snapshot,
+                                data: RecordSessionResult {
+                                    actual_work_seconds: 1,
+                                },
+                            }),
+                        }
+                    } else {
+                        ClientResponse::CompleteSession {
+                            request_id,
+                            result: Ok(WebSuccess {
+                                snapshot,
+                                data: None,
+                            }),
+                        }
+                    };
+                    client.apply_response(&storage, response)
+                };
+                let ClientEffect::ListTasks {
+                    request_id,
+                    request,
+                } = effect
+                else {
+                    panic!("予定一覧の取得が必要: {effect:?}");
+                };
+                assert_eq!(request.logical_date, expected_day);
+                let state = client.state().unwrap();
+                assert_eq!(state.active_tab(), ActiveTab::List);
+                assert_eq!(state.list_mode(), crate::client::state::ListMode::Scheduled);
+                assert_eq!(
+                    state.list_selection(),
+                    crate::client::state::ListSelection::Date
+                );
+                assert_eq!(state.selected_logical_date(), Some(expected_day));
+                assert_eq!(client.date_input().text(), "");
+                let response = || ClientResponse::ListTasks {
+                    request_id,
+                    requested_date: expected_day.into(),
+                    result: Ok(WebSuccess {
+                        snapshot: ServerSnapshot {
+                            logical_date: expected_day.into(),
+                            ..snapshot(4_000)
+                        },
+                        data: Vec::new(),
+                    }),
+                };
+                assert!(matches!(
+                    client.apply_response(&storage, response()),
+                    ClientEffect::LoadBand { .. }
+                ));
+                assert_eq!(
+                    client.apply_response(&storage, response()),
+                    ClientEffect::None
+                );
+            }
+        }
     }
 }

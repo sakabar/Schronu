@@ -35,7 +35,7 @@ Schronu-webを、1日の余力と複数taskの作業状況を同時に把握で�
 ### 4.1 共通画面
 
 - **REQ-COMMON-001**: viewport下端に「セッション」「一覧」「負荷」「作成」のtabを固定表示し、選択中の画面を上端の緑indicatorと`aria-pressed`で識別できること。4buttonは均等幅とし、操作高はdesktopで44px以上、46rem以下で40px以上とすること。safe areaを避け、desktopでは既存shell最大幅へ中央配置すること。
-- **REQ-COMMON-002**: tab切替はclient内で処理すること。ただし完了modeから別tabを経て「一覧」へ戻る時と作成成功後に「一覧」へ入る時は選択日の予定一覧を取得すること。「負荷」内の表示切替では取得済みのデータを表示すること。tab barは通信中overlayより背面に配置すること。
+- **REQ-COMMON-002**: tab切替はclient内で処理すること。ただし完了modeから別tabを経て手動で「一覧」へ戻る時と作成成功後に「一覧」へ入る時は選択日の予定一覧を取得すること。「負荷」内の表示切替では取得済みのデータを表示すること。tab barは通信中overlayより背面に配置すること。
 - **REQ-COMMON-003**: URL routingを必要とせず、単一ページ内で選択中の1画面だけをDOMへ表示すること。持ち歩きロックbarとbufferはセッションtabだけに表示すること。ただし、持ち歩きロックのstateとmutation guardは4画面で共通に有効とし、本文末尾は固定tab barとsafe areaに覆われないこと。
 - **REQ-COMMON-010**: `Ctrl+Shift+←`または`Ctrl+Shift+H`で左、`Ctrl+Shift+→`または`Ctrl+Shift+L`で右の下部tabへ表示順に1つずつ切り替え、両端で回り込むこと。オンライン・オフラインともに、検索欄や作成フォームなどのテキスト入力欄にフォーカスがある間も有効にすること。日付ピッカーやチェックボックスなどの選択コントロール、`contenteditable`の編集領域、IME変換中は各キー操作を優先し、復元中と全面の通信中overlay表示中は切り替えを受け付けないこと。
 
@@ -57,7 +57,7 @@ Schronu-webを、1日の余力と複数taskの作業状況を同時に把握で�
 - **REQ-SESSION-005**: 同じtask UUIDのセッションは1件だけ保持し、重複追加しないこと。
 - **REQ-SESSION-006**: localStorageのtop-level JSONが不正またはversionが非対応の場合は空の`work_sessions`で表示し、元のkeyを自動上書きせずwarningを表示すること。個別entryだけが不正な場合はそのentryだけを除外し、次のlocal state変更時にvalid entryだけをversion 1として保存すること。いずれの場合もtaskを更新せず、初回`bootstrap`を継続すること。
 - **REQ-SESSION-007**: Webセッションの追加・削除・復元によってSchronu本体のcurrent taskを変更しないこと。
-- **REQ-SESSION-008**: セッションtab表示中にセッション終了操作またはrepository確認によってセッション件数が実際に減少して0件になった場合は、一覧tabへ切り替えること。削除失敗、件数不変、1件以上残る場合、一覧・作成・負荷tabの表示中はtabを変更しないこと。
+- **REQ-SESSION-008**: セッションtab表示中にセッション終了操作またはrepository確認によってセッション件数が実際に減少して0件になった場合は、今日の論理日の予定一覧へ切り替え、日付入力をclearすること。オンラインでは適用済みの最新snapshot、オフラインでは操作後の現在時刻を基準とし、「全て」も日付別へ戻すこと。削除失敗、件数不変、1件以上残る場合、一覧・作成・負荷tabの表示中はtabを変更しないこと。
 
 ### 4.3 セッションがない場合
 
@@ -150,7 +150,7 @@ Schronu-webを、1日の余力と複数taskの作業状況を同時に把握で�
 - **REQ-LIST-009**: 一覧の「セッション」buttonは対象taskをlocalの`work_sessions`へ追加し、追加に成功した場合はセッションtabへ切り替えること。server通信は行わないこと。
 - **REQ-LIST-010**: 対象task UUIDのセッションが存在する場合、同じtaskを表すすべてのschedule segmentの「セッション」buttonを無効化すること。
 - **REQ-LIST-011**: schedule rankが0でないtaskは「セッション」buttonを表示せず、client stateが手動追加要求を受けても`work_sessions`へ追加しないこと。
-- **REQ-LIST-012**: 4種類のセッション終了操作が成功した場合は、選択中のlogical date、または未選択なら最新snapshotのlogical dateを指定してactive modeの一覧endpointを送り、response全体で表示一覧を置換すること。完了成功response受理時点でin-flightの古いactive一覧requestを無効化し、その後に到着したresponseと異なるmodeのresponseは適用しないこと。server errorでは追加取得せず、server commit成功後に対象sessionのlocalStorage削除だけが失敗した場合は安全状態を維持したまま一覧を再取得すること。
+- **REQ-LIST-012**: 4種類のセッション終了操作が成功した場合は、選択中のlogical date、または未選択なら最新snapshotのlogical dateを指定してactive modeの一覧endpointを送り、response全体で表示一覧を置換すること。ただしREQ-SESSION-008の自動遷移時は今日の予定一覧へ差し替えること。完了成功response受理時点でin-flightの古いactive一覧requestを無効化し、その後に到着したresponseと異なるmodeのresponseは適用しないこと。server errorでは追加取得せず、server commit成功後に対象sessionのlocalStorage削除だけが失敗した場合は安全状態を維持したまま一覧を再取得すること。
 - **REQ-LIST-013**: 全幅で一覧を`操作、予定、標準偏差、task名`の順に表示し、可視の列headerを維持すること。viewport幅にかかわらず罫線区切りの1行tableとし、列幅は`88px 6rem 60px minmax(0, 1fr)`、rowの高さは32px以上とする。締切超過・当日締切・将来締切の色を予定時刻または予定日に適用し、読み上げで締切の状態と日時を伝える。予定と標準偏差は固定列で折り返さず、task名だけを1行のままcell内で横スクロール可能にし、task名cellの縦overflowとpage全体の横scrollを発生させないこと。rank 0 taskの操作cellには、セッション追加済みならdisabledの「✓」、未追加なら「＋」を表示し、先送りplanがあればその右に「→」を表示すること。日付別一覧のrank非0の実taskでは左44pxを空け、先送りplanがあれば右に「→」を表示すること。
 - **REQ-LIST-014**: 日付buttonの直下にtask名検索欄を表示し、検索語の前後空白を除外し、検索語とtask名をUnicode小文字化して全角・半角カナをひらがなにそろえたうえで部分一致により取得済みrowを即時に絞り込むこと。濁点・半濁点の合成済み文字と結合形式は同一視する。検索語で濁点・半濁点を省いた箇所は清音・濁音・半濁音に一致し、明示した箇所は同じ種類の音に一致する。空または空白だけなら全rowを表示し、一致しない場合は空結果を案内すること。検索文字列は日付別と「全て」で共有し、日付・tab切替とreloadで保持すること。一覧からセッションを追加できた場合は検索文字列と絞り込みを解除し、追加の保存失敗または拒否時は保持すること。この解除で選択日、日付入力、日付入力errorを変更しないこと。検索欄は日付入力の右に8px間隔で残り幅へ伸縮させ、clear buttonを右端へ内包して表示の有無で欄の幅を変えないこと。高さとclear buttonは通常36px、coarse pointerでは44pxとし、入力中だけclear buttonを表示してclear後は検索欄へkeyboard focusを戻すこと。検索入力とclearではserver通信、task更新を行わず、view stateだけをlocalStorageへ保存すること。
   - オンライン・オフラインともに、Android・iPad・iPhoneと判定した環境では、一覧を開いた時やreloadで復元した時の検索欄への自動focusを抑え、タップで入力できること。タッチ対応PCを含むその他の環境では、一覧を開くたびに、task名検索欄が描画されて操作できる時点で一度だけkeyboard focusを当てること。reloadでの一覧復元も対象とする。表示中のtab再選択、日付変更、一覧modeの切替は同じ表示として扱うこと。
@@ -207,8 +207,8 @@ Schronu-webを、1日の余力と複数taskの作業状況を同時に把握で�
 ### 4.9 通信制限
 
 - **REQ-NET-RHO**: オンラインでは一覧とρ推移の選択日を共有し、どちらの日付操作でも表示中のtabを維持して一覧を取得する。ρ推移からの日付選択は「全て」を解除する。初期日は保存済み選択日、なければサーバーの現在論理日とする。表示tabにかかわらず、連動する日別・繰返負荷の取得終了後に共有日のρ推移を1回取得する。今日から27日後を超える日付を一覧またはρ推移の日付入力で選んだ場合は、ρ推移に選択日と「対象範囲外」を表示する。取得失敗時は同じ日付の直前の成功データを維持する。
-- **REQ-NET-001**: server通信をρ推移のREQ-NET-RHOによる取得、全件無効化後の自動再取得、初回`bootstrap`、一覧mode切替、完了modeから別tabを経た一覧tabへの再進入、日付選択、「全て」のpage取得、負荷の手動更新とREQ-LOAD-004の読込連動取得、`自動セッション`、一覧の「先送り」、`記録して解除`、`計測を破棄して完了`の確定、`記録して完了`、完了実績競合の再完了、および各mutation成功後のactive mode一覧取得に限定すること。
-- **REQ-NET-002**: 完了modeから別tabを経た一覧tabへの再進入と作成成功後の一覧tab進入を除くメインtab切替、毎秒tick、日付別・全件検索の入力・clear、一覧の「セッション」と追加成功後の検索解除・tab切替、先送りの確認表示とキャンセル、「計測を破棄して再開」、`計測を破棄して完了`の確認表示とキャンセルではserver通信を行わないこと。
+- **REQ-NET-001**: server通信をρ推移のREQ-NET-RHOによる取得、全件無効化後の自動再取得、初回`bootstrap`、一覧mode切替、完了modeから別tabを経た一覧tabへの再進入、日付選択、「全て」のpage取得、負荷の手動更新とREQ-LOAD-004の読込連動取得、`自動セッション`、一覧の「先送り」、`記録して解除`、`計測を破棄して完了`の確定、`記録して完了`、完了実績競合の再完了、および各mutation成功後のactive mode一覧取得とREQ-SESSION-008の自動遷移時の予定一覧取得に限定すること。
+- **REQ-NET-002**: 完了modeから別tabを経た一覧tabへの再進入と作成成功後の一覧tab進入およびREQ-SESSION-008の自動遷移を除くメインtab切替、毎秒tick、日付別・全件検索の入力・clear、一覧の「セッション」と追加成功後の検索解除・tab切替、先送りの確認表示とキャンセル、「計測を破棄して再開」、`計測を破棄して完了`の確認表示とキャンセルではserver通信を行わないこと。
 - **REQ-NET-008**: 利用者起点のserver通信ではrequest開始からresponse適用まで画面全体に待機表示を出し、背面操作を無効にすること。ただし「全て」のpage取得と、それに連動する日別負荷・繰返負荷・ρ推移の取得はこの対象外とし、REQ-LIST-020の一覧内statusを用いること。SSR初期HTMLとhydration前の表示は全面overlayを出さず「画面を復元しています…」を表示すること。localStorage復元後の`bootstrap`と保存日付のactive mode一覧取得は背景更新とし、保存一覧があれば「前回の表示です。最新状態を確認中…」、なければ「最新状態を確認中…」を表示すること。この背景更新statusは全tab共通でbottom navigation直上に浮遊表示し、表示・消去で本文の位置を変えないこと。背景更新中は「計測を破棄して再開」を含むlocal操作を許可し、一覧mode切替、日付選択・送信、負荷row・更新、自動セッション、先送り、記録・完了・競合再送、「計測を破棄して解除」はUIとreducerの両方で拒否すること。完了modeから別tabを経た一覧tabへの再進入はorchestratorで拒否し、active tabとmodeを変更しないこと。失敗時は保存一覧を維持して同じ浮遊表示に再試行buttonを表示すること。初回・reloadの背景更新に連動する負荷取得も全面overlayの対象外とし、先行する背景更新の失敗・再試行状態を変えないこと。
 - **REQ-NET-010**: `schronu_web.view_state.v1`へstorage version 3として最後に成功した`ServerSnapshot`、active `ListMode`、taggedな予定または完了一覧のlogical dateと全row、選択tab、予定・全件・完了で共有する検索文字列、日付入力文字列をatomicに保存すること。空一覧の成功も保存し、version 2は予定modeと予定一覧へ移行すること。version 1、破損、未知version、不正行、read/write失敗はwarningにしてwork sessionやserver mutationをwrite-blockしないこと。「全て」の選択、取得結果、取得状態、cursor、通信中state、error、確認dialogは保存しないこと。保存済みの選択tab名が現行のtabに存在しない場合は「セッション」へ復元し、他の保存値は維持すること。tab名が文字列でない場合は画面状態全体を復元しないこと。
 - **REQ-NET-010A**: projected行の`occurrence_key`は`<source UUID>:<deadline epoch milliseconds>`のcanonical形式とし、`source_task_id`との一致、日時の妥当性、行の`deadline_epoch_ms`との一致を満たさない保存値は不正行としてview state全体を復元しないこと。
@@ -296,7 +296,7 @@ Schronu-webを、1日の余力と複数taskの作業状況を同時に把握で�
 | AC-021 | タッチ主体の端末ではbuttonをタップした後にhover配色が残らず、hover可能なfine pointerでは既存hover表現が適用される。選択済み日付buttonはdesktop hover中も緑背景と白文字を維持し、`:active`と`:focus-visible`は両環境で機能する。 |
 | AC-022 | 利用者起点の日付別一覧取得、自動選定、記録、2種類の完了の各server通信中は全画面の「通信中…」とスピナーが表示され、背面を操作できない。全件page取得とreload直後の背景更新では全面overlayを出さず、それぞれ一覧内status、または前回表示・未取得状態と更新statusを示す。複数の通常通信は最後のresponseまでoverlayを維持し、成功と各error応答の完了後に解除される。 |
 | AC-023 | 曜日button直下の検索欄へtask名の一部を入力すると、REQ-LIST-014の正規化による部分一致で取得済みrowだけが即時表示され、同一taskの複数segmentはすべて残る。検索文字列は日付別と「全て」で共有され、日付・tab切替とreloadで保持される。clearで全rowへ戻って検索欄へkeyboard focusが戻る。一覧からセッションを正常に追加すると共有検索と絞り込みだけが解除され、選択日と日付入力は保持される。保存失敗または追加拒否時は検索を保持する。入力、clear、追加成功後の検索解除はserver通信を行わず、view stateだけを保存する。 |
-| AC-024 | セッションtabで最後のセッションを正常に削除すると一覧tabへ移り、複数セッション中の1件削除、server失敗、localStorage削除失敗、完了競合の計測再開、通常操作の計測を破棄して再開、一覧・作成・負荷tab表示中の削除では強制遷移しない。既存の一覧再取得以外にtab遷移由来のserver通信を追加しない。 |
+| AC-024 | セッションtabで最後のセッションを正常に削除すると今日の論理日の予定一覧へ移り、複数セッション中の1件削除、server失敗、localStorage削除失敗、完了競合の計測再開、通常操作の計測を破棄して再開、一覧・作成・負荷tab表示中の削除では強制遷移しない。終了後の一覧再取得は今日の予定一覧へ差し替え、重複取得しない。repository確認で最後のセッションを削除した場合も今日の予定一覧を1回取得する。 |
 | AC-025 | 一覧の日付欄へ`9/16`を入力すると、現在logical dateが9月16日なら当日、9月17日以後なら翌年の9月16日を`YYYY-MM-DD`で取得する。`2026/9/16`は指定年を維持する。入力はreload後も復元され、曜日button選択で消去される。不正値と空白だけの入力はserver通信を行わない。 |
 | AC-026 | reload後に最後のsnapshot、active modeと1日分のtagged一覧、選択tab、選択日、予定・全件・完了で共有する検索、日付入力、作業中セッションを復元し、保存日付のactive mode取得が成功した時だけ一覧全体を置換する。「全て」の選択・取得結果は復元しない。日跨ぎ、bootstrap失敗、一覧取得失敗でも前回一覧を維持し、失敗時は再試行できる。背景更新中は「計測を破棄して再開」を含むlocal操作が成功し、server依存操作と「計測を破棄して解除」はUIとreducerの両方で拒否される。 |
 | AC-027 | 持ち歩きロックの一時許可中に一覧または自動選定から最初のsessionを追加すると即時再ロックする。sessionが増えない場合と1件以上からの追加では一時許可を維持する。一覧からの追加では、2件目以降の成功時も重複や保存失敗時も期限を延長しない。 |
