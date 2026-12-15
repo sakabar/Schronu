@@ -3232,3 +3232,54 @@ fn update_task_toggles_repetition_duration_updates_and_validates_before_mutation
         (1, 600.0, 0.0)
     );
 }
+
+#[test]
+fn fill_leewayは後日の候補を試算し承認した案だけ保存する() {
+    let now = Local::now();
+    let target = try_next_logical_date_start(now).unwrap();
+    let source = target + Duration::days(3);
+    let make = |name, time| {
+        let task = TaskHandle::with_identity(name, Uuid::new_v4(), now).unwrap();
+        task.set_orig_status(Status::Pending).unwrap();
+        task.set_pending_until(time).unwrap();
+        task.sync_clock(now).unwrap();
+        task
+    };
+    let anchor = make("対象日固定", target);
+    anchor.set_start_time(target).unwrap();
+    let candidate = make("前倒し候補", source);
+    candidate.set_priority(10).unwrap();
+    candidate.set_start_time(target).unwrap();
+    let repository = RecordingRepository::new(vec![anchor, candidate.clone()]);
+    let saves = Rc::clone(&repository.save_count);
+    let mut server = initialized_server(repository);
+    let mut args = json!({"dist_date":target.date_naive()});
+    let mut call = |args| {
+        server
+            .handle_request(tool_call_request("fill", "fill_leeway", args))
+            .unwrap()
+    };
+    let preview = call(args.clone());
+    assert_eq!(preview["result"]["isError"], false, "{preview}");
+    let plan = &preview["result"]["structuredContent"];
+    assert_eq!(
+        plan["moves"][0]["task_id"],
+        candidate.get_id().unwrap().to_string()
+    );
+    assert_eq!(plan["moves"][0]["src_date"], json!(source.date_naive()));
+    assert_eq!(plan["moves"][0]["dist_date"], json!(target.date_naive()));
+    assert_eq!(candidate.get_pending_until().unwrap(), source);
+    assert_eq!(saves.get(), 0);
+    args["approved_plan"] = json!("stale");
+    assert_eq!(call(args.clone())["result"]["isError"], true);
+    assert_eq!(candidate.get_pending_until().unwrap(), source);
+    assert_eq!(saves.get(), 0);
+    args["approved_plan"] = plan["plan_id"].clone();
+    let applied = call(args);
+    assert_eq!(
+        applied["result"]["structuredContent"]["applied"], true,
+        "{applied}"
+    );
+    assert_eq!(candidate.get_pending_until().unwrap(), target);
+    assert_eq!(saves.get(), 1);
+}

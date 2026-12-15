@@ -69,6 +69,13 @@ pub(super) fn call_tool<R: TaskRepositoryTrait>(
             };
             call_get_schedule(repository, id, input)
         }
+        Some("fill_leeway") => {
+            let input = match decode_input::<super::input::FillLeewayInput>(&params["arguments"]) {
+                Ok(input) => input,
+                Err(error) => return tool_input_error_response(id, error),
+            };
+            call_fill_leeway(repository, id, input, availability)
+        }
         Some("create_task") => {
             let input = match decode_input::<CreateTaskInput>(&params["arguments"]) {
                 Ok(input) => input,
@@ -494,6 +501,9 @@ fn call_update_task<R: TaskRepositoryTrait>(
 }
 
 pub(super) fn tool_call_succeeded_with_mutation(request: &Value, response: &Value) -> bool {
+    if request["params"]["name"] == "fill_leeway" {
+        return response["result"]["structuredContent"]["applied"] == true;
+    }
     matches!(
         request["params"]["name"].as_str(),
         Some(
@@ -567,6 +577,78 @@ fn update_task_application_error_response(id: Value, error: ApplicationError) ->
         }
         error => internal_error_response(id, &error.to_string()),
     }
+}
+
+fn call_fill_leeway<R: TaskRepositoryTrait>(
+    repo: &R,
+    id: Value,
+    input: super::input::FillLeewayInput,
+    availability: &DeferAvailability,
+) -> Value {
+    use super::input::OptionalValue;
+    use crate::application::pack_use_case::fill_leeway;
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut free = match availability.load() {
+        Ok(f) => f,
+        Err(e) => return internal_error_response(id, &e),
+    };
+    let date = input.dist_date.0;
+    let plan = match fill_leeway::plan(
+        repo,
+        &mut free,
+        date,
+        availability.end_of_day_offset_minutes,
+    ) {
+        Ok(p) => p,
+        Err(ApplicationError::InvalidInput { field, reason }) => {
+            return invalid_input_response(id, field, reason)
+        }
+        Err(e) => return internal_error_response(id, &e.to_string()),
+    };
+    let moves = plan
+        .moves
+        .iter()
+        .map(|m| {
+            let mut movement = json!({
+                "task_id": m.task_id,
+                "name": m.name,
+                "src_date": m.source_date,
+                "dist_date": m.target_date,
+                "work_seconds": m.work_seconds
+            });
+            if let Some(parent) = plan.parent_deferrals.get(&m.task_id) {
+                movement["parent_deferral"] = json!({
+                    "task_id": parent.task_id,
+                    "name": parent.name,
+                    "pending_until": parent.pending_until,
+                });
+            }
+            movement
+        })
+        .collect::<Vec<_>>();
+    let mut hash = DefaultHasher::new();
+    (date, &moves).hash(&mut hash);
+    let plan_id = format!("{:016x}", hash.finish());
+    let applied = if let OptionalValue::Value(approved) = input.approved_plan {
+        if approved != plan_id || moves.is_empty() {
+            return invalid_input_response(
+                id,
+                "approved_plan",
+                "plan changed or empty; preview again and obtain approval",
+            );
+        }
+        if let Err(e) = fill_leeway::apply(repo, &plan) {
+            return internal_error_response(id, &e.to_string());
+        }
+        true
+    } else {
+        false
+    };
+    tool_result_response(
+        id,
+        json!({"applied":applied,"plan_id":plan_id,"moves":moves,"before_seconds":plan.before,"after_seconds":plan.after}),
+        false,
+    )
 }
 
 #[cfg(test)]

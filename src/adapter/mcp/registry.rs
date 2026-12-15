@@ -28,6 +28,11 @@ pub(super) fn tool_definitions() -> Vec<Value> {
             "inputSchema": generated_input_schema::<GetScheduleInput>()
         }),
         json!({
+            "name": "fill_leeway",
+            "description": "Preview pulling only non-recurring tasks forward from the nearest eligible later days within the 28-day calendar, from today through dist_date inclusive. A move may include parent_deferral to hold its direct parent until the original day. Only after user approval, repeat with the returned plan_id in approved_plan to save the same moves.",
+            "inputSchema": generated_input_schema::<super::input::FillLeewayInput>()
+        }),
+        json!({
             "name": "create_task",
             "description": "Create a new root project task. Its original status is Todo when pending_until is omitted and Pending when provided; if that time is not in the future, its effective status can be Todo.",
             "inputSchema": generated_input_schema::<CreateTaskInput>()

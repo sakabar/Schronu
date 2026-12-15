@@ -1268,95 +1268,53 @@ fn test_execute_集_2引数は従来通りtodoへ戻す() {
 }
 
 #[test]
-fn test_execute_pack_前倒し内容と集計を表示する() {
-    let now = Local.with_ymd_and_hms(2026, 8, 11, 12, 0, 0).unwrap();
-    let task = new_test_task_handle("前倒し対象").unwrap();
-    let _ = task.sync_clock(now);
-    let _ = task.set_start_time(now);
-    let _ = task.set_estimated_work_seconds(30 * 60);
-    let _ = task.set_priority(9);
-    let _ = task.set_pending_until(now + Duration::days(10));
-    let _ = task.set_orig_status(Status::Pending);
-    let task_id = task.get_id().unwrap();
-    let repository = TestTaskRepository::new(task, now);
-    let mut free_time_manager = TestFreeTimeManager::with_free_minutes(120);
-    let mut stdout = TestWriter::new();
-
-    execute_pack(&mut stdout, &repository, &mut free_time_manager);
-
-    let output = stdout.into_string();
-    assert!(output.contains(&format!(
-        "詰\t2026-08-21\t2026-08-11\t00:30\t優先度9\t{}\t前倒し対象",
-        task_id
-    )));
-    assert!(output.contains("詰: 1件 00:30 (スキップ0件)"));
+fn test_execute_詰とpackは両aliasで試算と即反映を区別する() {
+    let now=Local.with_ymd_and_hms(2026,8,11,12,0,0).unwrap();
+    for cmd in ["詰","pack","詰 8/11","pack 2026-08-11"] {
+        let root=new_test_task_handle("後続").unwrap();
+        root.set_start_time(now).unwrap();
+        root.sync_clock(now).unwrap();
+        let before=root.create_child(new_test_task_attr("既存")).unwrap();
+        before.set_start_time(now).unwrap();
+        before.sync_clock(now).unwrap();
+        let task=root.create_child(new_test_task_attr("前倒し対象")).unwrap();
+        task.set_start_time(now).unwrap();
+        task.set_estimated_work_seconds(1800).unwrap();
+        task.set_priority(9).unwrap();
+        task.set_pending_state(Status::Pending,now+Duration::days(10)).unwrap();
+        task.sync_clock(now).unwrap();
+        let mut repo=TestTaskRepository::new(root,now);
+        let mut free=TestFreeTimeManager::with_free_minutes(120);
+        let original=complete_task_tree_snapshot(&repo.task);
+        for preview in [true,false] {
+            let mut stdout=TestWriter::new();
+            let input=if preview {format!("{cmd} 試算")} else {cmd.to_string()};
+            execute(&mut stdout,&mut repo,&mut free,&mut None,&now,&input).unwrap();
+            let output=stdout.into_string();
+            assert!(output.contains(&format!("詰\t2026-08-21\t2026-08-11\t00:30\t優先度9\t{}\t前倒し対象",task.get_id().unwrap())),"{output}");
+            assert!(output.contains("詰: 1件 00:30"));
+            assert!(!output.contains("スキップ"));
+            if preview {
+                assert!(output.contains("保存していません"));
+                assert_eq!(complete_task_tree_snapshot(&repo.task),original);
+            } else {
+                assert!(output.contains("[反映]"));
+                assert_eq!(task.get_pending_until().unwrap().date_naive(),now.date_naive());
+            }
+        }
+    }
 }
 
 #[test]
-fn test_execute_pack_候補なしを表示する() {
-    let now = Local.with_ymd_and_hms(2026, 8, 11, 12, 0, 0).unwrap();
-    let task = new_test_task_handle("対象外").unwrap();
-    let _ = task.sync_clock(now);
-    let repository = TestTaskRepository::new(task, now);
-    let mut free_time_manager = TestFreeTimeManager::with_free_minutes(120);
-    let mut stdout = TestWriter::new();
-
-    execute_pack(&mut stdout, &repository, &mut free_time_manager);
-
-    assert_eq!(
-        stdout.into_string(),
-        "[Info] 詰められるタスクはありません。\n"
-    );
-}
-
-#[test]
-fn test_execute_pack_収まらない候補はスキップ件数だけを表示する() {
-    let now = Local.with_ymd_and_hms(2026, 8, 11, 12, 0, 0).unwrap();
-    let task = new_test_task_handle("大きい").unwrap();
-    let _ = task.sync_clock(now);
-    let _ = task.set_start_time(now);
-    let _ = task.set_estimated_work_seconds(60 * 60);
-    let _ = task.set_priority(9);
-    let _ = task.set_pending_until(now + Duration::days(10));
-    let _ = task.set_orig_status(Status::Pending);
-    let repository = TestTaskRepository::new(task, now);
-    let mut free_time_manager = TestFreeTimeManager::with_free_minutes(60);
-    let mut stdout = TestWriter::new();
-
-    execute_pack(&mut stdout, &repository, &mut free_time_manager);
-
-    let output = stdout.into_string();
-    assert!(!output.contains("[Skip]"));
-    assert!(!output.contains("大きい"));
-    assert!(output.contains("詰: 0件 00:00 (スキップ1件)"));
-}
-
-#[test]
-fn test_execute_詰とpackの両aliasで製品command経路を実行する() {
-    for command in ["詰", "pack"] {
-        let now = Local.with_ymd_and_hms(2026, 8, 11, 12, 0, 0).unwrap();
-        let task = new_test_task_handle("対象").unwrap();
-        let _ = task.sync_clock(now);
-        let _ = task.set_start_time(now);
-        let _ = task.set_estimated_work_seconds(30 * 60);
-        let _ = task.set_pending_until(now + Duration::days(10));
-        let _ = task.set_orig_status(Status::Pending);
-        let mut repository = TestTaskRepository::new(task, now);
-        let mut free_time_manager = TestFreeTimeManager::with_free_minutes(120);
-        let mut stdout = TestWriter::new();
-        let mut focused_task_id_opt = None;
-
-        let _ = execute(
-            &mut stdout,
-            &mut repository,
-            &mut free_time_manager,
-            &mut focused_task_id_opt,
-            &now,
-            command,
-        );
-
-        assert!(stdout.into_string().contains("詰: 1件 00:30 (スキップ0件)"));
-        assert!(repository.task.get_pending_until().unwrap() < now + Duration::days(10));
+fn packは範囲外と不正日付で変更しない() {
+    let now=Local.with_ymd_and_hms(2026,8,11,6,0,0).unwrap();
+    for input in ["詰 2026-08-10","詰 2026/9/8","pack 2/30","詰 8/11 extra","pack preview 8/12"] {
+        let task=new_test_task_handle("対象").unwrap();
+        task.sync_clock(now).unwrap();
+        let before=complete_task_tree_snapshot(&task);
+        let result=execute_command_for_test(task,now,None,input);
+        assert!(result.output.contains("入力エラー"),"{}",result.output);
+        assert_eq!(complete_task_tree_snapshot(&result.task),before);
     }
 }
 
@@ -9058,9 +9016,9 @@ fn test_non_interactiveの不正argumentはrepositoryもbusy_timeも読込まず
         (
             "pack extra",
             "詰",
-            "arguments",
-            "引数の個数が正しくありません",
-            "詰",
+            "最終日",
+            "M/D、YYYY/M/DまたはYYYY-MM-DDで指定してください",
+            "詰 [最終日] [試算]",
         ),
         (
             "tree extra",
@@ -9773,7 +9731,7 @@ fn test_cli_repository_transactionは外部更新を再読込してcommandを即
         mcp_repository.save().unwrap();
     }
 
-    run_cli_repository_transaction(&mut cli_repository, now, |repository| {
+    run_cli_repository_transaction(&mut cli_repository, now,true, |repository| {
         repository
             .start_new_project(new_test_task_handle("CLI更新").unwrap())
             .unwrap();
@@ -9804,7 +9762,7 @@ fn test_cli_repository_transactionはread_only_operationでsaveしない() {
         .with_storage_directory(&storage_dir.path);
     repository.has_pending_changes.set(false);
 
-    run_cli_repository_transaction(&mut repository, now, |_| Ok(())).unwrap();
+    run_cli_repository_transaction(&mut repository, now,true, |_| Ok(())).unwrap();
 
     assert_eq!(repository.reload_if_changed_attempt_count.get(), 1);
     assert_eq!(repository.load_attempt_count.get(), 1);
@@ -9821,7 +9779,7 @@ fn test_cli_repository_transactionはload失敗時にcommandもsaveも実行し�
     repository.load_should_fail = true;
     let command_executed = Cell::new(false);
 
-    let result = run_cli_repository_transaction(&mut repository, now, |_| {
+    let result = run_cli_repository_transaction(&mut repository, now,true, |_| {
         command_executed.set(true);
         Ok(())
     });
@@ -9843,7 +9801,7 @@ fn test_cli_repository_transactionはsave失敗をfatalなphase付きerrorにす
         TestTaskRepository::new(task, now).with_storage_directory(&storage_dir.path);
     repository.save_failures_remaining.set(1);
 
-    let result = run_cli_repository_transaction(&mut repository, now, |repository| {
+    let result = run_cli_repository_transaction(&mut repository, now,true, |repository| {
         let _ = repository
             .get_by_id(task_id)
             .unwrap()
@@ -11903,5 +11861,21 @@ fn task_list_contextは通常と低優先度末尾の行順と対象を保持す
         assert_eq!(rows.iter().map(|row| row.task_name.as_str()).collect::<Vec<_>>(), expected_names);
         assert!(rows.iter().all(|row| row.estimated_minutes == if row.task_name == "root" { 0 } else { 30 }));
         assert_eq!(list.category_denominator_seconds, 600 * 60);
+    }
+}
+
+#[test]
+fn pack_試算は日付指定と両aliasで保存対象を変えない() {
+    let now = Local.with_ymd_and_hms(2026,12,31,5,59,0).unwrap();
+    for (cmd,last) in [("詰 試算","2027-01-05"),("pack 1/2 preview","2027-01-02"),("詰 2027/1/2 preview","2027-01-02"),("pack 2026-12-30 試算","2026-12-30")] {
+        let task = new_test_task_handle("候補").unwrap();
+        task.set_start_time(now).unwrap();
+        task.set_pending_until(now+Duration::days(10)).unwrap();
+        task.set_orig_status(Status::Pending).unwrap();
+        task.sync_clock(now).unwrap();
+        let before=complete_task_tree_snapshot(&task);
+        let result=execute_command_for_test(task,now,None,cmd);
+        assert!(result.output.contains(&format!("[試算] 2026-12-30 〜 {last}")),"{cmd} {}",result.output);
+        assert_eq!(complete_task_tree_snapshot(&result.task),before);
     }
 }

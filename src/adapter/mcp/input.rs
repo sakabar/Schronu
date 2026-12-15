@@ -439,6 +439,16 @@ pub(super) struct GetTaskInput {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub(super) struct FillLeewayInput {
+    /// Inclusive final target logical date (YYYY-MM-DD), today through today + 27.
+    pub(super) dist_date: IsoDate,
+    /// Omit to preview. Supply the returned plan_id only after approval.
+    #[serde(default)]
+    pub(super) approved_plan: OptionalValue<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(super) struct CreateTaskInput {
     /// The exact task name is preserved without trimming or normalization. Validation trims only to detect blank names and optionally signed ASCII-integer-only names; all Unicode control characters are rejected. Non-control whitespace, Unicode text, quotes, and backslashes are allowed.
     pub(super) name: NonEmptyString,

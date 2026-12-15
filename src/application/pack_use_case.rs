@@ -1,20 +1,22 @@
 use super::daily_capacity::{
-    calculate_daily_leeway_seconds,
     calculate_free_time_minutes_for_logical_date_with_end_of_day_offset_minutes, try_logical_date,
     try_logical_date_end, try_logical_date_start, END_OF_DAY_OFFSET_MINUTES,
 };
 use super::interface::{FreeTimeManagerTrait, TaskRepositoryTrait};
+use super::schedule_source::ScheduleSource;
 use super::schedule_use_case::{
-    get_schedule, get_schedule_with_task_first_available_time, ScheduledTaskView,
+    get_schedule_with_first_available_time_overrides, get_schedule_with_task_first_available_time,
+    ScheduledTaskView,
 };
-use super::scheduled_capacity::scheduled_capacity_seconds_by_logical_date;
 use super::scheduling_instrumentation::{record_pack, PackEvent};
 use super::task_use_case::ApplicationError;
-use crate::entity::task::{fixed_start_applies_to_schedule, Status};
+use crate::entity::task::Status;
 use chrono::{DateTime, Duration, Local, NaiveDate};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
+
+pub(crate) mod fill_leeway;
 
 const PACK_TARGET_DAYS: i64 = 7;
 
@@ -80,150 +82,39 @@ pub fn pack_tasks_with_end_of_day_offset_minutes(
     free_time_manager: &mut dyn FreeTimeManagerTrait,
     end_of_day_offset_minutes: i64,
 ) -> Result<PackResult, ApplicationError> {
-    pack_tasks_with_end_of_day_offset_minutes_internal(
+    let last = default_last_date(repository.get_last_synced_time())?;
+    let plan = fill_leeway::plan(
         repository,
         free_time_manager,
+        last,
         end_of_day_offset_minutes,
-    )
+    )?;
+    fill_leeway::apply(repository, &plan)?;
+    Ok(PackResult {
+        packed_tasks: plan.moves,
+        skipped_tasks: plan.skipped,
+    })
 }
 
-fn pack_tasks_with_end_of_day_offset_minutes_internal(
-    repository: &dyn TaskRepositoryTrait,
-    free_time_manager: &mut dyn FreeTimeManagerTrait,
-    end_of_day_offset_minutes: i64,
-) -> Result<PackResult, ApplicationError> {
-    let now = repository.get_last_synced_time();
-    let first_date = try_logical_date(now)?;
-    let target_dates = (0..PACK_TARGET_DAYS)
-        .map(|days| {
-            first_date.checked_add_signed(Duration::days(days)).ok_or(
-                ApplicationError::LogicalDateOutOfRange {
-                    operation: "pack_target_dates",
-                    datetime: now,
-                },
-            )
+pub(crate) fn default_last_date(now: DateTime<Local>) -> Result<NaiveDate, ApplicationError> {
+    try_logical_date(now)?
+        .checked_add_signed(Duration::days(PACK_TARGET_DAYS - 1))
+        .ok_or(ApplicationError::LogicalDateOutOfRange {
+            operation: "pack_target_dates",
+            datetime: now,
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut current_schedule = get_schedule(repository)?;
-    let mut candidates = collect_candidates(&current_schedule, &target_dates)?;
-    record_pack(PackEvent::Candidates(candidates.len()));
-    candidates.sort_by_key(|candidate| {
-        (
-            Reverse(candidate.priority),
-            candidate.planned_start,
-            candidate.task_id,
-        )
-    });
-
-    let mut result = PackResult::default();
-    let mut daily_leeway_opt = None;
-    let mut schedule_dirty = false;
-    for candidate in candidates {
-        let mut packed_task_opt = None;
-        if schedule_dirty {
-            current_schedule = get_schedule(repository)?;
-            daily_leeway_opt = None;
-            schedule_dirty = false;
-        }
-        let current_planned_start_opt = current_schedule
-            .iter()
-            .find(|scheduled| scheduled.actual_task_id() == Some(candidate.task_id))
-            .map(|scheduled| scheduled.scheduled_start);
-        let Some(current_planned_start) = current_planned_start_opt else {
-            continue;
-        };
-        if daily_leeway_opt.is_none() {
-            daily_leeway_opt = Some(calculate_daily_leeway(
-                repository,
-                free_time_manager,
-                &current_schedule,
-                &target_dates,
-                end_of_day_offset_minutes,
-            )?);
-        }
-        let daily_leeway = daily_leeway_opt
-            .as_ref()
-            .expect("daily leeway is initialized above");
-
-        for target_date in &target_dates {
-            if try_logical_date(current_planned_start)? <= *target_date
-                || daily_leeway.get(target_date).copied().unwrap_or(0) < candidate.work_seconds
-            {
-                continue;
-            }
-
-            let Some(task) = repository
-                .get_by_id(candidate.task_id)
-                .map_err(ApplicationError::TaskTree)?
-            else {
-                continue;
-            };
-            let target_datetime = try_logical_date_start(*target_date)?
-                .max(task.get_start_time().map_err(ApplicationError::TaskTree)?);
-            if try_logical_date(target_datetime)? != *target_date {
-                continue;
-            }
-
-            let target_day = PackTargetDay {
-                date: *target_date,
-                end: try_logical_date_end(*target_date, end_of_day_offset_minutes)?,
-            };
-            let placement_start_opt = find_placement_start(
-                repository,
-                free_time_manager,
-                target_datetime,
-                target_day,
-                PlacementRequest {
-                    task_id: candidate.task_id,
-                    work_seconds: candidate.work_seconds,
-                    atomic: task.get_atomic().map_err(ApplicationError::TaskTree)?,
-                },
-            )?;
-
-            if let Some(placement_start) =
-                placement_start_opt.filter(|start| *start < current_planned_start)
-            {
-                let source_date = try_logical_date(current_planned_start)?;
-                task.set_pending_until(placement_start)
-                    .map_err(ApplicationError::TaskTree)?;
-                schedule_dirty = true;
-                packed_task_opt = Some(PackedTask {
-                    task_id: candidate.task_id,
-                    name: candidate.name.clone(),
-                    priority: candidate.priority,
-                    source_date,
-                    target_date: *target_date,
-                    work_seconds: candidate.work_seconds,
-                });
-                break;
-            }
-        }
-
-        match packed_task_opt {
-            Some(packed_task) => result.packed_tasks.push(packed_task),
-            None => {
-                result.skipped_tasks.push(SkippedTask {
-                    task_id: candidate.task_id,
-                    name: candidate.name,
-                    priority: candidate.priority,
-                    required_work_seconds: candidate.work_seconds,
-                });
-            }
-        }
-    }
-
-    Ok(result)
 }
 
 fn find_placement_start(
-    repository: &dyn TaskRepositoryTrait,
+    repository: &(impl ScheduleSource + ?Sized),
     free_time_manager: &mut dyn FreeTimeManagerTrait,
     first_available_time: DateTime<Local>,
     target_day: PackTargetDay,
+    no_atomic_window: &mut HashSet<Uuid>,
     request: PlacementRequest,
 ) -> Result<Option<DateTime<Local>>, ApplicationError> {
     let target_end = target_day.end;
-    let mut trial_time = first_available_time.max(repository.get_last_synced_time());
+    let mut trial_time = first_available_time.max(repository.now());
 
     while trial_time + Duration::seconds(request.work_seconds) <= target_end {
         if request.atomic {
@@ -233,6 +124,9 @@ fn find_placement_start(
                 target_end,
                 request.work_seconds,
             ) else {
+                if trial_time == first_available_time {
+                    no_atomic_window.insert(request.task_id);
+                }
                 return Ok(None);
             };
             trial_time = next_free_time;
@@ -298,8 +192,8 @@ fn find_next_continuous_free_time(
     None
 }
 
-fn collect_candidates(
-    schedule: &[ScheduledTaskView],
+fn collect_candidates<'a>(
+    schedule: impl IntoIterator<Item = &'a ScheduledTaskView>,
     target_dates: &[NaiveDate],
 ) -> Result<Vec<PackCandidate>, ApplicationError> {
     let mut seen_ids = HashSet::new();
@@ -311,8 +205,7 @@ fn collect_candidates(
         if !seen_ids.insert(task_id) {
             continue;
         }
-        if !scheduled.is_leaf()
-            || scheduled.task.status != Status::Pending
+        if scheduled.task.status != Status::Pending
             || scheduled.task.is_on_other_side
             || scheduled.total_work_seconds <= 0
         {
@@ -334,77 +227,6 @@ fn collect_candidates(
         }
     }
     Ok(candidates)
-}
-
-fn calculate_daily_leeway(
-    repository: &dyn TaskRepositoryTrait,
-    free_time_manager: &mut dyn FreeTimeManagerTrait,
-    schedule: &[ScheduledTaskView],
-    target_dates: &[NaiveDate],
-    end_of_day_offset_minutes: i64,
-) -> Result<HashMap<NaiveDate, i64>, ApplicationError> {
-    let mut total_work_seconds = HashMap::<NaiveDate, i64>::new();
-    let mut repetitive_work_seconds = HashMap::<NaiveDate, i64>::new();
-
-    for scheduled in schedule {
-        let capacity_by_date = scheduled_capacity_seconds_by_logical_date(
-            fixed_start_applies_to_schedule(
-                scheduled.task.fixed_start,
-                scheduled.task.repetition_interval_days,
-            ),
-            scheduled.scheduled_start,
-            scheduled.scheduled_end,
-            scheduled.scheduled_work_seconds,
-        )?;
-        if !capacity_by_date
-            .iter()
-            .any(|(date, _)| target_dates.contains(date))
-        {
-            continue;
-        }
-        let is_repetitive = if scheduled.is_projected() {
-            true
-        } else {
-            repository
-                .get_by_id(scheduled.source_task_id())
-                .map_err(ApplicationError::TaskTree)?
-                .map(|task| {
-                    task.get_inherited_repetition_interval_days_opt()
-                        .map(|interval| interval.is_some())
-                })
-                .transpose()
-                .map_err(ApplicationError::TaskTree)?
-                .unwrap_or(false)
-        };
-        for (date, capacity_seconds) in capacity_by_date {
-            if !target_dates.contains(&date) {
-                continue;
-            }
-            *total_work_seconds.entry(date).or_default() += capacity_seconds;
-            if is_repetitive {
-                *repetitive_work_seconds.entry(date).or_default() += capacity_seconds;
-            }
-        }
-    }
-
-    target_dates
-        .iter()
-        .map(|date| {
-            let free_time_minutes =
-                calculate_free_time_minutes_for_logical_date_with_end_of_day_offset_minutes(
-                    date,
-                    repository.get_last_synced_time(),
-                    free_time_manager,
-                    end_of_day_offset_minutes,
-                )?;
-            let repetitive = repetitive_work_seconds.get(date).copied().unwrap_or(0);
-            let total = total_work_seconds.get(date).copied().unwrap_or(0);
-            Ok((
-                *date,
-                calculate_daily_leeway_seconds(free_time_minutes, repetitive, total),
-            ))
-        })
-        .collect()
 }
 
 fn placement_fits_target_day(

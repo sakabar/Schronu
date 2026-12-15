@@ -316,7 +316,7 @@ cargo bench --locked --features benchmarking --bench scheduling -- stress flatte
 
 ## MCP server
 
-Schronuは、ローカルのMCP clientから10個のtask toolを利用できるstdio serverを提供します。network transportや認証機能は持ちません。
+Schronuは、ローカルのMCP clientから11個のtask toolを利用できるstdio serverを提供します。network transportや認証機能は持ちません。
 
 ### buildと起動
 
@@ -392,9 +392,24 @@ clientごとの設定形式に合わせて、commandと環境変数を次のよ�
 }
 ```
 
+### 余差累を調整するSkill
+
+[schronu-fill-leeway](skills/schronu-fill-leeway/SKILL.md)は、今日から指定日までの各論理日を順に見て、後日のタスクを前倒しする案を提示します。上記のMCP serverをビルドして接続し、リポジトリ直下で次を実行すると他のプロジェクトからも利用できます。既存の同名Skillがある場合は先にリンク先を確認してください。
+
+```shell
+mkdir -p ~/.agents/skills
+ln -s "$PWD/skills/schronu-fill-leeway" ~/.agents/skills/schronu-fill-leeway
+```
+
+例として `$schronu-fill-leeway dist_date=2026-12-25` は、今日から12/25までを調整します。移動先の最終日も移動元も「暦」と同じ今日から28日以内です。移動元は指定日より後も含みます。
+
+Skillは近い日の単発タスクから順に前倒しを試算します。未完了の子がある親も、予定上で全ての子が終わってから実行できれば候補になります。移動対象に連動してその親まで前倒しされ、移動先の余差累が0以上になる場合は、親を移動対象の元の予定日まで保留する案も試します。試算では保存しません。親の保留を含む移動案を承認すると、MCPが再計算し、案が一致した場合にまとめて保存します。案が変わった場合は再承認が必要です。
+
+選定規則、親タスクの保留、余差累の判定、MCPの入出力については[fill_leewayの設計](docs/design/fill_leeway.md)を参照してください。
+
 ### 利用可能なtool
 
-一般の日時fieldは、`2026-08-29T10:00:00+09:00`または`2026-08-29T01:00:00Z`のように、numeric UTC offsetまたは`Z`を含むRFC 3339で指定します。例外として、`get_schedule.from`と`get_schedule.until`だけは、時刻やtimezoneを含まない`YYYY-MM-DD`形式の日付です。task IDはUUID(例: `80d7db87-324e-4e8d-a5b7-ff78cd5bf39a`)で指定します。categoryは`earning`、`sustaining`、`recovery`、`investment`、`consumption`のいずれかです。
+一般の日時fieldは、`2026-08-29T10:00:00+09:00`または`2026-08-29T01:00:00Z`のように、numeric UTC offsetまたは`Z`を含むRFC 3339で指定します。`get_schedule.from`、`get_schedule.until`、`defer_task.pending_until_date`、`fill_leeway.dist_date`は、時刻やtimezoneを含まない`YYYY-MM-DD`形式の日付です。task IDはUUID(例: `80d7db87-324e-4e8d-a5b7-ff78cd5bf39a`)で指定します。categoryは`earning`、`sustaining`、`recovery`、`investment`、`consumption`のいずれかです。
 
 | tool | 主な入力 | 動作 |
 | --- | --- | --- |
@@ -402,6 +417,7 @@ clientごとの設定形式に合わせて、commandと環境変数を次のよ�
 | `get_task` | `task_id` | UUIDで指定した既存taskの詳細を返す |
 | `list_tasks` | optional: `period`、`statuses`、`categories`、`query`、`root_task_id`、`limit`、`cursor`、`unbounded` | project treeのpre-orderでtaskをpage取得し、指定したfilterで絞り込む |
 | `get_schedule` | optional: `from`、`until` | 06:00開始のローカル論理日範囲と重なるschedule segmentを返す |
+| `fill_leeway` | `dist_date`、optional: `approved_plan` | 指定日までの余差累を調整する前倒し案を試算し、承認済みの案を再検証して反映する |
 | `create_task` | `name`、optional: `estimated_work_seconds`、`pending_until` | root project taskを作成する。見積もり省略時は900秒 |
 | `breakdown_task` | `parent_id`、`names`、optional: `pending_until` | 入力順に親→子の直列taskを作り、`task_ids`を入力順に返す。指定親のdeadlineを全taskへ継承する |
 | `defer_task` | `task_id`、`pending_until`または`pending_until_date`のどちらか一方 | 指定日時または指定論理日から探した最初の空きまでPendingにする |
@@ -744,18 +760,22 @@ schronu> t
 
 `終`で子タスクを完了したときは、自動選択でも`見`による明示選択でも、親に未完了の子が残っていれば元のモードと伏せた一覧から自動選択し直します。繰り返しの次回分が生成された場合もこれに含みます。最後の子が完了して未完了の子がなくなれば、親タスクにフォーカスが移ります。
 
-### 先送り中のタスクを余差へ前倒しする
+### 先送り中のタスクを余差累に合わせて前倒しする
 
-```shell
-schronu> 詰
-schronu> pack
-```
+`詰 [最終日] [試算]` または `pack [最終日] [preview]` を対話・非対話の両方で使えます。日本語と英語の別名は組み合わせられます。
 
-`詰`は、現在のSchronu日(06:00区切り)から7日間を対象に、先送り中で着手可能な葉タスクを日ごとの余差へ前倒しします。余差は反復タスクを除いた可処分時間に対する目標負荷率ρ=0.7までの時間です。空き時間をすべて埋めるコマンドではありません。
+| コマンド | 動作 |
+|---|---|
+| `詰` | 今日を含む7日間を即反映 |
+| `詰 12/16` | 今日から12/16までを即反映 |
+| `詰 試算` | 既定の7日間を保存せずに確認 |
+| `pack 12/16 preview` | 今日から12/16までを保存せずに確認 |
 
-候補は優先度が高い順です。同じ優先度では現在の予定日時が早い順、予定日時も同じ場合はUUIDの昇順に扱います。タスクの残作業時間が丸ごと収まる最初の日へ配置し、複数日の余差は合算しません。候補が7日間のどの日にも収まらない場合は、そのタスクをスキップして次の低優先度候補へ進みます。`atomic`タスクは、実際の連続した空き枠にも全量が収まる場合だけ前倒しします。
+最終日も対象に含みます。`M/D`、`YYYY/M/D`、`YYYY-MM-DD` が使えます。06:00始まりの今日から28日間の範囲で、年を省略した過去の月日は翌年として解釈します。
 
-前倒しでは`pending_until`だけを早めます。元の`start_time`、締切、依存関係、反復設定は変更しません。
+「暦」の余差累が負の日に、近い日から単発タスクを前倒しして余差累を負のまま0に近づけます。同じ移動元で残作業時間が同じときだけ優先度の高い候補を先に試します。未完了の子がある親も依存順を守れる場合は対象です。繰り返し作業は除外します。
+
+移動行に続いて必要な親の保留、日付別の余差累の変化、移動件数と合計時間を表示します。`試算` を外して実行すると、その時点の最新状態から再計算して保存します。提示した案との一致を確認して反映するには[MCPとSkill](#余差累を調整するskill)を使います。詳細は[前倒しの共通仕様](docs/design/fill_leeway.md)を参照してください。
 
 ### 過負荷を翌日へ平坦化する
 

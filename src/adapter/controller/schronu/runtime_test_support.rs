@@ -1,5 +1,5 @@
 #[cfg(test)]
-use super::handler::{decide_finish_time_values, decide_time_values, pack_display};
+use super::handler::{decide_finish_time_values, decide_time_values};
 
 #[cfg(test)]
 use super::interactive::{
@@ -1221,21 +1221,6 @@ fn assert_show_all_spreadsheet_formatter_contract() {
         task_row,
         format!("0000 {task_id} A ____/__/__ 08/11(火)-12:00~12:40 0 40 01 資 出力  の 確認")
     );
-}
-
-#[cfg(test)]
-fn execute_pack(
-    stdout: &mut dyn SchronuWriter,
-    task_repository: &dyn TaskRepositoryTrait,
-    free_time_manager: &mut dyn FreeTimeManagerTrait,
-) {
-    let result = pack_tasks_with_end_of_day_offset_minutes(
-        task_repository,
-        free_time_manager,
-        active_config().end_of_day_offset_minutes,
-    )
-    .unwrap();
-    render_display_model(stdout, &DisplayModel::Pack(pack_display(result))).unwrap();
 }
 
 #[cfg(test)]

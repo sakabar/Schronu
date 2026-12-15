@@ -1,5 +1,5 @@
+use super::schedule_source::ScheduleSource;
 use crate::application::daily_capacity::try_logical_date;
-use crate::application::interface::TaskRepositoryTrait;
 use crate::application::scheduling_instrumentation::{record_schedule, ScheduleEvent};
 use crate::application::scheduling_policy::{
     ProjectedTaskMetadata, ScheduleOccurrenceKey, TaskScheduleCandidate,
@@ -41,10 +41,10 @@ impl ProjectedInternalIdAllocator {
 }
 
 pub(super) fn append_projected_repetition_candidates(
-    repository: &dyn TaskRepositoryTrait,
+    repository: &(impl ScheduleSource + ?Sized),
     candidates: &mut Vec<TaskScheduleCandidate>,
 ) -> Result<(), ApplicationError> {
-    let last_synced_time = repository.get_last_synced_time();
+    let last_synced_time = repository.now();
     let horizon_start = try_logical_date(last_synced_time)?;
     let horizon_end = horizon_start.checked_add_signed(Duration::days(28)).ok_or(
         ApplicationError::LogicalDateOutOfRange {
@@ -52,7 +52,7 @@ pub(super) fn append_projected_repetition_candidates(
             datetime: last_synced_time,
         },
     )?;
-    let mut roots = repository.get_all_projects();
+    let mut roots = repository.roots();
     let mut persisted_ids = HashSet::new();
     for root in &roots {
         collect_task_ids(root, &mut persisted_ids)?;

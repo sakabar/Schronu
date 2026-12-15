@@ -280,6 +280,7 @@ pub(super) struct BandDisplay {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct PackRow {
+    pub(super) parent: Option<(DateTime<Local>, Uuid, String)>,
     pub(super) source_date: NaiveDate,
     pub(super) target_date: NaiveDate,
     pub(super) work_seconds: i64,
@@ -291,7 +292,10 @@ pub(super) struct PackRow {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct PackDisplay {
     pub(super) rows: Vec<PackRow>,
-    pub(super) skipped_count: usize,
+    pub(super) preview: bool,
+    pub(super) first: NaiveDate,
+    pub(super) last: NaiveDate,
+    pub(super) loads: Vec<(NaiveDate, Option<i64>, Option<i64>)>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -911,6 +915,8 @@ fn render_pack_display(
     writer: &mut dyn SchronuWriter,
     display: &PackDisplay,
 ) -> Result<(), std::io::Error> {
+    let mode = if display.preview { "試算" } else { "反映" };
+    writer.writeln_newline(&format!("[{mode}] {} 〜 {}", display.first, display.last))?;
     let total_work_seconds = display.rows.iter().map(|row| row.work_seconds).sum::<i64>();
     for row in &display.rows {
         writer.writeln_newline(&format!(
@@ -922,16 +928,36 @@ fn render_pack_display(
             row.task_id,
             row.name,
         ))?;
+        if let Some((until, id, name)) = &row.parent {
+            writer.writeln_newline(&format!(
+                "親保留\t{}\t{id}\t{name}",
+                until.format("%Y-%m-%d %H:%M")
+            ))?;
+        }
     }
-    if display.rows.is_empty() && display.skipped_count == 0 {
+    if display.rows.is_empty() {
         writer.writeln_newline("[Info] 詰められるタスクはありません。")?;
-    } else {
+    }
+    writer.writeln_newline("余差累")?;
+    let format_load = |value: Option<i64>| {
+        value
+            .map(format_signed_seconds)
+            .unwrap_or_else(|| "予定なし".to_owned())
+    };
+    for (date, before, after) in &display.loads {
         writer.writeln_newline(&format!(
-            "詰: {}件 {} (スキップ{}件)",
-            display.rows.len(),
-            format_work_seconds_as_hours_minutes(total_work_seconds),
-            display.skipped_count,
+            "{date}\t{} → {}",
+            format_load(*before),
+            format_load(*after)
         ))?;
+    }
+    writer.writeln_newline(&format!(
+        "詰: {}件 {}",
+        display.rows.len(),
+        format_work_seconds_as_hours_minutes(total_work_seconds)
+    ))?;
+    if display.preview {
+        writer.writeln_newline("[試算] 保存していません。")?;
     }
     Ok(())
 }
