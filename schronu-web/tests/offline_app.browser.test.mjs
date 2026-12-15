@@ -308,6 +308,16 @@ async function savedSchedule(page) {
     assert.doesNotMatch(await page.evaluate("document.body.innerText"), /準備完了|準備が完了しました/);
 }
 
+async function expectTodaySchedule(page) {
+    await until("today's offline scheduled list after the last session ends", () => page.evaluate(`(() => {
+        const today = new Date(Date.now() + (9 - 6) * 60 * 60 * 1000).toISOString().slice(0, 10);
+        return Boolean(document.querySelector('.offline-shell .task-table:not(.all-task-table)')) &&
+            document.querySelector('.list-mode-control [aria-selected=true]')?.textContent.trim() === '予定' &&
+            document.querySelector('.date-pill[aria-pressed=true]')?.title === today &&
+            document.querySelector('.date-jump-input')?.value === '';
+    })()`));
+}
+
 async function lockFromList(page) {
     await page.click("セッション");
     await page.click("持ち歩きロック");
@@ -1240,6 +1250,8 @@ test("offline all tasks shows only the saved week without requests", {
             await page.click("計測を破棄して完了");
             await page.click("Display fixture 501: 計測を破棄して完了を確定");
             await savedSchedule(page);
+            await expectTodaySchedule(page);
+            await page.click("全て");
             await until("locally completed task disappears from offline all", () => page.evaluate(`Boolean(
                 document.querySelector('.all-task-table .task-row')) &&
                 !document.querySelector('.all-task-table').textContent.includes("Display fixture 501")`));
@@ -1764,6 +1776,8 @@ test("offline rho shows the saved week without server reads", {
             await page.click("計測を破棄して完了");
             await page.click(taskName + ": 計測を破棄して完了を確定");
             await savedSchedule(page);
+            await expectTodaySchedule(page);
+            await selectSavedDate(page, tomorrow);
             await openCompletedTomorrow(page);
             assert.equal(page.apiRequestCount(), calls);
             await page.sync();
