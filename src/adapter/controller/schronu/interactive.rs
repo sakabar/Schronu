@@ -365,7 +365,10 @@ where
         let key = match input.receive(wait_duration) {
             ReceivedInput::Key(key) => {
                 next_refresh_at = idle_refresh_deadline(Instant::now());
-                key
+                match key {
+                    Key::Delete => Key::Ctrl('d'),
+                    _ => key,
+                }
             }
             ReceivedInput::ReadError(error) => {
                 loop_error_opt = Some(expect_fatal(
@@ -1108,41 +1111,44 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_d_deletes_the_character_after_the_cursor() {
-        let mut writer = TestWriter::default();
-        let mut submitted_lines = Vec::new();
-        let keys = [
-            Key::Char('a'),
-            Key::Char('界'),
-            Key::Char('b'),
-            Key::Ctrl('d'),
-            Key::Char('\n'),
-            Key::Char('a'),
-            Key::Char('界'),
-            Key::Char('b'),
-            Key::Left,
-            Key::Left,
-            Key::Ctrl('d'),
-            Key::Char('x'),
-            Key::Char('\n'),
-            Key::Ctrl('d'),
-        ];
-        let result = run_script(
-            &mut writer,
-            keys.into_iter().map(ReceivedInput::Key),
-            |event| match event {
+    fn ctrl_d_and_delete_edit_and_exit_the_same_way() {
+        for key in [Key::Ctrl('d'), Key::Delete] {
+            let mut writer = TestWriter::default();
+            let mut submitted_lines = Vec::new();
+            let keys = [
+                Key::Char('a'),
+                Key::Char('界'),
+                Key::Char('b'),
+                key,
+                Key::Char('\n'),
+                Key::Char('a'),
+                Key::Char('界'),
+                Key::Char('b'),
+                Key::Left,
+                Key::Left,
+                key,
+                Key::Char('x'),
+                Key::Char('\n'),
+                key,
+            ];
+            let inputs = keys
+                .into_iter()
+                .map(ReceivedInput::Key)
+                .chain([ReceivedInput::Disconnected]);
+            let result = run_script(&mut writer, inputs, |event| match event {
                 DriverEvent::RenderScreen { .. } => DriverOutcome::Continue,
                 DriverEvent::Submit { line } => {
                     submitted_lines.push(line.to_string());
                     DriverOutcome::Submitted
                 }
                 DriverEvent::Exit => DriverOutcome::Exit,
+                DriverEvent::InputDisconnected => DriverOutcome::Fatal("expected exit event"),
                 _ => unreachable!(),
-            },
-        );
+            });
 
-        assert!(result.is_ok());
-        assert_eq!(submitted_lines, ["a界b", "axb"]);
+            assert_eq!(submitted_lines, ["a界b", "axb"], "key: {key:?}");
+            assert!(result.is_ok(), "key: {key:?}, result: {result:?}");
+        }
     }
 
     #[test]
