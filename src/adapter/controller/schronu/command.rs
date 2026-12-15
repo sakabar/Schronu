@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use super::cli_syntax::{is_defer_day_unit, split_amount_and_unit, tokenize, tokenize_with_prefix};
 
+pub(super) const PACK_USAGE: &str = "詰 [最終日] [試算]";
 pub(super) const DEADLINE_USAGE: &str = "〆 <日付または時刻> [時刻または日付]";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -183,8 +184,18 @@ pub(super) enum InteractiveShortcut {
     FiveYears,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum PackDate {
+    MonthDay(u32, u32),
+    Date(NaiveDate),
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum CommandAction {
+    Pack {
+        last: Option<PackDate>,
+        preview: bool,
+    },
     NoArguments {
         kind: CommandKind,
         canonical_name: &'static str,
@@ -273,6 +284,13 @@ pub(super) enum CommandAction {
 }
 
 impl Command {
+    pub(super) fn is_pack_preview(&self) -> bool {
+        matches!(
+            self,
+            Self::Action(CommandAction::Pack { preview: true, .. })
+        )
+    }
+
     pub(super) fn kind(&self) -> CommandKind {
         match self {
             Self::Noop => CommandKind::Noop,
@@ -309,6 +327,7 @@ impl CommandAction {
             | Self::OptionalInteger { kind, .. }
             | Self::ClearOrGather { kind, .. }
             | Self::FocusMode { kind, .. } => *kind,
+            Self::Pack { .. } => CommandKind::Pack,
             Self::TimerForget => CommandKind::Timer,
             Self::Sequential { .. } => CommandKind::Sequential,
             Self::Repeat { .. } => CommandKind::Repeat,
@@ -805,6 +824,29 @@ fn parse_arrange(
     })
 }
 
+fn parse_pack_date(raw: &str) -> Option<PackDate> {
+    if let Some((month, day)) = parse_month_day(raw) {
+        NaiveDate::from_ymd_opt(2000, month, day)?;
+        return Some(PackDate::MonthDay(month, day));
+    }
+    let format = if Regex::new(r"^[0-9]{4}/[0-9]{1,2}/[0-9]{1,2}$")
+        .unwrap()
+        .is_match(raw)
+    {
+        "%Y/%m/%d"
+    } else if Regex::new(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+        .unwrap()
+        .is_match(raw)
+    {
+        "%Y-%m-%d"
+    } else {
+        return None;
+    };
+    NaiveDate::parse_from_str(raw, format)
+        .ok()
+        .map(PackDate::Date)
+}
+
 fn parse_action(
     definition: CommandDefinition,
     arguments: &[String],
@@ -1018,6 +1060,32 @@ fn parse_action(
                 ));
             }
         },
+        CommandKind::Pack => {
+            let preview = arguments
+                .last()
+                .is_some_and(|v| matches!(v.as_str(), "試算" | "preview"));
+            let dates = &arguments[..arguments.len() - usize::from(preview)];
+            let last = match dates {
+                [] => None,
+                [raw] => Some(parse_pack_date(raw).ok_or_else(|| {
+                    parse_error(
+                        canonical_name,
+                        "最終日",
+                        "M/D、YYYY/M/DまたはYYYY-MM-DDで指定してください",
+                        PACK_USAGE,
+                    )
+                })?),
+                _ => {
+                    return Err(parse_error(
+                        canonical_name,
+                        "arguments",
+                        "最終日と試算をこの順で指定してください",
+                        definition.usage,
+                    ))
+                }
+            };
+            CommandAction::Pack { last, preview }
+        }
         CommandKind::Tree
         | CommandKind::Ancestor
         | CommandKind::Root
@@ -1036,7 +1104,6 @@ fn parse_action(
         | CommandKind::Wait
         | CommandKind::DeferRoutines
         | CommandKind::Flatten
-        | CommandKind::Pack
         | CommandKind::Verify => CommandAction::NoArguments {
             kind,
             canonical_name,
@@ -1263,7 +1330,7 @@ fn command_definition(name: &str) -> Option<CommandDefinition> {
             CommandDefinition::new(Kind::Escape, "逃", "逃 [量] [単位]", 0, Some(2))
         }
         "平" | "flatten" | "flat" => CommandDefinition::new(Kind::Flatten, "平", "平", 0, Some(0)),
-        "詰" | "pack" => CommandDefinition::new(Kind::Pack, "詰", "詰", 0, Some(0)),
+        "詰" | "pack" => CommandDefinition::new(Kind::Pack, "詰", PACK_USAGE, 0, Some(2)),
         "押" | "extrude" => CommandDefinition::new(Kind::Extrude, "押", "押 [days]", 0, Some(1)),
         "空" | "clear" => {
             CommandDefinition::new(Kind::Clear, "空", "空 <日付> [時刻]", 1, Some(2))

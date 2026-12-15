@@ -40,8 +40,6 @@ use crate::application::interface::{TaskRepositoryError, TaskRepositoryTrait};
 use crate::application::obsidian_search::make_obsidian_root_task_search_url_with_vault;
 #[cfg(test)]
 use crate::application::obsidian_search::make_obsidian_search_url_with_vault;
-#[cfg(test)]
-use crate::application::pack_use_case::pack_tasks_with_end_of_day_offset_minutes;
 use crate::application::repository_transaction::{
     run_repository_transaction, RepositoryTransactionError,
 };
@@ -904,6 +902,7 @@ fn execute_verify_command(
 fn run_cli_repository_transaction<T>(
     task_repository: &mut dyn TaskRepositoryTrait,
     now: DateTime<Local>,
+    allow_save: bool,
     operation: impl FnOnce(&mut dyn TaskRepositoryTrait) -> Result<T, CommandError>,
 ) -> Result<T, RunError> {
     let storage_directory = task_repository.get_project_storage_dir_name().to_string();
@@ -919,10 +918,11 @@ fn run_cli_repository_transaction<T>(
         },
         |repository| {
             let output = operation(repository)?;
-            let should_save = repository
-                .has_pending_changes()
-                .map_err(ApplicationError::TaskTree)
-                .map_err(CommandError::Application)?;
+            let should_save = allow_save
+                && repository
+                    .has_pending_changes()
+                    .map_err(ApplicationError::TaskTree)
+                    .map_err(CommandError::Application)?;
             Ok::<_, CommandError>((output, should_save))
         },
     )
@@ -1076,19 +1076,24 @@ fn execute_non_interactive_command_at(
 
     let focus_started_datetime = operation_now;
     let mut stdout = stdout();
-    run_cli_repository_transaction(task_repository, operation_now, |task_repository| {
-        let mut focused_task_id_opt: Option<Uuid> =
-            select_focus_task_id(task_repository, &FocusSelectionMode::highest_priority())?;
-        execute_parsed(
-            &mut stdout,
-            task_repository,
-            free_time_manager,
-            &mut focused_task_id_opt,
-            &focus_started_datetime,
-            &parsed_command,
-            OutcomeApplicationMode::Flushed,
-        )
-    })?;
+    run_cli_repository_transaction(
+        task_repository,
+        operation_now,
+        !parsed_command.is_pack_preview(),
+        |task_repository| {
+            let mut focused_task_id_opt: Option<Uuid> =
+                select_focus_task_id(task_repository, &FocusSelectionMode::highest_priority())?;
+            execute_parsed(
+                &mut stdout,
+                task_repository,
+                free_time_manager,
+                &mut focused_task_id_opt,
+                &focus_started_datetime,
+                &parsed_command,
+                OutcomeApplicationMode::Flushed,
+            )
+        },
+    )?;
     Ok(())
 }
 
@@ -1444,8 +1449,11 @@ fn handle_interactive_submit_at(
     ) {
         return outcome;
     }
-    let transaction_result =
-        run_cli_repository_transaction(task_repository, operation_now, |task_repository| {
+    let transaction_result = run_cli_repository_transaction(
+        task_repository,
+        operation_now,
+        !parsed_command.as_ref().is_ok_and(Command::is_pack_preview),
+        |task_repository| {
             reconcile_interactive_state_after_reload(task_repository, &mut state, operation_now)?;
             writeln_newline(stdout, "").map_err(CommandError::Output)?;
             writeln_newline(
@@ -1477,7 +1485,8 @@ fn handle_interactive_submit_at(
                 *state.last_focused_task_id_opt = None;
             }
             Ok(execution.kind)
-        });
+        },
+    );
     match transaction_result {
         Ok(command_kind) => {
             InteractiveRepositoryEventOutcome::CommandExecuted(command_kind, operation_now)
@@ -1725,6 +1734,10 @@ fn interactive_application(
 
 #[cfg(test)]
 include!("runtime_contract_tests.rs");
+
+#[cfg(test)]
+#[path = "dated_clear_gather_contract_tests.rs"]
+mod dated_clear_gather_contract_tests;
 
 #[cfg(test)]
 #[path = "repetition_pending_contract_tests.rs"]

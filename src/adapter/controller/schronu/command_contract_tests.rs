@@ -394,10 +394,10 @@ fn all_commands_enforce_argument_bounds() {
         Case {
             command: "詰",
             mode: ParseMode::NonInteractive,
-            valid_arguments: &[],
+            valid_arguments: &["12/16", "試算"],
             minimum: 0,
-            maximum: Some(0),
-            usage: "詰",
+            maximum: Some(2),
+            usage: "詰 [最終日] [試算]",
         },
         Case {
             command: "高",
@@ -1039,5 +1039,34 @@ fn argv_parser_preserves_each_argument_without_text_retokenization() {
                 estimated_minutes: Some(15),
             })
         );
+    }
+}
+
+#[test]
+fn packの最終日と試算は対話非対話で同じ意味になる() {
+    for mode in [ParseMode::Interactive, ParseMode::NonInteractive] {
+        for command in ["詰", "pack"] {
+            for preview in ["試算", "preview"] {
+                for last in [None, Some("1/1"), Some("2027/1/1"), Some("2027-01-01")] {
+                    let input = format!("{command} {} {preview}", last.unwrap_or(""));
+                    let last = last.map(|v| {
+                        if v == "1/1" {
+                            super::command::PackDate::MonthDay(1, 1)
+                        } else {
+                            super::command::PackDate::Date(
+                                chrono::NaiveDate::from_ymd_opt(2027, 1, 1).unwrap(),
+                            )
+                        }
+                    });
+                    assert_eq!(
+                        parse_command(&input, mode).unwrap(),
+                        Command::Action(CommandAction::Pack {
+                            last,
+                            preview: true
+                        })
+                    );
+                }
+            }
+        }
     }
 }

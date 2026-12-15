@@ -1,6 +1,6 @@
 use super::command::{
     validate_command_input, Command, CommandAction, CommandKind, CommandParseError,
-    CommandValidationError, DeferDate, InteractiveShortcut,
+    CommandValidationError, DeferDate, InteractiveShortcut, PackDate,
 };
 use super::renderer::{
     CompletedTaskReportDisplay, DisplayModel, FlattenDisplay, FlattenReason, FlattenReasonSummary,
@@ -10,7 +10,10 @@ use crate::application::daily_capacity::{
     try_local_date_and_time, try_logical_date, try_next_logical_date_start,
 };
 use crate::application::flatten_use_case::{FlattenResult, UnresolvedReason};
-use crate::application::pack_use_case::PackResult;
+use crate::application::pack_use_case::{
+    default_last_date,
+    fill_leeway::{Plan, DAYS},
+};
 use crate::application::task_use_case::{
     estimated_work_seconds_from_minutes, validate_task_name, ApplicationError, BreakdownTaskInput,
     CompleteTaskInput, CreateRepetitionInput, CreateTaskInput, TaskCreationDay,
@@ -178,7 +181,7 @@ pub(super) trait FinishPlacementCommandContext {
         exclude_from_duration_statistics: bool,
     ) -> Result<Option<Uuid>, ApplicationError>;
     fn set_focused_task_id(&mut self, task_id_opt: Option<Uuid>);
-    fn pack(&mut self) -> Result<PackResult, ApplicationError>;
+    fn pack(&mut self, last: NaiveDate, preview: bool) -> Result<Plan, ApplicationError>;
     fn flatten(&mut self) -> Result<FlattenResult, ApplicationError>;
 }
 
@@ -838,11 +841,17 @@ pub(super) fn handle_finish_placement_command<C: FinishPlacementCommandContext +
                 }
             }
         }
-        Command::Action(CommandAction::NoArguments {
-            kind: CommandKind::Pack,
-            ..
-        }) => {
-            semantic_display = Some(DisplayModel::Pack(pack_display(context.pack()?)));
+        Command::Action(CommandAction::Pack { last, preview }) => {
+            let now = context.last_synced_time();
+            let first = try_logical_date(now)?;
+            let last = match last {
+                None => default_last_date(now)?,
+                Some(raw) => pack_last_date(*raw, first)?,
+            };
+            let plan = context.pack(last, *preview)?;
+            semantic_display = Some(DisplayModel::Pack(pack_display(
+                plan, first, last, *preview,
+            )));
         }
         Command::Action(CommandAction::NoArguments {
             kind: CommandKind::Flatten,
@@ -867,10 +876,50 @@ pub(super) fn handle_finish_placement_command<C: FinishPlacementCommandContext +
     Ok(Some(outcome))
 }
 
-pub(super) fn pack_display(result: PackResult) -> PackDisplay {
+fn pack_last_date(raw: PackDate, today: NaiveDate) -> Result<NaiveDate, HandlerError> {
+    let error = || {
+        HandlerError::Parse(CommandParseError::new(
+            "詰",
+            "最終日",
+            "今日から28日以内の実在する日付を指定してください",
+            super::command::PACK_USAGE,
+        ))
+    };
+    let date = match raw {
+        PackDate::MonthDay(month, day) => {
+            let year = today.year() + i32::from((month, day) < (today.month(), today.day()));
+            NaiveDate::from_ymd_opt(year, month, day).ok_or_else(error)?
+        }
+        PackDate::Date(date) => date,
+    };
+    if !(0..DAYS).contains(&(date - today).num_days()) {
+        return Err(error());
+    }
+    Ok(date)
+}
+
+pub(super) fn pack_display(
+    mut plan: Plan,
+    first: NaiveDate,
+    last: NaiveDate,
+    preview: bool,
+) -> PackDisplay {
+    let loads = first
+        .iter_days()
+        .take(DAYS as usize)
+        .filter_map(|date| {
+            let before = plan.before.get(&date).copied();
+            let after = plan.after.get(&date).copied();
+            (date <= last || before != after).then_some((date, before, after))
+        })
+        .collect();
     PackDisplay {
-        rows: result
-            .packed_tasks
+        first,
+        last,
+        preview,
+        loads,
+        rows: plan
+            .moves
             .into_iter()
             .map(|packed| PackRow {
                 source_date: packed.source_date,
@@ -879,9 +928,12 @@ pub(super) fn pack_display(result: PackResult) -> PackDisplay {
                 priority: packed.priority,
                 task_id: packed.task_id,
                 name: packed.name,
+                parent: plan
+                    .parent_deferrals
+                    .remove(&packed.task_id)
+                    .map(|p| (p.pending_until, p.task_id, p.name)),
             })
             .collect(),
-        skipped_count: result.skipped_tasks.len(),
     }
 }
 

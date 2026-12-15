@@ -1351,10 +1351,18 @@ fn band_displayは日別rowが空でもlegendとsummaryとhealthy_alertを描画
 }
 
 #[test]
-fn pack_displayはtyped_row順と集計と空結果とskip件数を描画する() {
+fn pack_displayはtyped_row順と集計と空結果と親保留を描画する() {
+    let first = NaiveDate::from_ymd_opt(2026, 8, 23).unwrap();
+    let last = first.succ_opt().unwrap();
+    let until = first
+        .and_hms_opt(6, 0, 0)
+        .unwrap()
+        .and_local_timezone(chrono::Local)
+        .unwrap();
     let packed = DisplayModel::Pack(PackDisplay {
         rows: vec![
             PackRow {
+                parent: Some((until, Uuid::nil(), "後続".into())),
                 source_date: NaiveDate::from_ymd_opt(2026, 8, 25).unwrap(),
                 target_date: NaiveDate::from_ymd_opt(2026, 8, 23).unwrap(),
                 work_seconds: 3_661,
@@ -1363,6 +1371,7 @@ fn pack_displayはtyped_row順と集計と空結果とskip件数を描画する(
                 name: "最初の前倒し".to_string(),
             },
             PackRow {
+                parent: None,
                 source_date: NaiveDate::from_ymd_opt(2026, 8, 26).unwrap(),
                 target_date: NaiveDate::from_ymd_opt(2026, 8, 24).unwrap(),
                 work_seconds: 59,
@@ -1371,7 +1380,10 @@ fn pack_displayはtyped_row順と集計と空結果とskip件数を描画する(
                 name: "次の前倒し".to_string(),
             },
         ],
-        skipped_count: 3,
+        first,
+        last,
+        preview: true,
+        loads: vec![(first, Some(-3600), Some(-60)), (last, None, Some(0))],
     });
     let mut packed_writer = TraceWriter::default();
 
@@ -1380,9 +1392,15 @@ fn pack_displayはtyped_row順と集計と空結果とskip件数を描画する(
     assert_eq!(
         packed_writer.operations,
         [
+            "newline:[試算] 2026-08-23 〜 2026-08-24",
             "newline:詰\t2026-08-25\t2026-08-23\t01:01\t優先度9\t11111111-1111-1111-1111-111111111111\t最初の前倒し",
+            "newline:親保留\t2026-08-23 06:00\t00000000-0000-0000-0000-000000000000\t後続",
             "newline:詰\t2026-08-26\t2026-08-24\t00:00\t優先度-2\t22222222-2222-2222-2222-222222222222\t次の前倒し",
-            "newline:詰: 2件 01:02 (スキップ3件)",
+            "newline:余差累",
+            "newline:2026-08-23\t-01:00 → -00:01",
+            "newline:2026-08-24\t予定なし → +00:00",
+            "newline:詰: 2件 01:02",
+            "newline:[試算] 保存していません。",
         ]
     );
 
@@ -1391,27 +1409,21 @@ fn pack_displayはtyped_row順と集計と空結果とskip件数を描画する(
         &mut empty_writer,
         &DisplayModel::Pack(PackDisplay {
             rows: vec![],
-            skipped_count: 0,
+            first,
+            last,
+            preview: false,
+            loads: vec![],
         }),
     )
     .unwrap();
     assert_eq!(
         empty_writer.operations,
-        ["newline:[Info] 詰められるタスクはありません。"]
-    );
-
-    let mut skipped_writer = TraceWriter::default();
-    render_display_model(
-        &mut skipped_writer,
-        &DisplayModel::Pack(PackDisplay {
-            rows: vec![],
-            skipped_count: 2,
-        }),
-    )
-    .unwrap();
-    assert_eq!(
-        skipped_writer.operations,
-        ["newline:詰: 0件 00:00 (スキップ2件)"]
+        [
+            "newline:[反映] 2026-08-23 〜 2026-08-24",
+            "newline:[Info] 詰められるタスクはありません。",
+            "newline:余差累",
+            "newline:詰: 0件 00:00"
+        ]
     );
 }
 

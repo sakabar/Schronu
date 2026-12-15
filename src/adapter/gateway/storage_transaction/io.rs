@@ -467,7 +467,14 @@ fn validate_transactions_directory_metadata(
 }
 
 pub(super) struct TransactionLock {
-    _file: File,
+    file: File,
+}
+
+impl Drop for TransactionLock {
+    fn drop(&mut self) {
+        // A forked child can retain a copy of the descriptor until it execs.
+        let _ = FileExt::unlock(&self.file);
+    }
 }
 
 pub(super) fn acquire_transaction_lock(
@@ -488,7 +495,7 @@ pub(super) fn acquire_transaction_lock(
             error,
         )
     })?;
-    Ok(TransactionLock { _file: file })
+    Ok(TransactionLock { file })
 }
 
 #[cfg(unix)]
@@ -526,4 +533,29 @@ pub(super) fn sync_directory(
     io.sync_directory(path).map_err(|error| {
         StorageTransactionError::new(StorageTransactionOperation::SyncDirectory, path, error)
     })
+}
+
+#[cfg(all(test, unix, not(target_os = "solaris")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transaction_lock_releases_while_duplicate_descriptor_is_open() {
+        let directory = std::env::temp_dir().join(format!("schronu-lock-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&directory).unwrap();
+        let lock = acquire_transaction_lock(&directory).unwrap();
+        let duplicate = lock.file.try_clone().unwrap();
+
+        let contention = acquire_transaction_lock(&directory).err();
+        drop(lock);
+        let reacquired = acquire_transaction_lock(&directory).map(drop);
+        drop(duplicate);
+        fs::remove_dir_all(directory).unwrap();
+
+        assert_eq!(
+            contention.unwrap().source.kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        reacquired.unwrap();
+    }
 }

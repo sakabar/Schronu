@@ -914,6 +914,18 @@ impl TaskHandle {
         Ok(self.node.children().map(|node| Self { node }).collect())
     }
 
+    pub(crate) fn detached_project_copy(&self) -> Result<Self, TaskTreeError> {
+        let dummy = self
+            .node
+            .root()
+            .try_clone_subtree()
+            .map_err(|_| TaskTreeError::Borrow)?;
+        let node = dummy
+            .first_child()
+            .ok_or(TaskTreeError::MissingDummyRootChild)?;
+        Self { node }.root()
+    }
+
     pub fn snapshot(&self) -> Result<TaskSnapshot, TaskTreeError> {
         Ok(TaskSnapshot {
             attr: self.get_attr()?,
@@ -1273,6 +1285,21 @@ impl TaskHandle {
                 attr.set_fixed_start(fixed_start);
                 true
             }
+        })
+    }
+
+    // 保留の設定と取り消しで、元ステータスと時刻を一度の更新で反映する。
+    pub(crate) fn set_pending_state(
+        &self,
+        status: Status,
+        until: DateTime<Local>,
+    ) -> Result<(), TaskTreeError> {
+        self.validate_current_deadline_calculations("pending_until")?;
+        self.update(|attr| {
+            let before = (*attr.get_orig_status(), *attr.get_pending_until());
+            attr.set_orig_status(status);
+            attr.set_pending_until(until);
+            before != (*attr.get_orig_status(), *attr.get_pending_until())
         })
     }
 

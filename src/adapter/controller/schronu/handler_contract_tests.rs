@@ -16,7 +16,7 @@ use super::renderer::{
     TaskListRow, TreeDisplay,
 };
 use crate::application::flatten_use_case::FlattenResult;
-use crate::application::pack_use_case::PackResult;
+use crate::application::pack_use_case::fill_leeway::Plan;
 use crate::application::task_use_case::ApplicationError;
 use crate::application::task_use_case::{
     BreakdownTaskInput, CompleteTaskInput, CreateRepetitionInput, CreateTaskInput,
@@ -1739,9 +1739,9 @@ impl FinishPlacementCommandContext for TraceFinishPlacementContext {
         self.focus_updates.push(task_id_opt);
     }
 
-    fn pack(&mut self) -> Result<PackResult, ApplicationError> {
+    fn pack(&mut self, _last: NaiveDate, _preview: bool) -> Result<Plan, ApplicationError> {
         self.calls.push("pack".to_string());
-        Ok(PackResult::default())
+        Ok(Plan::default())
     }
 
     fn flatten(&mut self) -> Result<FlattenResult, ApplicationError> {
@@ -2025,7 +2025,10 @@ fn packとflattenは既存semantic_modelを維持する() {
 
     for (command, expected_call, expected_variant) in [
         (
-            no_arguments(CommandKind::Pack, "pack"),
+            Command::Action(CommandAction::Pack {
+                last: None,
+                preview: false,
+            }),
             "pack",
             CommandKind::Pack,
         ),
@@ -2085,7 +2088,13 @@ fn 完了と配置commandはtyped値のままhandlerが所有してruntime_fallb
     );
 
     for (command, expected_call) in [
-        (no_arguments(CommandKind::Pack, "ignored alias"), "pack"),
+        (
+            Command::Action(CommandAction::Pack {
+                last: None,
+                preview: false,
+            }),
+            "pack",
+        ),
         (
             no_arguments(CommandKind::Flatten, "ignored alias"),
             "flatten",
@@ -2375,8 +2384,8 @@ impl FinishPlacementCommandContext for CompositeTraceContext {
         self.finish_placement.set_focused_task_id(task_id_opt);
     }
 
-    fn pack(&mut self) -> Result<PackResult, ApplicationError> {
-        self.finish_placement.pack()
+    fn pack(&mut self, last: NaiveDate, preview: bool) -> Result<Plan, ApplicationError> {
+        self.finish_placement.pack(last, preview)
     }
 
     fn flatten(&mut self) -> Result<FlattenResult, ApplicationError> {
@@ -2408,7 +2417,10 @@ fn 全command_groupは単一handler入口からtyped_contextへdispatchされる
             amount: 2,
             unit: "日".to_string(),
         },
-        no_arguments(CommandKind::Pack, "ignored alias"),
+        Command::Action(CommandAction::Pack {
+            last: None,
+            preview: false,
+        }),
     ];
 
     let outcomes = commands
