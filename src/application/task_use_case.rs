@@ -1109,6 +1109,22 @@ pub(crate) fn complete_task_with_sample_exclusion(
         input.additional_actual_work_seconds,
     )?;
 
+    let child_pending_until = task
+        .get_pending_until()
+        .map_err(ApplicationError::TaskTree)?;
+    let parent_pending_until = if child_pending_until != DateTime::<Local>::MIN_UTC {
+        task.parent()
+            .map_err(ApplicationError::TaskTree)?
+            .map(|parent| {
+                parent
+                    .get_pending_until()
+                    .map(|until| max(until, child_pending_until))
+            })
+            .transpose()
+            .map_err(ApplicationError::TaskTree)?
+    } else {
+        None
+    };
     let prospective_next_focus_task_id = prospective_next_focus_task_id(&task)?;
     let mut next_repetition_task = prepare_next_repetition_task(
         &task,
@@ -1141,21 +1157,19 @@ pub(crate) fn complete_task_with_sample_exclusion(
                 prepared.task_attr,
                 prepared.duration_statistics,
                 exclude_from_duration_statistics,
+                parent_pending_until,
             )
             .map_err(ApplicationError::TaskTree)?;
             Some(prepared.task_id)
         }
         None => {
-            task.set_actual_work_seconds(actual_work_seconds)
-                .map_err(ApplicationError::TaskTree)?;
-            task.set_orig_status(Status::Done)
-                .map_err(ApplicationError::TaskTree)?;
-            task.set_end_time_opt(Some(input.finished_at))
-                .map_err(ApplicationError::TaskTree)?;
-            if exclude_from_duration_statistics {
-                task.exclude_from_duration_statistics()
-                    .map_err(ApplicationError::TaskTree)?;
-            }
+            task.complete_with_parent_pending(
+                actual_work_seconds,
+                input.finished_at,
+                exclude_from_duration_statistics,
+                parent_pending_until,
+            )
+            .map_err(ApplicationError::TaskTree)?;
             None
         }
     };
@@ -1375,6 +1389,7 @@ fn create_next_repetition_task(
         prepared.task_attr,
         prepared.duration_statistics,
         false,
+        None,
     )
     .map_err(ApplicationError::TaskTree)?;
     Ok(Some(task_id))
