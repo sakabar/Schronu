@@ -126,3 +126,32 @@ fn repetition_pending_cli_date_defer_matches_generated_pending() {
         assert_eq!(focus, None);
     }
 }
+
+#[test]
+fn completion_pending_cli_defers_parent_and_keeps_focus_behavior() {
+    let now = Local.with_ymd_and_hms(2026, 12, 7, 12, 0, 0).unwrap();
+    let parent = new_test_task_handle("completion parent").unwrap();
+    let child = parent.create_as_last_child(new_test_task_attr("deferred child"));
+    let until = now + Duration::days(2);
+    child.set_pending_state(Status::Pending, until).unwrap();
+    let mut repository = TestTaskRepository::new(parent.clone(), now);
+    let mut availability = crate::test_support::TestFreeTimeManager::new(24 * 60);
+    let mut focus = Some(child.get_id().unwrap());
+    let mut output = TestWriter::new();
+
+    execute(
+        &mut output,
+        &mut repository,
+        &mut availability,
+        &mut focus,
+        &now,
+        "終 今",
+    )
+    .unwrap();
+
+    assert_eq!(parent.get_orig_status().unwrap(), Status::Pending);
+    assert_eq!(parent.get_pending_until().unwrap(), until);
+    assert_eq!(child.get_orig_status().unwrap(), Status::Done);
+    assert_eq!(child.get_pending_until().unwrap(), until);
+    assert_eq!(focus, Some(parent.get_id().unwrap()));
+}

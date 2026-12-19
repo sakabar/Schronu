@@ -1674,6 +1674,141 @@ fn complete_task_未完了の子があれば変更しない() {
 }
 
 #[test]
+fn complete_task_inherits_parent_pending_until_without_changing_child_pending() {
+    let unset = DateTime::<Local>::MIN_UTC.into();
+    let now = fixed_now();
+    for (child_until, parent_until, expected) in [
+        (now + Duration::days(2), unset, now + Duration::days(2)),
+        (
+            now + Duration::days(2),
+            now + Duration::days(1),
+            now + Duration::days(2),
+        ),
+        (
+            now + Duration::days(2),
+            now + Duration::days(3),
+            now + Duration::days(3),
+        ),
+        (
+            now + Duration::days(2),
+            now + Duration::days(2),
+            now + Duration::days(2),
+        ),
+        (now - Duration::days(1), unset, now - Duration::days(1)),
+    ] {
+        for repeating in [false, true] {
+            let parent = crate::test_support::new_task_handle("completion parent").unwrap();
+            parent.set_pending_until(parent_until).unwrap();
+            if repeating {
+                parent.set_repetition_interval_days_opt(Some(7)).unwrap();
+            }
+            let mut child_attr = crate::test_support::new_task_attr("completion child");
+            child_attr.set_pending_until(child_until);
+            child_attr.set_orig_status(Status::Pending);
+            let child = parent.create_as_last_child(child_attr);
+            let mut repository = TestTaskRepository::new(vec![parent.clone()], now);
+            let output = complete_task_with_fresh_factory(
+                &mut repository,
+                CompleteTaskInput {
+                    task_id: child.get_id().unwrap(),
+                    finished_at: now,
+                    additional_actual_work_seconds: 0,
+                    expected_actual_work_seconds: None,
+                },
+            )
+            .unwrap();
+            assert_eq!(parent.get_pending_until().unwrap(), expected);
+            assert_eq!(parent.get_orig_status().unwrap(), Status::Pending);
+            assert_eq!(child.get_pending_until().unwrap(), child_until);
+            assert_eq!(child.get_orig_status().unwrap(), Status::Done);
+            assert_eq!(
+                output.next_focus_task_id,
+                (!repeating).then(|| parent.get_id().unwrap())
+            );
+            assert_eq!(output.next_repetition_task_id.is_some(), repeating);
+        }
+    }
+}
+
+#[test]
+fn complete_task_parent_borrow_failure_leaves_completion_unchanged() {
+    let root = crate::test_support::new_task_handle("completion root").unwrap();
+    let parent = root.create_as_last_child(crate::test_support::new_task_attr("completion parent"));
+    let child = parent.create_as_last_child(crate::test_support::new_task_attr("deferred child"));
+    child
+        .set_pending_until(fixed_now() + Duration::days(2))
+        .unwrap();
+    let before = root.snapshot().unwrap();
+    let revision = root.get_persistent_mutation_revision().unwrap();
+    let mut repository = TestTaskRepository::new(vec![root.clone()], fixed_now());
+    let result = parent.with_shared_data_borrow_for_test(|| {
+        complete_task_with_fresh_factory(
+            &mut repository,
+            CompleteTaskInput {
+                task_id: child.get_id().unwrap(),
+                finished_at: fixed_now(),
+                additional_actual_work_seconds: 60,
+                expected_actual_work_seconds: None,
+            },
+        )
+    });
+    assert_eq!(
+        result,
+        Err(ApplicationError::TaskTree(TaskTreeError::Borrow))
+    );
+    assert_eq!(root.snapshot().unwrap(), before);
+    assert_eq!(root.get_persistent_mutation_revision().unwrap(), revision);
+}
+
+#[test]
+fn complete_task_unset_child_pending_keeps_parent_attributes() {
+    let parent = crate::test_support::new_task_handle("completion parent").unwrap();
+    parent
+        .set_pending_state(Status::Pending, fixed_now() + Duration::days(3))
+        .unwrap();
+    let child = parent.create_as_last_child(crate::test_support::new_task_attr("completion child"));
+    let before = parent.get_attr().unwrap();
+    let mut repository = TestTaskRepository::new(vec![parent.clone()], fixed_now());
+    complete_task_with_fresh_factory(
+        &mut repository,
+        CompleteTaskInput {
+            task_id: child.get_id().unwrap(),
+            finished_at: fixed_now(),
+            additional_actual_work_seconds: 0,
+            expected_actual_work_seconds: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(parent.get_attr().unwrap(), before);
+}
+
+#[test]
+fn complete_task_parent_pending_respects_deadline_limit() {
+    let now = fixed_now();
+    let parent = crate::test_support::new_task_handle("deadline parent").unwrap();
+    let deadline = now + Duration::days(1);
+    parent.set_deadline_time_opt(Some(deadline)).unwrap();
+    let mut child_attr = crate::test_support::new_task_attr("deferred child");
+    child_attr.set_pending_until(now + Duration::days(2));
+    let child = parent.create_as_last_child(child_attr);
+    let mut repository = TestTaskRepository::new(vec![parent.clone()], now);
+    complete_task_with_fresh_factory(
+        &mut repository,
+        CompleteTaskInput {
+            task_id: child.get_id().unwrap(),
+            finished_at: now,
+            additional_actual_work_seconds: 0,
+            expected_actual_work_seconds: None,
+        },
+    )
+    .unwrap();
+    let expected = LogicalDateTimePolicy::new(DEFAULT_END_OF_DAY_OFFSET_MINUTES)
+        .deadline_pending_limit(deadline, parent.get_estimated_work_seconds().unwrap());
+    assert_eq!(parent.get_pending_until().unwrap(), expected);
+    assert_eq!(parent.get_orig_status().unwrap(), Status::Pending);
+}
+
+#[test]
 fn complete_task_実績を加算して完了する() {
     let task = crate::test_support::new_task_handle("完了").unwrap();
     task.set_actual_work_seconds(60).unwrap();
@@ -2475,6 +2610,11 @@ fn complete_task_反復child追加のhierarchy_grant失敗で全状態を変更�
     let statistics = DurationStatistics::new(2, 600.0, 7200.0).unwrap();
     parent.set_duration_statistics(statistics).unwrap();
     let child = parent.create_as_last_child(crate::test_support::new_task_attr("今回"));
+    child
+        .set_pending_until(fixed_now() + Duration::days(2))
+        .unwrap();
+    let parent_pending_before = parent.get_pending_until().unwrap();
+    let parent_status_before = parent.get_orig_status().unwrap();
     child.set_actual_work_seconds(100).unwrap();
     let child_id = child.get_id().unwrap();
     let child_status_before = child.get_status().unwrap();
@@ -2534,6 +2674,8 @@ fn complete_task_反復child追加のhierarchy_grant失敗で全状態を変更�
         parent.get_persistent_mutation_revision().unwrap(),
         revision_before
     );
+    assert_eq!(parent.get_pending_until().unwrap(), parent_pending_before);
+    assert_eq!(parent.get_orig_status().unwrap(), parent_status_before);
     assert_eq!(parent.duration_statistics().unwrap(), statistics);
 }
 
