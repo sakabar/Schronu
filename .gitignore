@@ -25,3 +25,6 @@ docs/plans
 
 # MacOS
 .DS_Store
+
+# codex
+.codex-attachments
