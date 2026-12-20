@@ -7,6 +7,16 @@ fn repetition_pending_web_completion_persists_availability_online_and_offline() 
     for offline in [false, true] {
         let fixture = WebReadServiceFixture::new();
         let (source_id, current_id) = fixture.seed_repetition_task(now);
+        let until = now + Duration::minutes(20);
+        let mut repository = TaskRepository::new(fixture.storage.to_str().unwrap());
+        repository.reload_if_changed(now).unwrap();
+        repository
+            .get_by_id(current_id)
+            .unwrap()
+            .unwrap()
+            .set_pending_state(Status::Pending, until)
+            .unwrap();
+        repository.save().unwrap();
         fs::write(
             &fixture.busy_time_slots,
             weekly_busy_time_slots_yaml(|_| &[("06:00", 90)]),
@@ -46,6 +56,9 @@ fn repetition_pending_web_completion_persists_availability_online_and_offline() 
         let source = repository.get_by_id(source_id).unwrap().unwrap();
         let current = repository.get_by_id(current_id).unwrap().unwrap();
         assert_eq!(current.get_orig_status().unwrap(), Status::Done);
+        assert_eq!(source.get_orig_status().unwrap(), Status::Pending);
+        assert_eq!(source.get_pending_until().unwrap(), until);
+        assert_eq!(current.get_pending_until().unwrap(), until);
         assert_eq!(source.get_children().unwrap().len(), 2);
         let next = source.get_children().unwrap().pop().unwrap();
         assert_eq!(next.get_orig_status().unwrap(), Status::Pending);

@@ -973,6 +973,75 @@ impl TaskHandle {
         Ok(())
     }
 
+    // 子と親の書き込み権限・日時計算を確保してからまとめて完了を反映する。
+    pub(crate) fn complete_with_parent_pending(
+        &self,
+        actual_work_seconds: i64,
+        finished_at: DateTime<Local>,
+        exclude_from_duration_statistics: bool,
+        parent_pending_until: Option<DateTime<Local>>,
+    ) -> Result<(), TaskTreeError> {
+        self.validate_deadline_calculations(
+            self.get_deadline_time_opt()?,
+            self.get_estimated_work_seconds()?,
+            actual_work_seconds,
+            "status",
+        )?;
+        let parent = if parent_pending_until.is_some() {
+            self.parent()?
+        } else {
+            None
+        };
+        if let Some(parent) = &parent {
+            parent.validate_current_deadline_calculations("pending_until")?;
+        }
+        let root = self.root()?;
+        let mut root_attr = if self.node.ptr_eq(&root.node)
+            || parent
+                .as_ref()
+                .is_some_and(|parent| parent.node.ptr_eq(&root.node))
+        {
+            None
+        } else {
+            Some(
+                root.node
+                    .try_borrow_data_mut()
+                    .map_err(|_| TaskTreeError::Borrow)?,
+            )
+        };
+        let mut attr = self
+            .node
+            .try_borrow_data_mut()
+            .map_err(|_| TaskTreeError::Borrow)?;
+        let mut parent_attr = parent
+            .as_ref()
+            .map(|parent| {
+                parent
+                    .node
+                    .try_borrow_data_mut()
+                    .map_err(|_| TaskTreeError::Borrow)
+            })
+            .transpose()?;
+
+        attr.set_actual_work_seconds(actual_work_seconds);
+        attr.set_orig_status(Status::Done);
+        attr.set_end_time_opt(Some(finished_at));
+        attr.duration_statistics_excluded |= exclude_from_duration_statistics;
+        if let (Some(parent_attr), Some(until)) = (&mut parent_attr, parent_pending_until) {
+            parent_attr.set_orig_status(Status::Pending);
+            parent_attr.set_pending_until(until);
+        }
+        if let Some(root_attr) = &mut root_attr {
+            root_attr.mark_persistent_mutation();
+        } else if let Some(parent_attr) = &mut parent_attr {
+            parent_attr.mark_persistent_mutation();
+        } else {
+            attr.mark_persistent_mutation();
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn complete_with_next_repetition(
         &self,
         actual_work_seconds: i64,
@@ -981,6 +1050,7 @@ impl TaskHandle {
         next_task_attr: TaskAttr,
         duration_statistics: Option<DurationStatistics>,
         exclude_from_duration_statistics: bool,
+        parent_pending_until: Option<DateTime<Local>>,
     ) -> Result<Self, TaskTreeError> {
         let parent = self.parent()?.ok_or(TaskTreeError::RootOperation)?;
         let root = self.root()?;
@@ -1010,6 +1080,15 @@ impl TaskHandle {
         if duration_statistics.is_some() && parent_attr.repetition_interval_days_opt.is_none() {
             return Err(TaskTreeError::DurationStatisticsWithoutRepeatingTask);
         }
+        if parent_pending_until.is_some() {
+            TaskAttr::validate_deadline_calculations(
+                *parent_attr.get_id(),
+                *parent_attr.get_deadline_time_opt(),
+                adjusted_parent_estimated_work_seconds,
+                parent_attr.get_actual_work_seconds(),
+                "pending_until",
+            )?;
+        }
         let child_node = parent.node.create_as_last_child(&grant, next_task_attr);
         attr.set_actual_work_seconds(actual_work_seconds);
         attr.set_orig_status(Status::Done);
@@ -1017,6 +1096,10 @@ impl TaskHandle {
         attr.duration_statistics_excluded |= exclude_from_duration_statistics;
         parent_attr.skip_next_occurrence = false;
         parent_attr.set_estimated_work_seconds(adjusted_parent_estimated_work_seconds);
+        if let Some(until) = parent_pending_until {
+            parent_attr.set_orig_status(Status::Pending);
+            parent_attr.set_pending_until(until);
+        }
         if let Some(statistics) = duration_statistics {
             parent_attr.duration_statistics = Some(Box::new(statistics));
         }
