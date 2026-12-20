@@ -411,6 +411,24 @@ Skillは近い日の単発タスクから順に前倒しを試算します。未
 
 ### 利用可能なtool
 
+AI向けの引数一覧は、MCPの`tools/list`で返す各toolの`description`にも記載しています。clientが入力型を汎用objectとして表示する場合も、説明文の`Arguments:`で引数名・型・必須条件・既定値を確認できます。未知の引数名は推測せず、公開されている名前だけを使ってください。optionalは省略可能という意味で、`null`を許すのは明記したfieldだけです。
+
+締切の設定は`update_task`の`deadline_time`です。`deadline`や`deadline_date`という更新引数はありません。`create_task`は締切引数を持たないため、作成結果の`task_id`を使って`update_task`を呼びます。`list_tasks.period.field`の`deadline`は検索対象を選ぶ値です。
+
+設定例 (`arguments`内の`task_id`は対象taskのUUIDへ置き換えます):
+
+```json
+{
+  "name": "update_task",
+  "arguments": {
+    "task_id": "80d7db87-324e-4e8d-a5b7-ff78cd5bf39a",
+    "deadline_time": "2026-12-25T19:00:00+09:00"
+  }
+}
+```
+
+解除は同じtoolへ`{"task_id": "80d7db87-324e-4e8d-a5b7-ff78cd5bf39a", "deadline_time": null}`を渡します。`deadline_time`の省略は変更なしです。子孫への適用などの詳細は以下を参照してください。
+
 一般の日時fieldは、`2026-08-29T10:00:00+09:00`または`2026-08-29T01:00:00Z`のように、numeric UTC offsetまたは`Z`を含むRFC 3339で指定します。`get_schedule.from`、`get_schedule.until`、`defer_task.pending_until_date`、`fill_leeway.dist_date`は、時刻やtimezoneを含まない`YYYY-MM-DD`形式の日付です。task IDはUUID(例: `80d7db87-324e-4e8d-a5b7-ff78cd5bf39a`)で指定します。categoryは`earning`、`sustaining`、`recovery`、`investment`、`consumption`のいずれかです。
 
 | tool | 主な入力 | 動作 |

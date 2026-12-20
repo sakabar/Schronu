@@ -1135,3 +1135,33 @@ fn initialize_再送を拒否してlifecycleを維持する() {
         .unwrap();
     assert!(tools_list["result"]["tools"].is_array());
 }
+
+#[test]
+fn tools_listの説明文だけで全引数名を確認できる() {
+    let mut server = McpServer::new(TaskRepository::new(""));
+    server.handle_request(initialize_request()).unwrap();
+    server.handle_request(json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/initialized"
+    }));
+    let response = server
+        .handle_request(json!({
+            "jsonrpc": "2.0", "id": "argument-documentation", "method": "tools/list"
+        }))
+        .unwrap();
+    for tool in response["result"]["tools"].as_array().unwrap() {
+        let description = tool["description"].as_str().unwrap();
+        assert!(description.contains("Arguments:"), "{}", tool["name"]);
+        for field in tool["inputSchema"]["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+        {
+            assert!(
+                description.contains(&format!("`{field}`")),
+                "{}: {field}",
+                tool["name"]
+            );
+        }
+    }
+}
