@@ -2,6 +2,9 @@ use super::{MeasuredTask, Point};
 use schronu_shared::rho::{RhoPlanSegment, RhoTaskPlan};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod reschedule;
+pub(super) use reschedule::reschedule;
+
 #[derive(PartialEq)]
 pub(super) struct Forecast {
     pub(super) initial: Point,

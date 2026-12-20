@@ -186,6 +186,55 @@ fn rho予測は実体の反復残量と翌日の見込み回を区別する() {
         .rho_days
         .values()
         .any(|day| day.tasks.is_empty() && day.repeat > 0));
+    let projected = bundle
+        .rho_days
+        .values()
+        .find(|day| day.tasks.is_empty() && day.repeat > 0)
+        .unwrap();
+    let reservations = projected.reservations.as_ref().unwrap();
+    assert!(reservations
+        .iter()
+        .all(|reservation| reservation.task_id.is_none()));
+    assert_eq!(
+        reservations
+            .iter()
+            .map(|reservation| reservation.plan.work)
+            .sum::<i64>(),
+        projected.repeat
+    );
+}
+
+#[test]
+fn rho保存は分割タスクと固定枠の時刻と作業量を区別する() {
+    let fixture = WebReadServiceFixture::new();
+    let now = Local.with_ymd_and_hms(2026, 9, 5, 6, 0, 0).unwrap();
+    let id = fixture.seed_task_split_by_fixed_blocker(now).to_string();
+    let before = fixture.persisted_bytes();
+    let mut service = WebService::new(fixture.storage.clone(), fixture.config());
+    let bundle = service.prepare_offline_at(now, &[]).unwrap();
+    let history = &bundle.rho_days[&now.date_naive()];
+    let reservations = history.reservations.as_ref().unwrap();
+    let movable: Vec<_> = reservations
+        .iter()
+        .filter(|reservation| reservation.task_id.as_deref() == Some(&id))
+        .collect();
+    assert_eq!(movable.len(), 2);
+    assert!(movable.iter().all(|reservation| !reservation.fixed));
+    assert_eq!(
+        movable
+            .iter()
+            .map(|reservation| reservation.plan.work)
+            .sum::<i64>(),
+        3600
+    );
+    let fixed = reservations
+        .iter()
+        .find(|reservation| reservation.fixed)
+        .unwrap();
+    assert_eq!(fixed.plan.start, (now + Duration::minutes(30)).timestamp());
+    assert_eq!(fixed.plan.end - fixed.plan.start, 60);
+    assert_eq!(fixed.plan.work, 60);
+    assert_eq!(fixture.persisted_bytes(), before);
 }
 
 #[test]

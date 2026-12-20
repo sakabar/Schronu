@@ -111,6 +111,7 @@ fn 手動更新はactive一覧から始まり途中失敗後もrhoを取得し�
             observed: 0,
             today: true,
             last_selectable_date: "2026-10-24".to_owned(),
+            reservations: None,
             forecast: Vec::new(),
             tasks: Default::default(),
             completed: Vec::new(),

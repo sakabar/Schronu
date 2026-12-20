@@ -139,6 +139,23 @@ impl Series {
         completions: &[(i64, RhoTaskPlan)],
         activity: &RhoActivity,
     ) -> Self {
+        Self::build_with_mode(report, completions, activity, false)
+    }
+
+    pub fn build_offline(
+        report: &RhoHistory,
+        completions: &[(i64, RhoTaskPlan)],
+        activity: &RhoActivity,
+    ) -> Self {
+        Self::build_with_mode(report, completions, activity, true)
+    }
+
+    fn build_with_mode(
+        report: &RhoHistory,
+        completions: &[(i64, RhoTaskPlan)],
+        activity: &RhoActivity,
+        offline: bool,
+    ) -> Self {
         let start = report.start;
         let end = report.end;
         let measured = measured_tasks(report, activity);
@@ -240,12 +257,11 @@ impl Series {
             .then_some(cutoff)
             .filter(|time| *time < end);
         let forecast = (report.today || saved_future).then(|| {
-            Forecast::new(
-                *points.last().unwrap(),
-                &report.forecast,
-                completions,
-                &measured,
-            )
+            let initial = *points.last().unwrap();
+            offline
+                .then(|| forecast::reschedule(report, initial, activity, &measured))
+                .flatten()
+                .unwrap_or_else(|| Forecast::new(initial, &report.forecast, completions, &measured))
         });
         if let Some(model) = &forecast {
             let mut times = BTreeSet::from([cutoff, end]);
