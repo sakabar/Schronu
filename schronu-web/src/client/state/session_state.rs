@@ -275,7 +275,7 @@ impl ClientState {
             return;
         }
         let mut candidate = self.sessions().to_vec();
-        candidate.push(WorkSession::from_task(task, self.tick_now_epoch_ms));
+        candidate.insert(0, WorkSession::from_task(task, self.tick_now_epoch_ms));
         let result = self
             .sessions
             .work_sessions

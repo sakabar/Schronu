@@ -34,7 +34,7 @@ impl OfflineState {
         let parent = parent.clone();
         self.unconfirmed_handoffs
             .insert(parent.clone(), dependencies);
-        self.start_if_ready(&parent, now);
+        self.start_if_ready(&parent, now, self.sessions.len());
     }
 
     pub fn confirm_handoff_child(&mut self, child: &str) {

@@ -1848,3 +1848,21 @@ fn 古いmutation応答は同じuuidの新しいsessionへ作用しない() {
     assert!(state.is_session_in_flight(TASK_ID));
     assert_ne!(first_request_id, second_request_id);
 }
+
+#[test]
+fn new_session_precedes_saved_sessions_and_preserves_order_after_reload() {
+    let storage = FakeStorage::default();
+    let mut state = state_with_sessions(&storage, &[TASK_ID]);
+    let original = state.sessions()[0].clone();
+    storage.fail_work_session_writes.set(true);
+    state.add_session_from_row(&storage, &row(OTHER_TASK_ID, 600));
+    assert_eq!(state.sessions(), std::slice::from_ref(&original));
+    storage.fail_work_session_writes.set(false);
+    state.add_session_from_row(&storage, &row(OTHER_TASK_ID, 600));
+    assert_eq!(state.sessions()[0].task_id, OTHER_TASK_ID);
+    assert_eq!(state.sessions()[1], original);
+    assert_eq!(
+        load_client_state(&storage, 80_000).unwrap().sessions(),
+        state.sessions()
+    );
+}

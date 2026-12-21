@@ -939,3 +939,21 @@ fn オフラインは残存セッションと他tabでは選択日を維持す�
         assert_eq!(view, before);
     }
 }
+
+#[test]
+fn new_session_precedes_saved_sessions_after_reload() {
+    let mut state = sample();
+    let task = state.bundle.days["2026-11-17"][0]
+        .task
+        .actionable_task()
+        .unwrap();
+    let mut other = WorkSession::from_task(&task, 0);
+    other.task_id = "00000000-0000-4000-8000-000000000002".into();
+    state.sessions.push(other.clone());
+    state.start(TASK, 1000).unwrap();
+    assert_eq!(state.sessions[0].task_id, TASK);
+    assert_eq!(state.sessions[1], other);
+    let restored: OfflineState =
+        serde_json::from_value(serde_json::to_value(&state).unwrap()).unwrap();
+    assert_eq!(restored.sessions, state.sessions);
+}

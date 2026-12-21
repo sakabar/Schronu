@@ -149,12 +149,12 @@ impl OfflineState {
     }
 
     pub fn start(&mut self, id: &str, now: i64) -> Result<(), &'static str> {
-        self.start_if_ready(id, now)
+        self.start_if_ready(id, now, 0)
             .then_some(())
             .ok_or("このタスクを開始できません。")
     }
 
-    fn start_if_ready(&mut self, id: &str, now: i64) -> bool {
+    fn start_if_ready(&mut self, id: &str, now: i64, index: usize) -> bool {
         let task = self
             .bundle
             .days
@@ -163,7 +163,8 @@ impl OfflineState {
             .find(|row| row.task.task_id.as_deref() == Some(id) && self.can_start(row))
             .and_then(|row| row.task.actionable_task());
         let Some(task) = task else { return false };
-        self.sessions.push(WorkSession::from_task(&task, now));
+        self.sessions
+            .insert(index, WorkSession::from_task(&task, now));
         true
     }
 
