@@ -38,6 +38,7 @@ fn 計測中の消化はタスクの日別残量で止まり予定と二重に�
             let activity = RhoActivity {
                 sessions: vec![(session.clone(), end)],
                 recorded: vec![],
+                completed_tasks: Default::default(),
             };
             let series = Series::build(&report, &[], &activity);
             assert_eq!(series.cutoff, end);
@@ -78,6 +79,7 @@ fn 両画面で五十分の計測を実績の式と交点に反映し再取得�
     let active = RhoActivity {
         sessions: vec![(device.sessions[0].clone(), now)],
         recorded: vec![],
+        completed_tasks: Default::default(),
     };
     let mut report = RhoHistory {
         start,
@@ -176,6 +178,7 @@ fn 対応表のない旧データは別タスクの残量を消化しない() {
     let activity = RhoActivity {
         sessions: vec![(device.sessions.remove(0), 3000)],
         recorded: vec![],
+        completed_tasks: Default::default(),
     };
     let graph = Series::build(&restored, &[], &activity);
     let previous = Series::build(&original, &[], &Default::default());

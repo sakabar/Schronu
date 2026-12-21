@@ -111,6 +111,7 @@ impl ClientState {
                     })
                     .collect(),
                 recorded: Vec::new(),
+                completed_tasks: Default::default(),
             },
             report: self
                 .load

@@ -14,6 +14,7 @@
 //! # Glossary
 //!
 //! - fixed: 指定開始を動かさず、flexibleに対しては予約区間となる予定。
+//!   見込みだけは実体化のトリガー完了より前の予約を完了後へ遅らせる。
 //! - flexible: fixed予約と各eventの間に、選択policyで配置するtask。
 //! - release: `start_time`、`pending_until`、dependency完了をすべて満たす最早時刻。
 //! - effective deadline: 明示deadlineと、依存先fixedの開始時刻のうち早い方。
@@ -32,7 +33,7 @@
 //!
 //! # Invariants and fallback
 //!
-//! scheduled workの合計は各taskの残作業量と一致し、fixedは移動せず、flexibleは
+//! scheduled workの合計は各taskの残作業量と一致し、実体fixedは移動せず、flexibleは
 //! fixed予約とも他のflexible segmentとも重ならず、dependency完了前には着手しない。
 //! 同じ入力の結果は常に同じであり、日時加算不能はtask ID、開始、秒数を保持したerrorに
 //! する。deadline、missing dependency、cycleが実現不能でもloopやtask消失を起こさず、
@@ -89,6 +90,12 @@ pub(super) struct TaskScheduleCandidate {
     pub(super) fixed_start: bool,
     pub(super) fixed_start_time: DateTime<Local>,
     pub(super) estimated_work_seconds: i64,
+}
+
+impl TaskScheduleCandidate {
+    fn is_projected_fixed(&self) -> bool {
+        self.fixed_start && matches!(self.occurrence, ScheduleOccurrenceKey::Projected { .. })
+    }
 }
 
 #[derive(Clone)]
@@ -155,7 +162,8 @@ fn classify_fixed_candidates(
     let mut total_work_seconds_by_id = HashMap::new();
 
     for candidate in candidates {
-        if !candidate.fixed_start {
+        // 見込みの予約はトリガーの完了予定と開始下限が確定してから置く。
+        if !candidate.fixed_start || candidate.is_projected_fixed() {
             pending.push(SchedulingItem::Task(candidate.clone()));
             continue;
         }
@@ -366,6 +374,7 @@ struct SchedulerFrontier {
     ready: Vec<bool>,
     incomplete_count: usize,
     generation: u64,
+    projected_fixed_indices: BTreeSet<usize>,
 }
 
 /// speculative releaseで変更したready集合だけを元へ戻すための差分。
@@ -1066,6 +1075,11 @@ impl SchedulerFrontier {
             ready: vec![false; states.len()],
             incomplete_count: node_count,
             generation: 0,
+            projected_fixed_indices: states
+                .iter()
+                .enumerate()
+                .filter_map(|(index, state)| state.candidate.is_projected_fixed().then_some(index))
+                .collect(),
         };
         for (index, state) in states.iter().enumerate() {
             if frontier.unresolved_dependencies[index] == 0 {
@@ -1368,6 +1382,7 @@ impl SchedulerFrontier {
         states: &[FlexibleState],
         instrumentation: &mut SchedulingInstrumentation,
     ) {
+        self.projected_fixed_indices.remove(&index);
         self.remove_ready(index, &states[index]);
         self.complete_node(
             DependencyNode::Task(index),
@@ -1902,6 +1917,7 @@ fn segment_boundary(
     let time = [
         Some(completion),
         next_fixed_start(now, context.fixed_slots),
+        next_projected_fixed_release(now, completion, context, instrumentation),
         preempting_release,
         slack_guard,
     ]
@@ -1913,6 +1929,28 @@ fn segment_boundary(
         time,
         preempting_release,
     })
+}
+
+/// 見込みfixedのreleaseはpriorityに関係なく予約を確定する硬い境界となる。
+fn next_projected_fixed_release(
+    now: DateTime<Local>,
+    until: DateTime<Local>,
+    context: &BoundaryContext<'_>,
+    instrumentation: &mut SchedulingInstrumentation,
+) -> Option<DateTime<Local>> {
+    if context.frontier.projected_fixed_indices.is_empty() {
+        return None;
+    }
+    context
+        .frontier
+        .future_task_release_batches(now, until, context.states, instrumentation)
+        .into_iter()
+        .find_map(|(release, indices)| {
+            indices
+                .iter()
+                .any(|index| context.frontier.projected_fixed_indices.contains(index))
+                .then_some(release)
+        })
 }
 
 /// atomicは途中eventを跨がず、1segmentで完了できる場合だけ開始する。
@@ -2375,6 +2413,9 @@ fn schedule_tasks_by_priority_instrumented(
         state
             .frontier
             .promote_releases(state.now, &state.states, instrumentation);
+        if reserve_ready_projected_fixed(&mut state, instrumentation)? {
+            continue;
+        }
         state
             .atomic_release_predictions
             .borrow_mut()
@@ -2385,8 +2426,13 @@ fn schedule_tasks_by_priority_instrumented(
                 instrumentation,
             );
         if let Some((_, fixed_end)) = fixed_slot_containing(state.now, &state.fixed_slots) {
-            state.slack_index.record_fixed_skip(fixed_end);
-            state.now = fixed_end;
+            // 予約の途中で実体化可能になる見込みfixedも、その時点で予約する。
+            let next = state
+                .frontier
+                .next_release()
+                .map_or(fixed_end, |release| release.min(fixed_end));
+            state.slack_index.record_fixed_skip(next);
+            state.now = next;
             continue;
         }
 
@@ -2423,6 +2469,60 @@ fn schedule_tasks_by_priority_instrumented(
     // Phase 4: 表示順は選択policyと分離し、同一入力から常に同一結果を返す。
     sort_schedule_for_display(&mut state.scheduled_tasks, instrumentation);
     Ok(state.scheduled_tasks)
+}
+
+fn reserve_ready_projected_fixed(
+    state: &mut PolicyState,
+    instrumentation: &mut SchedulingInstrumentation,
+) -> Result<bool, SchedulingPolicyError> {
+    let ready = state
+        .frontier
+        .projected_fixed_indices
+        .iter()
+        .copied()
+        .filter(|index| state.frontier.ready[*index])
+        .collect::<Vec<_>>();
+    if ready.is_empty() {
+        return Ok(false);
+    }
+    for index in ready {
+        let candidate = &state.states[index].candidate;
+        let start = state
+            .now
+            .max(candidate.first_available_time)
+            .max(candidate.fixed_start_time);
+        let work_seconds = state.states[index].remaining_seconds;
+        let end = checked_segment_end(candidate.id, start, work_seconds)?;
+        instrumentation.record_segment();
+        state.scheduled_tasks.push(to_scheduled_task(
+            candidate,
+            start,
+            end,
+            work_seconds,
+            state.states[index].total_work_seconds,
+        ));
+        if end > start {
+            insert_occupied_slot(&mut state.fixed_slots, (start, end), instrumentation);
+        }
+        state.states[index].remaining_seconds = 0;
+        state.states[index].completion_time = Some(end);
+        state
+            .frontier
+            .complete(index, end, &state.states, instrumentation);
+    }
+    // 新たな固定予約を容量から引き、その作業をflexible需要から除く。
+    state.slack_index = SlackDemandIndex::new(
+        &state.states,
+        state.now,
+        &state.fixed_slots,
+        instrumentation,
+    );
+    state
+        .atomic_release_predictions
+        .borrow_mut()
+        .entries
+        .clear();
+    Ok(true)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2471,7 +2571,9 @@ fn schedule_selected_segment(
         && (work_seconds_before_boundary_adjustment <= MIN_SPLIT_SEGMENT_SECONDS
             || after_split <= MIN_SPLIT_SEGMENT_SECONDS)
     {
-        let fixed_boundary = next_fixed_start(*now, fixed_slots) == Some(boundary);
+        let fixed_boundary = next_fixed_start(*now, fixed_slots) == Some(boundary)
+            || next_projected_fixed_release(*now, boundary, &boundary_context, instrumentation)
+                == Some(boundary);
         let guard_boundary = slack_guard == Some(boundary);
         let speculative = select_at_speculative_boundary(
             states,

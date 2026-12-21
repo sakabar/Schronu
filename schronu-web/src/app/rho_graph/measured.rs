@@ -3,6 +3,8 @@ use schronu_shared::rho::{RhoHistory, RhoTaskPlan};
 use schronu_shared::work_time::remaining_work_seconds;
 
 pub(super) struct MeasuredTask<'a> {
+    pub task_id: &'a str,
+    pub started_at_ms: i64,
     pub plan: &'a RhoTaskPlan,
     pub start: i64,
     /// Measurement continues after the remaining budget reaches zero.
@@ -18,7 +20,7 @@ pub(super) fn measured_tasks<'a>(
         .sessions
         .iter()
         .filter_map(|(session, end)| {
-            let plan = report.tasks.get(&session.task_id)?;
+            let (id, plan) = report.tasks.get_key_value(&session.task_id)?;
             let began = session.started_at_epoch_ms.div_euclid(1000);
             let end = (*end).min(report.end);
             if end < began || end < report.start {
@@ -38,6 +40,8 @@ pub(super) fn measured_tasks<'a>(
             };
             let budget = remaining.min(i128::from(plan.work)) as i64;
             Some(MeasuredTask {
+                task_id: id,
+                started_at_ms: session.started_at_epoch_ms,
                 plan,
                 start,
                 end,

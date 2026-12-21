@@ -31,8 +31,15 @@ pub(super) fn RhoGraph(
     offline_clock: Option<(chrono::NaiveDate, ReadSignal<i64>)>,
     #[props(default)] completions: ReadSignal<Vec<(i64, schronu_shared::rho::RhoTaskPlan)>>,
 ) -> Element {
-    let series =
-        use_memo(move || Series::build(&report.read(), &completions.read(), &activity.read()));
+    let offline = offline_clock.is_some();
+    let series = use_memo(move || {
+        let build = if offline {
+            Series::build_offline
+        } else {
+            Series::build
+        };
+        build(&report.read(), &completions.read(), &activity.read())
+    });
     let mut selection = use_signal(|| None::<(i64, i64)>);
     let mut width = use_signal(|| 0.);
     let r = report.read();
@@ -266,6 +273,7 @@ mod tests {
             today: true,
             tasks: Default::default(),
             last_selectable_date: "2026-12-26".into(),
+            reservations: None,
             forecast: vec![],
             completed: vec![],
             one: 1006,
@@ -361,6 +369,7 @@ mod tests {
                 observed: end + 1,
                 repeat: 0,
                 unfinished_count: 0,
+                reservations: None,
                 forecast: vec![],
                 completed: vec![RhoCompletion {
                     end: completed_at,
@@ -498,6 +507,7 @@ mod tests {
             today: true,
             tasks: Default::default(),
             last_selectable_date: "2026-12-26".into(),
+            reservations: None,
             forecast: vec![],
             one: 10,
             repeat: 0,
@@ -630,3 +640,6 @@ mod label_tests;
 mod offline_tests;
 #[cfg(test)]
 mod session_tests;
+
+#[cfg(test)]
+mod rescheduling_tests;
