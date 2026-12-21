@@ -64,6 +64,14 @@ pub struct RhoPlanSegment {
     pub repetitive: bool,
 }
 
+/// Original reservations, before clipping away elapsed forecast intervals.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RhoReservation {
+    pub task_id: Option<String>,
+    pub fixed: bool,
+    pub plan: RhoPlanSegment,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RhoHistory {
     pub start: i64,
@@ -72,6 +80,9 @@ pub struct RhoHistory {
     pub today: bool,
     pub last_selectable_date: String,
     pub forecast: Vec<RhoPlanSegment>,
+    /// None is a legacy snapshot whose reservation constraints are unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reservations: Option<Vec<RhoReservation>>,
     pub completed: Vec<RhoCompletion>,
     /// Per-task budgets and forecast segments for matching device sessions and completions.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]

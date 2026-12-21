@@ -8,7 +8,7 @@ use crate::application::interface::TaskRepositoryTrait;
 use crate::application::schedule_use_case::{get_schedule, ScheduledTaskView};
 use crate::application::task_use_case::ApplicationError;
 use chrono::{DateTime, Duration, Local, NaiveDate};
-use schronu_shared::rho::{RhoCompletion, RhoHistory, RhoPlanSegment, RhoTaskPlan};
+use schronu_shared::rho::{RhoCompletion, RhoHistory, RhoPlanSegment, RhoReservation, RhoTaskPlan};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 impl WebService {
@@ -70,6 +70,7 @@ pub(super) fn build_history(
         today: date == today,
         last_selectable_date: last_date.to_string(),
         forecast: Vec::new(),
+        reservations: None,
         completed,
         tasks: BTreeMap::new(),
         one: 0,
@@ -125,6 +126,47 @@ pub(super) fn build_history(
             }
             history.unfinished_count = counted.len();
         }
+        let until = try_next_logical_date_start(start)?;
+        let mut reservations = Vec::new();
+        for segment in schedule {
+            let id = segment.actual_task_id().map(|id| id.to_string());
+            let counted = id.as_ref().is_some_and(|id| history.tasks.contains_key(id));
+            let fixed = crate::entity::task::fixed_start_applies_to_schedule(
+                segment.task.fixed_start,
+                segment.task.repetition_interval_days,
+            ) && segment
+                .task
+                .start_time
+                .checked_add_signed(Duration::seconds(
+                    segment.task.estimated_work_seconds.max(0),
+                ))
+                .is_some_and(|end| segment.scheduled_start < end);
+            if history.today && !counted && !fixed {
+                continue;
+            }
+            let repetitive = segment.is_projected()
+                || super::read_model::has_repetitive_ancestor(
+                    repository,
+                    segment.source_task_id(),
+                )?;
+            let bounds = if history.today && counted {
+                (i64::MIN, i64::MAX)
+            } else {
+                (start.timestamp(), until.timestamp())
+            };
+            if let Some(mut plan) = clip_plan(segment, repetitive, bounds.0, bounds.1) {
+                if history.today && !counted {
+                    // A foreign day's fixed window still blocks this day's work.
+                    plan.work = 0;
+                }
+                reservations.push(RhoReservation {
+                    task_id: id,
+                    fixed,
+                    plan,
+                });
+            }
+        }
+        history.reservations = Some(reservations);
     }
     Ok(history)
 }

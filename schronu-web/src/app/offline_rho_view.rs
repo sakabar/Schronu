@@ -39,6 +39,7 @@ pub(super) fn SavedRhoView(
             RhoGraph { activity: RhoActivity {
                 sessions: state.sessions.iter().map(|session| (session.clone(), now_ms().div_euclid(1000))).collect(),
                 recorded: state.rho_intervals(day, report.observed),
+                completed_tasks: report.tasks.keys().filter(|id| state.completed(id)).cloned().collect(),
             }, key: "{day}", report: report.clone(), offline_clock: (day, now_ms), completions: state.rho_completions(&report.tasks) }
         } else {
             p { role: "status", "この日のデータは保存されていません。" }
@@ -71,6 +72,7 @@ mod tests {
                 one: 300,
                 repeat: 0,
                 unfinished_count: 1,
+                reservations: None,
                 forecast: vec![],
                 completed: vec![],
                 free_minutes: vec![true; 10],
