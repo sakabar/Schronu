@@ -83,8 +83,8 @@ fn completion_atomically_replaces_child_with_parent_at_receipt_time() {
         assert!(matches!(result, ClientEffect::ListTasks { .. }));
         assert_eq!(storage.session_writes.get(), 1);
         assert_eq!(state.sessions().len(), 2);
-        assert_eq!(state.sessions()[0], other);
-        let parent = &state.sessions()[1];
+        assert_eq!(state.sessions()[1], other);
+        let parent = &state.sessions()[0];
         assert_eq!(parent.task_id, PARENT_ID);
         assert_eq!(parent.task_name, "handoff parent");
         assert_eq!(parent.started_at_epoch_ms, 70_123);
@@ -98,7 +98,7 @@ fn completion_atomically_replaces_child_with_parent_at_receipt_time() {
             ClientEffect::None
         );
         assert_eq!(storage.session_writes.get(), 1);
-        assert_eq!(state.sessions()[1].started_at_epoch_ms, 70_123);
+        assert_eq!(state.sessions()[0].started_at_epoch_ms, 70_123);
     }
 }
 
@@ -192,4 +192,21 @@ fn completion_errors_never_start_parent_and_conflict_retry_starts_at_success() {
             }
         }
     }
+}
+
+#[test]
+fn completion_keeps_parent_at_middle_child_position() {
+    let storage = FakeStorage::default();
+    let trailing = "00000000-0000-4000-8000-000000000004";
+    let mut state = state_with_sessions(&storage, &[OTHER_TASK_ID, TASK_ID, trailing]);
+    let before = state.sessions().to_vec();
+    let (request_id, _) = complete_effect(state.begin_complete_session(&storage, TASK_ID));
+    state.apply_complete_result(&storage, request_id, Ok(handoff()));
+    assert_eq!(state.sessions()[0], before[0]);
+    assert_eq!(state.sessions()[1].task_id, PARENT_ID);
+    assert_eq!(state.sessions()[2], before[2]);
+    assert_eq!(
+        load_client_state(&storage, 80_000).unwrap().sessions(),
+        state.sessions()
+    );
 }

@@ -240,7 +240,7 @@ impl OfflineState {
         self.sessions.remove(index);
         if kind.is_completion() {
             self.completed.insert(id.to_owned());
-            self.start_parent_after_completion(id, now);
+            self.start_parent_after_completion(id, now, index);
         }
         for row in
             self.bundle.days.values_mut().flatten().filter(|row| {

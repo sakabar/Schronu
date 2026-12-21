@@ -941,6 +941,34 @@ fn オフラインは残存セッションと他tabでは選択日を維持す�
 }
 
 #[test]
+fn parent_inherits_middle_child_position() {
+    for kind in [
+        OfflineOperationKind::Complete,
+        OfflineOperationKind::CompleteWithoutRecording,
+    ] {
+        let mut state = family();
+        let task = state.bundle.days["2026-11-17"][0]
+            .task
+            .actionable_task()
+            .unwrap();
+        let mut other = WorkSession::from_task(&task, 0);
+        other.task_id = "00000000-0000-4000-8000-000000000002".into();
+        let mut trailing = other.clone();
+        trailing.task_id = "00000000-0000-4000-8000-000000000004".into();
+        state.sessions = vec![other.clone(), trailing.clone()];
+        state.start(TASK, 1000).unwrap();
+        state.sessions.swap(0, 1);
+        state.finish(TASK, kind, 2000, "completion".into()).unwrap();
+        assert_eq!(state.sessions[0], other);
+        assert_eq!(state.sessions[1].task_id, PARENT);
+        assert_eq!(state.sessions[2], trailing);
+        let restored: OfflineState =
+            serde_json::from_value(serde_json::to_value(&state).unwrap()).unwrap();
+        assert_eq!(restored.sessions, state.sessions);
+    }
+}
+
+#[test]
 fn new_session_precedes_saved_sessions_after_reload() {
     let mut state = sample();
     let task = state.bundle.days["2026-11-17"][0]

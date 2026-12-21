@@ -742,6 +742,10 @@ impl ClientState {
             self.keep_committed_session(task_id, actual_work_seconds);
             return;
         }
+        let child_index = self
+            .sessions()
+            .iter()
+            .position(|session| session.task_id == task_id);
         let mut candidate: Vec<_> = self
             .sessions()
             .iter()
@@ -753,7 +757,10 @@ impl ClientState {
                 .iter()
                 .any(|session| session.task_id == task.task_id)
             {
-                candidate.push(WorkSession::from_task(task, self.tick_now_epoch_ms));
+                candidate.insert(
+                    child_index.unwrap_or(candidate.len()),
+                    WorkSession::from_task(task, self.tick_now_epoch_ms),
+                );
             }
         }
         match self
