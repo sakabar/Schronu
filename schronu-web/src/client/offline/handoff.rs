@@ -13,7 +13,7 @@ impl OfflineState {
             })
     }
 
-    pub(super) fn start_parent_after_completion(&mut self, child: &str, now: i64) {
+    pub(super) fn start_parent_after_completion(&mut self, child: &str, now: i64, index: usize) {
         let Some((parent, children)) = self
             .bundle
             .handoff_children
@@ -34,7 +34,7 @@ impl OfflineState {
         let parent = parent.clone();
         self.unconfirmed_handoffs
             .insert(parent.clone(), dependencies);
-        self.start_if_ready(&parent, now);
+        self.start_if_ready(&parent, now, index);
     }
 
     pub fn confirm_handoff_child(&mut self, child: &str) {

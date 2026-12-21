@@ -58,6 +58,7 @@ Schronu-webを、1日の余力と複数taskの作業状況を同時に把握で�
 - **REQ-SESSION-006**: localStorageのtop-level JSONが不正またはversionが非対応の場合は空の`work_sessions`で表示し、元のkeyを自動上書きせずwarningを表示すること。個別entryだけが不正な場合はそのentryだけを除外し、次のlocal state変更時にvalid entryだけをversion 1として保存すること。いずれの場合もtaskを更新せず、初回`bootstrap`を継続すること。
 - **REQ-SESSION-007**: Webセッションの追加・削除・復元によってSchronu本体のcurrent taskを変更しないこと。
 - **REQ-SESSION-008**: セッションtab表示中にセッション終了操作またはrepository確認によってセッション件数が実際に減少して0件になった場合は、今日の論理日の予定一覧へ切り替え、日付入力をclearすること。オンラインでは適用済みの最新snapshot、オフラインでは操作後の現在時刻を基準とし、「全て」も日付別へ戻すこと。削除失敗、件数不変、1件以上残る場合、一覧・作成・負荷tabの表示中はtabを変更しないこと。
+- **REQ-SESSION-009**: オンライン・オフラインとも新規セッションを先頭に追加し、後から追加したものを上に表示すること。保存済みの配列順は維持して復元し、既存分の反転や開始時刻による並べ替えを行わないこと。
 
 ### 4.3 セッションがない場合
 
@@ -117,7 +118,7 @@ Schronu-webを、1日の余力と複数taskの作業状況を同時に把握で�
 - **REQ-ACTION-016**: 通常操作の「計測を破棄して再開」は、task UUID、task名、開始時見積秒、開始時実績秒を維持し、開始時刻だけをclick時刻へstorage-firstで更新すること。成功時は対象の旧経過秒をbufferから除外してセッションtabに留まり、task更新、server通信を行わないこと。保存失敗時はmemory上のsessionとbufferを維持すること。in-flight、server commit済み、global・manual safety block、完了競合中は拒否すること。
 
 - **REQ-ACTION-017**: 2種類の完了と実績競合解消後の完了が成功した場合、CLIと共通の完了判定で直接の親が返れば、成功応答受信時のbrowser時刻から親sessionを開始すること。未完了の兄弟がある、親がない、反復の次回taskを生成する場合は開始しないこと。親のPending状態や未来の開始時刻は追加制限としないこと。
-- **REQ-ACTION-018**: 子session削除と親session追加はlocalStorageへの1回の保存で行い、保存成功後だけmemoryへ反映すること。既存の親sessionと他sessionは維持すること。commit済みmarkerまたはsession保存の失敗時は親を開始せず、commit済み保護とerror表示で再完了を防ぐこと。失敗・古い・重複応答では開始しないこと。
+- **REQ-ACTION-018**: 子session削除と親session追加はlocalStorageへの1回の保存で行い、保存成功後だけmemoryへ反映すること。新規の親sessionは子sessionの表示位置へ挿入し、既存の親sessionと他sessionは位置・計測内容とも維持すること。commit済みmarkerまたはsession保存の失敗時は親を開始せず、commit済み保護とerror表示で再完了を防ぐこと。失敗・古い・重複応答では開始しないこと。
 
 ### 4.6 buffer
 
