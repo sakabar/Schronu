@@ -54,11 +54,11 @@ Schronu-webを、1日の余力と複数taskの作業状況を同時に把握で�
 - **REQ-SESSION-002**: `work_sessions`をlocalStorageの`schronu_web.work_sessions.v1`へ保存すること。
 - **REQ-SESSION-003**: 各`work_session`はtask UUID、task名、開始epoch milliseconds、開始時見積秒、開始時実績秒、および開始時に取得した任意の`start_time_epoch_ms`と`pending_until_epoch_ms`を保持すること。追加fieldがない旧version 1も復元できること。
 - **REQ-SESSION-004**: reload後は保存した開始時刻と現在時刻との差から各セッションを復元し、reload中の経過時間も反映すること。復元したセッションもpage内で開始したセッションと同様に、serverへ未送信の進捗秒をbufferへ加算すること。
-- **REQ-SESSION-009**: オンライン・オフラインとも新規セッションを先頭に追加し、後から追加したものを上に表示すること。保存済みの配列順は維持して復元し、既存分の反転や開始時刻による並べ替えを行わないこと。
 - **REQ-SESSION-005**: 同じtask UUIDのセッションは1件だけ保持し、重複追加しないこと。
 - **REQ-SESSION-006**: localStorageのtop-level JSONが不正またはversionが非対応の場合は空の`work_sessions`で表示し、元のkeyを自動上書きせずwarningを表示すること。個別entryだけが不正な場合はそのentryだけを除外し、次のlocal state変更時にvalid entryだけをversion 1として保存すること。いずれの場合もtaskを更新せず、初回`bootstrap`を継続すること。
 - **REQ-SESSION-007**: Webセッションの追加・削除・復元によってSchronu本体のcurrent taskを変更しないこと。
 - **REQ-SESSION-008**: セッションtab表示中にセッション終了操作またはrepository確認によってセッション件数が実際に減少して0件になった場合は、今日の論理日の予定一覧へ切り替え、日付入力をclearすること。オンラインでは適用済みの最新snapshot、オフラインでは操作後の現在時刻を基準とし、「全て」も日付別へ戻すこと。削除失敗、件数不変、1件以上残る場合、一覧・作成・負荷tabの表示中はtabを変更しないこと。
+- **REQ-SESSION-009**: オンライン・オフラインとも新規セッションを先頭に追加し、後から追加したものを上に表示すること。保存済みの配列順は維持して復元し、既存分の反転や開始時刻による並べ替えを行わないこと。
 
 ### 4.3 セッションがない場合
 
