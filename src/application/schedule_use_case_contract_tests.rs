@@ -14,6 +14,9 @@ use std::collections::HashSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use uuid::Uuid;
 
+#[path = "projected_recurrence_contract_tests.rs"]
+mod projected_recurrence_contract_tests;
+
 fn fixed_now() -> DateTime<Local> {
     Local.with_ymd_and_hms(2026, 8, 11, 12, 0, 0).unwrap()
 }

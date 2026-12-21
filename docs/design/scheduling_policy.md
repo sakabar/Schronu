@@ -27,6 +27,10 @@ fixedは指定開始時刻と元の見積時間から予約windowを作ります
 
 flexible taskと、fixed windowに収まらなかった残作業はevent loopの候補にします。
 
+反復の見込みは、直前の実体回または見込み回の完了予定をdependencyとして待ちます。開始テンプレートから求めた開始下限も守り、実行可能になった後のflexible見込みは通常の選択policyに従います。スキップした回への依存は作らず、実体回が既にある回はその実体を後続の起点にします。
+
+見込みのfixedだけは、開始下限とdependency完了を満たすrelease時点で予約します。固定開始がトリガー完了より前なら、完了後へ予約を遅らせます。守れる固定開始は維持し、他のfixedとの重複も移動で隠しません。見込みfixedのreleaseは、priorityにかかわらず再選択する硬い境界です。予約後は容量indexへ反映し、後続を予約終了以降に解放します。実体fixedの元windowとcompletion eventの規則は変えません。
+
 ### 2. 予約unionとcompletion eventの構築
 
 flexible taskから見たfixed予約はunion化します。これにより、重なったfixedの時間を空き時間から二重に差し引きません。一方、表示では各fixedを個別に残します。
