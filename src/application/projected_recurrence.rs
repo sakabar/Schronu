@@ -8,7 +8,7 @@ use crate::application::task_use_case::{next_repetition_occurrence_times, Applic
 use crate::entity::task::{RepetitionAnchor, Status, TaskHandle};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate};
 use std::cmp::max;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 struct ProjectedInternalIdAllocator {
@@ -58,13 +58,17 @@ pub(super) fn append_projected_repetition_candidates(
         collect_task_ids(root, &mut persisted_ids)?;
     }
     let mut id_allocator = ProjectedInternalIdAllocator::new(persisted_ids);
+    let scheduled_ids = candidates
+        .iter()
+        .map(|candidate| candidate.id)
+        .collect::<HashSet<_>>();
     roots.sort_by_key(|root| root.get_id().unwrap_or(Uuid::nil()));
     for root in roots {
         append_projected_repetition_candidates_from_task(
             root,
             last_synced_time,
-            horizon_start,
-            horizon_end,
+            (horizon_start, horizon_end),
+            &scheduled_ids,
             &mut id_allocator,
             candidates,
         )?;
@@ -83,8 +87,8 @@ fn collect_task_ids(task: &TaskHandle, ids: &mut HashSet<Uuid>) -> Result<(), Ap
 fn append_projected_repetition_candidates_from_task(
     task: &TaskHandle,
     last_synced_time: DateTime<Local>,
-    horizon_start: NaiveDate,
-    horizon_end: NaiveDate,
+    horizon: (NaiveDate, NaiveDate),
+    scheduled_ids: &HashSet<Uuid>,
     id_allocator: &mut ProjectedInternalIdAllocator,
     candidates: &mut Vec<TaskScheduleCandidate>,
 ) -> Result<(), ApplicationError> {
@@ -96,8 +100,8 @@ fn append_projected_repetition_candidates_from_task(
             task,
             interval_days,
             last_synced_time,
-            horizon_start,
-            horizon_end,
+            horizon,
+            scheduled_ids,
             id_allocator,
             candidates,
         )?;
@@ -106,8 +110,8 @@ fn append_projected_repetition_candidates_from_task(
         append_projected_repetition_candidates_from_task(
             &child,
             last_synced_time,
-            horizon_start,
-            horizon_end,
+            horizon,
+            scheduled_ids,
             id_allocator,
             candidates,
         )?;
@@ -119,11 +123,12 @@ fn append_projected_occurrences(
     parent: &TaskHandle,
     interval_days: i64,
     last_synced_time: DateTime<Local>,
-    horizon_start: NaiveDate,
-    horizon_end: NaiveDate,
+    horizon: (NaiveDate, NaiveDate),
+    scheduled_ids: &HashSet<Uuid>,
     id_allocator: &mut ProjectedInternalIdAllocator,
     candidates: &mut Vec<TaskScheduleCandidate>,
 ) -> Result<(), ApplicationError> {
+    let (horizon_start, horizon_end) = horizon;
     if interval_days <= 0 {
         return Err(ApplicationError::InvalidInput {
             field: "repetition_interval_days",
@@ -147,10 +152,15 @@ fn append_projected_occurrences(
     if persisted_occurrences.is_empty() {
         return Ok(());
     }
-    let persisted_deadlines = persisted_occurrences
-        .iter()
-        .map(|(deadline, _)| *deadline)
-        .collect::<HashSet<_>>();
+    let mut persisted_triggers = HashMap::new();
+    for (deadline, child) in &persisted_occurrences {
+        let id = child.get_id().map_err(ApplicationError::TaskTree)?;
+        // 同じ期限の実体回では、生成順に依らない最初の回を起点にする。
+        // 完了済みなど予定候補にない実体回へのmissing dependencyは作らない。
+        persisted_triggers
+            .entry(*deadline)
+            .or_insert(scheduled_ids.contains(&id).then_some(id));
+    }
     let repetition_anchor = parent
         .get_repetition_anchor()
         .map_err(ApplicationError::TaskTree)?;
@@ -167,9 +177,15 @@ fn append_projected_occurrences(
         }
         let logical_date = try_logical_date(*deadline)?;
         if logical_date >= horizon_start && logical_date < horizon_end {
-            anchors.push(*deadline);
+            anchors.push((
+                *deadline,
+                child.get_id().map_err(ApplicationError::TaskTree)?,
+            ));
         } else if logical_date < horizon_start {
-            fallback_anchor = Some(*deadline);
+            fallback_anchor = Some((
+                *deadline,
+                child.get_id().map_err(ApplicationError::TaskTree)?,
+            ));
         }
     }
     if anchors.is_empty() {
@@ -231,8 +247,9 @@ fn append_projected_occurrences(
         .skipped_occurrence_deadlines()
         .map_err(ApplicationError::TaskTree)?;
     let candidate_start = candidates.len();
-    let mut generated_deadlines = HashSet::new();
-    for mut anchor in anchors {
+    let mut generated_deadlines = HashMap::new();
+    for (mut anchor, trigger_id) in anchors {
+        let mut previous_id = scheduled_ids.contains(&trigger_id).then_some(trigger_id);
         let mut occurrence = next_occurrence(anchor, interval_days)?;
         let first_occurrence_date = occurrence.logical_date;
         if first_occurrence_date < horizon_start {
@@ -271,12 +288,15 @@ fn append_projected_occurrences(
                 break;
             }
 
-            if occurrence_date >= horizon_start
+            if let Some(trigger) = persisted_triggers.get(&occurrence.deadline_time) {
+                previous_id = *trigger;
+            } else if let Some(id) = generated_deadlines.get(&occurrence.deadline_time) {
+                previous_id = Some(*id);
+            } else if occurrence_date >= horizon_start
                 && !skipped_deadlines.contains(&occurrence.deadline_time)
-                && !persisted_deadlines.contains(&occurrence.deadline_time)
-                && generated_deadlines.insert(occurrence.deadline_time)
             {
                 let projected_internal_id = id_allocator.allocate()?;
+                generated_deadlines.insert(occurrence.deadline_time, projected_internal_id);
                 let projected = TaskHandle::with_identity(
                     &format!(
                         "{}({}/{})",
@@ -331,12 +351,13 @@ fn append_projected_occurrences(
                     rank: 0,
                     deadline_time: Some(occurrence.deadline_time),
                     remaining_seconds: estimate,
-                    dependency_ids: Vec::new(),
+                    dependency_ids: previous_id.into_iter().collect(),
                     atomic,
                     fixed_start,
                     fixed_start_time: occurrence.start_time,
                     estimated_work_seconds: estimate,
                 });
+                previous_id = Some(projected_internal_id);
             }
             occurrence = next_occurrence(anchor, interval_days)?;
         }
@@ -350,6 +371,12 @@ fn append_projected_occurrences(
             .filter_map(|candidate| candidate.deadline_time)
             .min();
         if let Some(deadline) = skipped {
+            let skipped_candidate = candidates[candidate_start..]
+                .iter()
+                .find(|candidate| candidate.deadline_time == Some(deadline))
+                .expect("the earliest projected occurrence exists");
+            let skipped_id = skipped_candidate.id;
+            let dependencies = skipped_candidate.dependency_ids.clone();
             candidates.retain(|candidate| {
                 !matches!(
                     candidate.occurrence,
@@ -357,6 +384,12 @@ fn append_projected_occurrences(
                         if id == source_task_id && value == deadline
                 )
             });
+            for candidate in &mut candidates[candidate_start..] {
+                if candidate.dependency_ids.contains(&skipped_id) {
+                    candidate.dependency_ids.retain(|id| *id != skipped_id);
+                    candidate.dependency_ids.extend(&dependencies);
+                }
+            }
         }
     }
     Ok(())
