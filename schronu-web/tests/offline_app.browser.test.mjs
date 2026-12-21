@@ -2117,3 +2117,45 @@ test("shared dates, local controls and completion mode survive offline restart a
         try { await server?.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }
     }
 });
+
+
+for (const [season, startedAt] of [["winter", "2026-12-21T09:00:00+09:00"],
+    ["summer", "2026-07-21T09:00:00+09:00"]]) {
+test(`Yellowknife selection keeps UTC minus six and survives reload in ${season}`, {
+    skip: !(chrome && serverBinary), timeout: 180_000,
+}, async () => {
+    const work = await mkdtemp(join(tmpdir(), "schronu-timezone-"));
+    const profile = join(work, "profile");
+    const server = await isolatedServer(work);
+    const started = Date.parse(startedAt);
+    try {
+        await server.start();
+        await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await page.click("一覧");
+            await page.click("設定");
+            await page.click("タイムゾーンを選ぶ…");
+            await page.show("イエローナイフ");
+            await page.evaluate(`const input = document.querySelector('.display-timezone-settings input[type=search]');
+                input.value = 'イエローナイフ'; input.dispatchEvent(new Event('input', { bubbles: true }));`);
+            await page.click("イエローナイフ");
+            await page.show("一覧の日付は日本時間 · 時刻はイエローナイフ");
+            assert.equal(await page.evaluate("localStorage.getItem('schronu_web.display_timezone.v1')"), "Etc/GMT+6");
+            await page.click("設定");
+            await prepareOffline(page);
+        });
+        await server.stop();
+        await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
+            await savedSchedule(page);
+            await page.show("一覧の日付は日本時間 · 時刻はイエローナイフ");
+            await selectSavedTaskDate(page);
+            await page.clock(started);
+            await page.click(taskName + ": セッションに追加");
+            await page.show("記録して完了");
+            await until("UTC minus six session start", () => page.evaluate(
+                "document.querySelector('.session-time-range time')?.textContent === '18:00'"));
+        }, { offlineAtStartup: true });
+    } finally {
+        try { await server.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }
+    }
+});
+}

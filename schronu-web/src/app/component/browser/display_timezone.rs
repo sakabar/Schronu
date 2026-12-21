@@ -13,6 +13,8 @@ const SETTINGS_ID: &str = "display-timezone-settings";
 const FEATURED_ZONES: &[(&str, &str)] = &[
     ("America/Los_Angeles", "ロサンゼルス"),
     ("America/New_York", "ニューヨーク"),
+    // Etc/GMT uses the POSIX sign convention: +6 means UTC-6.
+    ("Etc/GMT+6", "イエローナイフ"),
     ("Europe/London", "ロンドン"),
     ("Europe/Paris", "パリ"),
     ("Asia/Taipei", "台湾"),
