@@ -742,7 +742,7 @@ fn action_requires_server(state: Option<&ClientState>, action: &ComponentAction)
             | ComponentAction::ConfirmCompletionConflict(_)
     ) || matches!(action, ComponentAction::SwitchTab(ActiveTab::List))
         && state.is_some_and(|state| {
-            state.active_tab() != ActiveTab::List && state.list_mode() == ListMode::Completed
+            state.active_tab() != ActiveTab::List && state.list_mode() != state.list_mode_on_entry()
         })
 }
 
@@ -770,10 +770,7 @@ pub(crate) fn reduce_component_action_at<S: KeyValueStorage>(
         ComponentAction::Tick { wall_now_epoch_ms } => state.tick(wall_now_epoch_ms),
         ComponentAction::SelectDate(logical_date) => state.select_logical_date(&logical_date),
         ComponentAction::SwitchListMode(mode) => state.switch_list_mode(mode),
-        ComponentAction::SelectLoadDate(logical_date) => {
-            state.switch_tab(ActiveTab::List);
-            state.select_logical_date(&logical_date)
-        }
+        ComponentAction::SelectLoadDate(logical_date) => state.show_schedule(&logical_date),
         ComponentAction::SelectRhoDate(day) => state.select_logical_date(&day.to_string()),
         ComponentAction::RefreshLoad => state.refresh_list_and_load(),
         ComponentAction::SelectAllTasks => state.select_all_tasks(),

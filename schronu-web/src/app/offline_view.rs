@@ -99,13 +99,11 @@ pub(super) fn OfflineView(
         list_selection.set(ListSelection::Date);
     });
     let switch_tab = use_callback(move |next| {
-        if next == ActiveTab::Create || view.peek().active_tab == next {
-            return;
-        }
-        let mut view = view.write();
-        view.active_tab = next;
-        if next == ActiveTab::List {
-            view.list_mode = ListMode::Scheduled;
+        let previous_mode = view.peek().list_mode;
+        view.write()
+            .switch_offline_tab(next, browser_now_epoch_ms());
+        if next == ActiveTab::List && previous_mode != view.peek().list_mode {
+            list_selection.set(ListSelection::Date);
         }
     });
     super::component::use_tab_shortcuts(move |key| {

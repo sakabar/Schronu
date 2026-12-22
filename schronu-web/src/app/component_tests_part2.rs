@@ -1562,3 +1562,66 @@ fn 最後のセッション終了は選択日にかかわらず最新の今日�
         }
     }
 }
+
+#[test]
+fn rho日付選択後は経由画面によらず過去の完了と当日の予定を開く() {
+    use crate::client::state::ListMode;
+    let storage = MemoryStorage::default();
+    let (mut state, _) = initialize_client(&storage, 0);
+    state.apply_bootstrap_result(1, Ok(snapshot(1)));
+    for (date, expected) in [("2026-09-04", ListMode::Completed), ("2026-09-05", ListMode::Scheduled)] {
+        reduce_component_action_at(&mut state, &storage, 0, ComponentAction::SwitchTab(ActiveTab::Load));
+        reduce_component_action_at(&mut state, &storage, 0, ComponentAction::SelectRhoDate(date.parse().unwrap()));
+        reduce_component_action_at(&mut state, &storage, 0, ComponentAction::SwitchTab(ActiveTab::Session));
+        let effect = reduce_component_action_at(&mut state, &storage, 0, ComponentAction::SwitchTab(ActiveTab::List));
+        assert_eq!(state.list_mode(), expected);
+        assert_eq!(state.selected_logical_date(), Some(date));
+        match effect {
+            ClientEffect::ListCompletedTasks { request, .. } => assert_eq!(request.logical_date, date),
+            ClientEffect::ListTasks { request, .. } => assert_eq!(request.logical_date, date),
+            other => panic!("expected list request: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn 背景更新中は日付によるmode変更が必要な一覧再進入だけを拒否する() {
+    use crate::client::state::ListMode;
+    for date in ["2026-09-04", "2026-09-05"] {
+        for mode in [ListMode::Scheduled, ListMode::Completed] {
+            let storage = MemoryStorage::default();
+            store_view_state(&storage, &ViewState {
+                selected_logical_date: Some(date.to_owned()),
+                snapshot: snapshot(1),
+                list_mode: mode,
+                list: None,
+                active_tab: ActiveTab::Load,
+                task_name_filter: String::new(),
+                date_input_text: String::new(),
+            }).unwrap();
+            let mut orchestrator = ComponentOrchestrator::new();
+            orchestrator.mount(&storage, 2);
+            let effect = orchestrator.action(&storage, 0, ComponentAction::SwitchTab(ActiveTab::List));
+            assert_eq!(effect, ClientEffect::None);
+            let target = if date == "2026-09-04" { ListMode::Completed } else { ListMode::Scheduled };
+            assert_eq!(orchestrator.state().unwrap().active_tab(), if mode == target { ActiveTab::List } else { ActiveTab::Load });
+            assert_eq!(orchestrator.state().unwrap().list_mode(), mode);
+        }
+    }
+}
+
+#[test]
+fn 過去の完了modeから負荷の日付を選ぶと指定日の予定だけを取得する() {
+    use crate::client::state::ListMode;
+    let storage = MemoryStorage::default();
+    let (mut state, _) = initialize_client(&storage, 0);
+    state.apply_bootstrap_result(1, Ok(snapshot(1)));
+    state.select_logical_date("2026-09-04");
+    state.switch_list_mode(ListMode::Completed);
+    state.switch_tab(ActiveTab::Load);
+    let effect = reduce_component_action_at(&mut state, &storage, 0,
+        ComponentAction::SelectLoadDate("2026-09-06".to_owned()));
+    assert_eq!(state.active_tab(), ActiveTab::List);
+    assert_eq!(state.list_mode(), ListMode::Scheduled);
+    assert!(matches!(effect, ClientEffect::ListTasks { request, .. } if request.logical_date == "2026-09-06"));
+}

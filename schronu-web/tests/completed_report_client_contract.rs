@@ -69,29 +69,40 @@ fn list_modeは予定をdefaultにして切替先endpointを1回選ぶ() {
 }
 
 #[test]
-fn 別tabから一覧へ戻ると選択日を維持して予定modeを取得する() {
+fn 別tabから一覧へ戻ると選択日でmodeを決める() {
     for other_tab in [ActiveTab::Session, ActiveTab::Load, ActiveTab::Create] {
-        let storage = FakeStorage::default();
-        let mut state = schronu_web::client::state::load_client_state(&storage, 0).unwrap();
-        let bootstrap_id = bootstrap_effect(state.request_bootstrap());
-        state.apply_bootstrap_result(bootstrap_id, Ok(snapshot("2026-09-16", 1)));
-        let _ = state.switch_tab(ActiveTab::List);
-        let (list_id, request) = list_effect(state.select_logical_date("2026-09-15"));
-        state.apply_list_result(
-            list_id,
-            &request.logical_date,
-            Ok(WebSuccess {
-                snapshot: snapshot("2026-09-16", 2),
-                data: Vec::new(),
-            }),
-        );
-        let _ = state.switch_list_mode(ListMode::Completed);
+        for date in ["2026-09-15", "2026-09-16", "2026-09-17"] {
+            for initial_mode in [ListMode::Scheduled, ListMode::Completed] {
+                let storage = FakeStorage::default();
+                let mut state = schronu_web::client::state::load_client_state(&storage, 0).unwrap();
+                let bootstrap_id = bootstrap_effect(state.request_bootstrap());
+                state.apply_bootstrap_result(bootstrap_id, Ok(snapshot("2026-09-16", 1)));
+                state.switch_tab(ActiveTab::List);
+                state.select_logical_date(date);
+                state.switch_list_mode(initial_mode);
+                state.switch_tab(other_tab);
 
-        let _ = state.switch_tab(other_tab);
-        let (_, request) = list_effect(state.switch_tab(ActiveTab::List));
-
-        assert_eq!(state.list_mode(), ListMode::Scheduled, "{other_tab:?}");
-        assert_eq!(request.logical_date, "2026-09-15", "{other_tab:?}");
+                let effect = state.switch_tab(ActiveTab::List);
+                let expected = if date == "2026-09-15" {
+                    ListMode::Completed
+                } else {
+                    ListMode::Scheduled
+                };
+                assert_eq!(
+                    state.list_mode(),
+                    expected,
+                    "{other_tab:?} {date} {initial_mode:?}"
+                );
+                assert_eq!(state.selected_logical_date(), Some(date));
+                if initial_mode == expected {
+                    assert_eq!(effect, ClientEffect::None);
+                } else if expected == ListMode::Completed {
+                    assert_eq!(completed_effect(effect).1.logical_date, date);
+                } else {
+                    assert_eq!(list_effect(effect).1.logical_date, date);
+                }
+            }
+        }
     }
 }
 
@@ -362,4 +373,19 @@ fn 完了modeの月日は現在日以前の直近有効日へ解決する() {
         resolve_date_input_for_mode(&next_month_day, &current, ListMode::Completed),
         Err(DateInputError::DateOverflow)
     );
+}
+
+#[test]
+fn 全件表示から過去日付の一覧へ戻る場合も選択日を維持する() {
+    let storage = FakeStorage::default();
+    let mut state = schronu_web::client::state::load_client_state(&storage, 0).unwrap();
+    let id = bootstrap_effect(state.request_bootstrap());
+    state.apply_bootstrap_result(id, Ok(snapshot("2026-09-16", 1)));
+    state.switch_tab(ActiveTab::List);
+    state.select_logical_date("2026-09-15");
+    state.select_all_tasks();
+    state.switch_tab(ActiveTab::Load);
+    let (_, request) = completed_effect(state.switch_tab(ActiveTab::List));
+    assert_eq!(request.logical_date, "2026-09-15");
+    assert_eq!(state.selected_logical_date(), Some("2026-09-15"));
 }
