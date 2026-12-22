@@ -10,7 +10,7 @@ use crate::client::work_sessions::WorkSession;
 use schronu_shared::rho::RhoReservation;
 
 #[test]
-fn 保存予定後に残った計測タスクを予測で消化する() {
+fn オンラインと保存表示で予定後に残った計測タスクを予測で消化する() {
     let day: chrono::NaiveDate = "2026-11-17".parse().unwrap();
     let start = chrono::DateTime::parse_from_rfc3339("2026-11-17T06:00:00+09:00")
         .unwrap()
@@ -59,6 +59,32 @@ fn 保存予定後に残った計測タスクを予測で消化する() {
         .rho_days
         .insert(day, serde_json::from_value(value).unwrap());
     let now = start + 5 * 3600 + 600;
+    let online_report = state.bundle.rho_days[&day].clone();
+    let online_activity = RhoActivity {
+        sessions: vec![(state.sessions[0].clone(), now)],
+        ..Default::default()
+    };
+    let mut online = VirtualDom::new_with_props(
+        |(report, activity): (RhoHistory, RhoActivity)| {
+            rsx! {
+                crate::app::rho_view::RhoView {
+                    state: crate::client::state::RhoViewState {
+                        day: "2026-11-17".parse().unwrap(),
+                        last_date: "2026-11-17".parse().unwrap(),
+                        report: Some(report),
+                        activity,
+                        loading: false,
+                        error: None,
+                    },
+                    navigation: rsx! {},
+                }
+            }
+        },
+        (online_report, online_activity),
+    );
+    online.rebuild_in_place();
+    let html = dioxus::ssr::render(&online);
+    assert!(html.contains(">⓪11:30<"), "{html}");
     let mut dom = VirtualDom::new_with_props(
         |(state, day, now): (
             Rc<crate::client::offline::OfflineState>,
@@ -150,7 +176,7 @@ fn 最古の開始を先頭にして他のセッションを並行消化しな�
         ("first", false, 600, 1200, 600, true),
     ]);
     let activity = activity(&[("later", 60, 600), ("first", 0, 600)], 120);
-    let series = Series::build_offline(&report, &[], &activity);
+    let series = Series::build(&report, &[], &activity);
     assert_eq!((series.at(120).one, series.at(120).repeat), (540, 480));
     assert_eq!((series.at(600).one, series.at(600).repeat), (540, 0));
     assert_eq!((series.at(1140).one, series.at(1140).repeat), (0, 0));
@@ -164,7 +190,7 @@ fn 固定枠で中断して自身の作業量を消化し後続を順送りす�
         ("next", false, 600, 900, 300, false),
     ]);
     let activity = activity(&[("active", 0, 600)], 120);
-    let series = Series::build_offline(&report, &[], &activity);
+    let series = Series::build(&report, &[], &activity);
     for (time, one, repeat) in [
         (180, 720, 60),
         (240, 720, 30),
@@ -180,7 +206,7 @@ fn 固定枠で中断して自身の作業量を消化し後続を順送りす�
     }
     let mut unavailable = report.clone();
     unavailable.free_minutes[6] = false;
-    let delayed = Series::build_offline(&unavailable, &[], &activity);
+    let delayed = Series::build(&unavailable, &[], &activity);
     assert_eq!(delayed.at(360).one, delayed.at(420).one);
     assert_eq!(delayed.at(780).one, 300);
     assert_eq!(delayed.at(1080).one, 0);
@@ -193,7 +219,7 @@ fn 計測中の固定タスクは予定と同じ残予算を一度だけ消化�
         ("next", false, 600, 900, 300, false),
     ]);
     let activity = activity(&[("fixed", 0, 300)], 120);
-    let series = Series::build_offline(&report, &[], &activity);
+    let series = Series::build(&report, &[], &activity);
     assert_eq!(series.at(120).one, 480);
     assert_eq!(series.at(240).one, 420);
     assert_eq!(series.at(480).one, 300);
@@ -204,7 +230,7 @@ fn 計測中の固定タスクは予定と同じ残予算を一度だけ消化�
 #[test]
 fn 固定枠の整数秒配分と残量ゼロの正確な時刻を保持する() {
     let report = report(&[("fixed", true, 0, 120, 47, false)]);
-    let series = Series::build_offline(&report, &[], &activity(&[("fixed", 0, 47)], 1));
+    let series = Series::build(&report, &[], &activity(&[("fixed", 0, 47)], 1));
     for time in 1..=120 {
         assert_eq!(series.at(time).one, (46 - 47 * time / 120).max(0).into());
     }
@@ -222,7 +248,7 @@ fn 固定タスクの超過分は通常区間の保存順で配置する() {
         ("next", false, 300, 600, 300, false),
         ("fixed", false, 900, 1200, 300, true),
     ]);
-    let series = Series::build_offline(&report, &[], &activity(&[("active", 0, 600)], 60));
+    let series = Series::build(&report, &[], &activity(&[("active", 0, 600)], 60));
     assert_eq!(series.at(840).one, 300);
     assert_eq!(series.at(900).one, 240);
     assert_eq!(series.at(1140).one, 0);
@@ -236,7 +262,7 @@ fn 終端までに収まらない残量は残して無限大を維持する() {
     ]);
     report.end = 600;
     report.free_minutes.truncate(10);
-    let series = Series::build_offline(&report, &[], &activity(&[("active", 0, 600)], 120));
+    let series = Series::build(&report, &[], &activity(&[("active", 0, 600)], 120));
     assert_eq!(series.at(600).one, 120);
     assert!(series.at(600).ratios().into_iter().all(f64::is_infinite));
 }
@@ -248,7 +274,7 @@ fn 分割予定をまとめ未消化予算を二重に計上しない() {
         ("fixed", true, 300, 420, 60, true),
         ("active", false, 420, 720, 300, false),
     ]);
-    let series = Series::build_offline(&report, &[], &activity(&[("active", 120, 600)], 480));
+    let series = Series::build(&report, &[], &activity(&[("active", 120, 600)], 480));
     assert_eq!(series.at(480).one, 240);
     assert_eq!(series.at(720).one, 0);
     assert_eq!(series.at(1200).one, 0);
@@ -264,7 +290,7 @@ fn 端末完了のタスクだけを除外して残りを予測する() {
     let mut activity = activity(&[("active", 0, 600)], 120);
     activity.completed_tasks.insert("completed".into());
     let completions = [(120, report.tasks["completed"].clone())];
-    let series = Series::build_offline(&report, &completions, &activity);
+    let series = Series::build(&report, &completions, &activity);
     assert_eq!(series.at(120).one, 780);
     assert_eq!(series.at(600).one, 300);
     assert_eq!(series.at(900).one, 300);
@@ -272,20 +298,17 @@ fn 端末完了のタスクだけを除外して残りを予測する() {
 }
 
 #[test]
-fn 旧保存形式とセッションなしとオンラインは従来予測を維持する() {
-    let mut report = report(&[("active", false, 0, 600, 600, false)]);
+fn 旧保存形式とセッションなしは従来予測を維持する() {
+    let report = report(&[("active", false, 0, 600, 600, false)]);
     let activity = activity(&[("active", 300, 600)], 700);
-    let online = Series::build(&report, &[], &activity);
-    assert_eq!(online.at(900).one, 200);
+    assert_eq!(Series::build(&report, &[], &activity).at(900).one, 0);
     let mut value = serde_json::to_value(&report).unwrap();
     value.as_object_mut().unwrap().remove("reservations");
     let legacy: RhoHistory = serde_json::from_value(value).unwrap();
     assert!(legacy.reservations.is_none());
-    assert!(Series::build_offline(&legacy, &[], &activity) == online);
-    assert!(
-        Series::build_offline(&report, &[], &Default::default())
-            == Series::build(&report, &[], &Default::default())
-    );
-    report.reservations = None;
-    assert!(Series::build_offline(&report, &[], &activity) == online);
+    assert_eq!(Series::build(&legacy, &[], &activity).at(900).one, 200);
+    let no_sessions = Series::build(&report, &[], &Default::default());
+    assert_eq!(no_sessions.at(300).one, 300);
+    assert_eq!(no_sessions.at(600).one, 0);
+    assert!(no_sessions == Series::build(&legacy, &[], &Default::default()));
 }
