@@ -39,12 +39,14 @@ Schronu設定の再読込失敗は全toolで`configuration_error`(`field: SCHRON
 | `complete_task` | 繰り返し回を生成するときbusy設定と日次終端を使います。通常の完了にはbusy設定を使いません。 |
 | `fill_leeway` | busy設定と日次終端で余差累を計算します。承認時も最新設定で再計算します。 |
 
-## 互換性
+## 試算の承認と互換性
 
-旧版で成功していた「既定busyファイル欠落」はエラーになります。
+`fill_leeway`は移動内容と計算に効く設定を承認確認へ含めます。busyの実効時間または日次終端が変わった場合は、移動内容が同じでも再承認が必要です。名前・コメント・順序や重複枠の表現だけの違いは、実効時間が同じなら承認を失効させません。時間経過による余差累の変化自体を照合しない既存契約は維持します。
+
+旧版で成功していた「既定busyファイル欠落」はエラーになります。旧版の`plan_id`は再利用せず、更新後に試算し直してください。
 
 ## 回帰検証
 
-`tests/mcp_stdio/configuration.rs`で同一process内の再読込・失敗・修復を検証します。全11toolでSchronu設定エラー時に保存しないこと、busyを使う4toolの失敗経路を確認します。
+`tests/mcp_stdio/configuration.rs`で同一process内の再読込・失敗・修復・設定変更後の再承認を検証します。全11toolでSchronu設定エラー時に保存しないこと、busyを使う4toolの失敗経路を確認します。
 
 `tests/mcp_stdio.rs`のCLI/MCP比較は、同じtask identityと日時のfixtureに対して移動・親保留・日次余差累の表示を比較し、反映後の保存内容も照合します。非既定の日次終端、busy時間、相対busy path、異なる作業directoryを含めます。余差累の比較対象を未来日に置き、process間の実行時差を判定へ混入させません。

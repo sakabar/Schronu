@@ -243,14 +243,36 @@ impl FreeTimeManager {
         })
     }
 
-    fn get_free_time_slot(&self, date: NaiveDate) -> Vec<i64> {
-        let mut free_time_slot = vec![1; MINUTES_PER_DAY as usize];
+    pub(crate) fn weekly_free_minute_flags(&self) -> [Vec<bool>; 7] {
+        [
+            Weekday::Mon,
+            Weekday::Tue,
+            Weekday::Wed,
+            Weekday::Thu,
+            Weekday::Fri,
+            Weekday::Sat,
+            Weekday::Sun,
+        ]
+        .map(|day| {
+            self.weekly_free_time_slot(day)
+                .into_iter()
+                .map(|free| free != 0)
+                .collect()
+        })
+    }
 
-        if let Some(busy_time_slots) = self.weekly_busy_time_slots.get(&date.weekday()) {
+    fn weekly_free_time_slot(&self, weekday: Weekday) -> Vec<i64> {
+        let mut free_time_slot = vec![1; MINUTES_PER_DAY as usize];
+        if let Some(busy_time_slots) = self.weekly_busy_time_slots.get(&weekday) {
             for busy_time_slot in busy_time_slots {
                 mark_busy_time_slot(&mut free_time_slot, busy_time_slot);
             }
         }
+        free_time_slot
+    }
+
+    fn get_free_time_slot(&self, date: NaiveDate) -> Vec<i64> {
+        let mut free_time_slot = self.weekly_free_time_slot(date.weekday());
 
         if let Some(registered_free_time_slot) = self.registered_busy_time_slots_map.get(&date) {
             for (index, free) in registered_free_time_slot.iter().enumerate() {

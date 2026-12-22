@@ -584,6 +584,7 @@ fn call_fill_leeway<R: TaskRepositoryTrait>(
         Ok(f) => f,
         Err(e) => return defer_configuration_error_response(id, &e),
     };
+    let weekly_free_minutes = free.weekly_free_minute_flags();
     let date = input.dist_date.0;
     let plan = match fill_leeway::plan(
         repo,
@@ -619,7 +620,13 @@ fn call_fill_leeway<R: TaskRepositoryTrait>(
         })
         .collect::<Vec<_>>();
     let mut hash = DefaultHasher::new();
-    (date, &moves).hash(&mut hash);
+    (
+        date,
+        &moves,
+        availability.end_of_day_offset_minutes,
+        weekly_free_minutes,
+    )
+        .hash(&mut hash);
     let plan_id = format!("{:016x}", hash.finish());
     let applied = if let OptionalValue::Value(approved) = input.approved_plan {
         if approved != plan_id || moves.is_empty() {
