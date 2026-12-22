@@ -53,6 +53,21 @@ pub struct ViewState {
 
 impl ViewState {
     #[cfg(any(test, all(feature = "web", target_arch = "wasm32")))]
+    pub(crate) fn switch_offline_tab(&mut self, next: ActiveTab, now: i64) {
+        if next == ActiveTab::Create || self.active_tab == next {
+            return;
+        }
+        self.active_tab = next;
+        if next == ActiveTab::List {
+            let today = super::local_time::jst_logical_date(now)
+                .map(|day| day.to_string())
+                .unwrap_or_else(|| self.snapshot.logical_date.clone());
+            self.list_mode =
+                ListMode::for_selected_date(self.selected_logical_date.as_deref(), &today);
+        }
+    }
+
+    #[cfg(any(test, all(feature = "web", target_arch = "wasm32")))]
     pub(crate) fn return_to_today_after_session_removal(
         &mut self,
         previous: usize,
@@ -373,4 +388,46 @@ fn valid_completed_summary(
 
 fn valid_epoch(epoch_ms: i64) -> bool {
     DateTime::from_timestamp_millis(epoch_ms).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn オフラインの一覧再進入は現在論理日と選択日でmodeを決める() {
+        for (now, expected) in [
+            ("2026-09-16T05:59:59+09:00", ListMode::Scheduled),
+            ("2026-09-16T06:00:00+09:00", ListMode::Completed),
+        ] {
+            let mut view = ViewState {
+                selected_logical_date: Some("2026-09-15".to_owned()),
+                snapshot: ServerSnapshot {
+                    logical_date: "2026-09-14".to_owned(),
+                    observed_at_epoch_ms: 0,
+                    buffer_seconds: 0,
+                },
+                list_mode: ListMode::Scheduled,
+                list: None,
+                active_tab: ActiveTab::Load,
+                task_name_filter: String::new(),
+                date_input_text: String::new(),
+            };
+            let now = DateTime::parse_from_rfc3339(now)
+                .unwrap()
+                .timestamp_millis();
+            view.switch_offline_tab(ActiveTab::Session, now);
+            view.switch_offline_tab(ActiveTab::List, now);
+            assert_eq!(view.list_mode, expected);
+            assert_eq!(view.selected_logical_date.as_deref(), Some("2026-09-15"));
+            // Reselecting the list preserves the manually selected mode.
+            view.list_mode = ListMode::Completed;
+            view.switch_offline_tab(ActiveTab::List, now);
+            assert_eq!(view.list_mode, ListMode::Completed);
+            view.switch_offline_tab(ActiveTab::Load, now);
+            view.selected_logical_date = Some("2026-09-16".to_owned());
+            view.switch_offline_tab(ActiveTab::List, now);
+            assert_eq!(view.list_mode, ListMode::Scheduled);
+        }
+    }
 }

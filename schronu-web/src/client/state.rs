@@ -70,6 +70,20 @@ pub enum ListMode {
     Completed,
 }
 
+impl ListMode {
+    pub(crate) fn for_selected_date(selected: Option<&str>, today: &str) -> Self {
+        let past = selected
+            .and_then(|date| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok())
+            .zip(chrono::NaiveDate::parse_from_str(today, "%Y-%m-%d").ok())
+            .is_some_and(|(selected, today)| selected < today);
+        if past {
+            Self::Completed
+        } else {
+            Self::Scheduled
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ServerFailure {
     Operation(WebError),
@@ -463,6 +477,17 @@ impl ClientState {
         all(feature = "web", target_arch = "wasm32")
     ))]
     pub(crate) fn show_today_schedule(&mut self) -> ClientEffect {
+        let date = self
+            .snapshot()
+            .map(|snapshot| snapshot.logical_date.clone());
+        date.map_or(ClientEffect::None, |date| self.show_schedule(&date))
+    }
+
+    #[cfg(any(
+        all(test, any(feature = "web", feature = "server")),
+        all(feature = "web", target_arch = "wasm32")
+    ))]
+    pub(crate) fn show_schedule(&mut self, date: &str) -> ClientEffect {
         self.active_tab = ActiveTab::List;
         if self.read.list_mode != ListMode::Scheduled {
             self.read.has_list = false;
@@ -471,24 +496,30 @@ impl ClientState {
         self.read.list_stale_after_create = false;
         self.read.completed_report = None;
         self.all_tasks.selection = ListSelection::Date;
-        let Some(date) = self
-            .snapshot()
-            .map(|snapshot| snapshot.logical_date.clone())
-        else {
-            return ClientEffect::None;
-        };
-        self.read.date_buttons =
-            super::date_buttons::logical_date_buttons_for_mode(&date, ListMode::Scheduled)
-                .unwrap_or_default();
-        self.select_logical_date(&date)
+        if let Some(snapshot) = self.snapshot() {
+            self.read.date_buttons = super::date_buttons::logical_date_buttons_for_mode(
+                &snapshot.logical_date,
+                ListMode::Scheduled,
+            )
+            .unwrap_or_default();
+        }
+        self.select_logical_date(date)
+    }
+
+    pub(crate) fn list_mode_on_entry(&self) -> ListMode {
+        self.snapshot().map_or(ListMode::Scheduled, |snapshot| {
+            ListMode::for_selected_date(self.selected_logical_date(), &snapshot.logical_date)
+        })
     }
 
     pub fn switch_tab(&mut self, tab: ActiveTab) -> ClientEffect {
         let entering_list = self.active_tab != ActiveTab::List && tab == ActiveTab::List;
         self.active_tab = tab;
-        if entering_list && self.read.list_mode == ListMode::Completed {
+        if entering_list && self.read.list_mode != self.list_mode_on_entry() {
             self.read.list_stale_after_create = false;
-            self.switch_list_mode(ListMode::Scheduled)
+            // An automatic return keeps the selected date even from the all-tasks view.
+            self.all_tasks.selection = ListSelection::Date;
+            self.switch_list_mode(self.list_mode_on_entry())
         } else if entering_list && self.read.list_stale_after_create {
             self.read.list_stale_after_create = false;
             self.request_selected_or_current_list()
