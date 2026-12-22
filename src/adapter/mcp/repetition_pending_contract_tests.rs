@@ -30,13 +30,10 @@ fn repetition_pending_mcp_persists_the_configured_first_free_time() {
     let path = fixture.path.join("busy.yaml");
     fs::write(&path, weekly_busy_time_slots_yaml(|_| &[("06:00", 90)])).unwrap();
     let mut server = initialized_server(repository);
-    server.availability = DeferAvailability::from_config(
-        SchronuConfig {
-            busy_time_slots_yaml_path: path,
-            ..SchronuConfig::default()
-        },
-        true,
-    );
+    server.availability = DeferAvailability::from_config(SchronuConfig {
+        busy_time_slots_yaml_path: path,
+        ..SchronuConfig::default()
+    });
 
     let response = run_tool_at(
         &mut server,
@@ -98,13 +95,10 @@ fn repetition_pending_mcp_requires_valid_configuration_only_for_recurrence() {
         let repository = RecordingRepository::new(vec![root.clone()]);
         let save_count = Rc::clone(&repository.save_count);
         let mut server = initialized_server(repository);
-        server.availability = DeferAvailability::from_config(
-            SchronuConfig {
-                busy_time_slots_yaml_path: fixture.path.join("missing.yaml"),
-                ..SchronuConfig::default()
-            },
-            true,
-        );
+        server.availability = DeferAvailability::from_config(SchronuConfig {
+            busy_time_slots_yaml_path: fixture.path.join("missing.yaml"),
+            ..SchronuConfig::default()
+        });
 
         let response = run_tool_at(
             &mut server,

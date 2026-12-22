@@ -1,7 +1,5 @@
 use crate::adapter::gateway::free_time_manager::FreeTimeManager;
-use crate::adapter::gateway::schronu_config::{
-    load_schronu_config_with_busy_time_slot_source, SchronuConfig,
-};
+use crate::adapter::gateway::schronu_config::{load_schronu_config, SchronuConfig};
 use crate::adapter::gateway::storage_lock::{
     LockMode, StorageLock, StorageLockError, StorageLockErrorKind,
 };
@@ -13,7 +11,6 @@ use crate::application::task_use_case::{ApplicationError, TaskFactory};
 use chrono::{DateTime, Local};
 use serde_json::{json, Value};
 use std::ffi::OsString;
-use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 use uuid::Uuid;
@@ -43,19 +40,18 @@ pub struct McpServer<R> {
     lifecycle_state: LifecycleState,
     repository_state_uncertain: bool,
     availability: DeferAvailability,
+    configured_path: Option<OsString>,
 }
 
 struct DeferAvailability {
     busy_time_slots_path: Option<PathBuf>,
-    busy_time_slots_path_explicit: bool,
     end_of_day_offset_minutes: i64,
 }
 
 impl DeferAvailability {
-    fn from_config(config: SchronuConfig, busy_time_slots_path_explicit: bool) -> Self {
+    fn from_config(config: SchronuConfig) -> Self {
         Self {
             busy_time_slots_path: Some(config.busy_time_slots_yaml_path),
-            busy_time_slots_path_explicit,
             end_of_day_offset_minutes: config.end_of_day_offset_minutes,
         }
     }
@@ -71,15 +67,9 @@ impl DeferAvailability {
                 path.display()
             )
         })?;
-        if let Err(error) = free_time_manager.load_busy_time_slots_from_file(path_text) {
-            let missing = error
-                .source()
-                .and_then(|source| source.downcast_ref::<io::Error>())
-                .is_some_and(|source| source.kind() == io::ErrorKind::NotFound);
-            if self.busy_time_slots_path_explicit || !missing {
-                return Err(error.to_string());
-            }
-        }
+        free_time_manager
+            .load_busy_time_slots_from_file(path_text)
+            .map_err(|error| error.to_string())?;
         Ok(free_time_manager)
     }
 
@@ -87,7 +77,7 @@ impl DeferAvailability {
     fn empty_for_tests() -> Self {
         Self {
             busy_time_slots_path: None,
-            ..Self::from_config(SchronuConfig::default(), false)
+            ..Self::from_config(SchronuConfig::default())
         }
     }
 }
@@ -99,14 +89,15 @@ impl<R: TaskRepositoryTrait> McpServer<R> {
             storage_directory: Some(storage_directory.into()),
             lifecycle_state: LifecycleState::Uninitialized,
             repository_state_uncertain: false,
-            availability: DeferAvailability::from_config(SchronuConfig::default(), false),
+            availability: DeferAvailability::from_config(SchronuConfig::default()),
+            configured_path: None,
         }
     }
 
     pub fn with_config_path(mut self, configured_path: Option<OsString>) -> Result<Self, String> {
-        let (config, busy_time_slots_path_explicit) =
-            load_schronu_config_with_busy_time_slot_source(configured_path)?;
-        self.availability = DeferAvailability::from_config(config, busy_time_slots_path_explicit);
+        let config = load_schronu_config(configured_path.clone())?;
+        self.availability = DeferAvailability::from_config(config);
+        self.configured_path = configured_path;
         Ok(self)
     }
 
@@ -118,6 +109,7 @@ impl<R: TaskRepositoryTrait> McpServer<R> {
             lifecycle_state: LifecycleState::Uninitialized,
             repository_state_uncertain: false,
             availability: DeferAvailability::empty_for_tests(),
+            configured_path: None,
         }
     }
 
@@ -171,7 +163,16 @@ impl<R: TaskRepositoryTrait> McpServer<R> {
         operation_now: DateTime<Local>,
     ) -> Value {
         let storage_directory = self.storage_directory.clone();
-        let availability = &self.availability;
+        let reloaded = match self.configured_path.as_ref() {
+            Some(path) => match load_schronu_config(Some(path.clone())) {
+                Ok(config) => Some(DeferAvailability::from_config(config)),
+                Err(message) => {
+                    return configuration_error_response(id, "SCHRONU_CONFIG_PATH", &message)
+                }
+            },
+            None => None,
+        };
+        let availability = reloaded.as_ref().unwrap_or(&self.availability);
         match run_repository_transaction(
             &mut self.repository,
             operation_now,
@@ -274,6 +275,14 @@ fn repository_state_uncertain_response(id: Value) -> Value {
                 "recovery": "restart_server"
             }
         }),
+        true,
+    )
+}
+
+fn configuration_error_response(id: Value, field: &str, message: &str) -> Value {
+    tool_result_response(
+        id,
+        json!({"error": {"code": "configuration_error", "field": field, "message": message}}),
         true,
     )
 }

@@ -345,7 +345,7 @@ SCHRONU_STORAGE_DIR=/absolute/path/to/tasks SCHRONU_CONFIG_PATH=/absolute/path/t
 
 ### 設定ファイル
 
-`SCHRONU_CONFIG_PATH`には任意の設定YAMLのabsolute pathを指定できます。CLIの`schronu`とMCP serverの`schronu-mcp`は起動時に、`schronu-web`は最初のbootstrap時に同じ設定を読み込みます。未指定時は従来の既定値で動作します。指定したfileが読めない、YAMLが壊れている、未知のキーや不正な値がある場合、CLIとMCP serverは起動を停止し、Webは画面へerrorを表示します。
+`SCHRONU_CONFIG_PATH`には任意の設定YAMLのabsolute pathを指定できます。CLIの`schronu`は起動時、MCP serverの`schronu-mcp`は起動時と各tool呼び出し時、`schronu-web`は最初のbootstrap時に同じ設定を読み込みます。未指定時は従来の既定値で動作します。指定したfileが読めない、YAMLが壊れている、未知のキーや不正な値がある場合、CLIとMCP serverは起動を停止し、Webは画面へerrorを表示します。MCPの起動後に設定を編集すると次のtool呼び出しへ反映され、再読込に失敗した呼び出しは`configuration_error`を返して保存しません。設定修復後は同じprocessで再試行できます。環境変数やMCP起動設定の変更にはserverの再起動が必要です。
 
 仕事用設定の例です。
 
@@ -400,6 +400,10 @@ clientごとの設定形式に合わせて、commandと環境変数を次のよ�
 }
 ```
 
+GUIから起動するclientがshellの環境変数を継承するとは限りません。`SCHRONU_CONFIG_PATH`はCLIと同じ絶対pathをMCP起動設定へ明示してください。設定YAMLで指定した相対busy pathは設定ファイルの親directory基準です。未指定の既定busy pathは作業directory基準なので、異なるdirectoryから使う場合も設定YAMLでpathを指定してください。
+
+設定と全11toolの対応、再読込・失敗時の契約は[MCP設定の共通仕様](docs/design/mcp_configuration.md)を参照してください。
+
 ### 余差累を調整するSkill
 
 [schronu-fill-leeway](skills/schronu-fill-leeway/SKILL.md)は、今日から指定日までの各論理日を順に見て、後日のタスクを前倒しする案を提示します。上記のMCP serverをビルドして接続し、リポジトリ直下で次を実行すると他のプロジェクトからも利用できます。既存の同名Skillがある場合は先にリンク先を確認してください。
@@ -411,7 +415,7 @@ ln -s "$PWD/skills/schronu-fill-leeway" ~/.agents/skills/schronu-fill-leeway
 
 例として `$schronu-fill-leeway dist_date=2026-12-25` は、今日から12/25までを調整します。移動先の最終日も移動元も「暦」と同じ今日から28日以内です。移動元は指定日より後も含みます。
 
-Skillは近い日の単発タスクから順に前倒しを試算します。未完了の子がある親も、予定上で全ての子が終わってから実行できれば候補になります。移動対象に連動してその親まで前倒しされ、移動先の余差累が0以上になる場合は、親を移動対象の元の予定日まで保留する案も試します。試算では保存しません。親の保留を含む移動案を承認すると、MCPが再計算し、案が一致した場合にまとめて保存します。案が変わった場合は再承認が必要です。
+Skillは近い日の単発タスクから順に前倒しを試算します。未完了の子がある親も、予定上で全ての子が終わってから実行できれば候補になります。移動対象に連動してその親まで前倒しされ、移動先の余差累が0以上になる場合は、親を移動対象の元の予定日まで保留する案も試します。試算では保存しません。親の保留を含む移動案を承認すると、MCPが再計算し、案が一致した場合にまとめて保存します。案、曜日ごとの利用可能時間、または日次終端が変わった場合は再承認が必要です。
 
 選定規則、親タスクの保留、余差累の判定、MCPの入出力については[fill_leewayの設計](docs/design/fill_leeway.md)を参照してください。
 
@@ -465,7 +469,7 @@ AI向けの引数一覧は、MCPの`tools/list`で返す各toolの`description`�
 
 `defer_task.pending_until_date`はサーバーのローカル時刻で解釈する`YYYY-MM-DD`の論理日です。指定日を含む7論理日にわたり、各日の06:00から日次終端と翌日06:00の早い方までで、毎週固定の`busy_time_slot`を避けた最初の空きを探します。当日は操作時刻以降を探し、過去の論理日は入力エラーです。空きがない場合や、その時刻が`deadline - 見積時間 - 5分`を過ぎる場合は保存しません。成功時は`task_id`と、保存したRFC 3339日時の`pending_until`を返します。
 
-`defer_routine_task`の対象には自身のdeadlineと直接の親の反復間隔が必要です。日付指定延期と次周期延期では、実行時に設定先から固定予定を読み込みます。既定パスのファイルが存在しない場合は固定予定なしとして扱い、明示したファイルを読み込めない場合は設定エラーを返します。
+`defer_routine_task`の対象には自身のdeadlineと直接の親の反復間隔が必要です。日付指定延期と次周期延期では、実行時に設定先から固定予定を読み込みます。既定・明示のどちらのパスでも、固定予定ファイルの欠落・不正・読取失敗は`configuration_error`を返し、保存しません。繰り返しtaskの`complete_task`と`fill_leeway`も同じ設定と失敗規則を使います。設定を必要としない照会や完全日時指定の延期ではbusyファイルを読みません。
 
 `complete_task.finished_at`の省略時は操作時刻を使い、`additional_actual_work_seconds`の省略時は0を加算します。routine親のchildを完了すると次のoccurrenceを作成して親の見積もりを調整する場合があります。この補正では完了するoccurrenceとその全子孫を対象とし、各taskの実作業秒数が正ならその値を、0なら見積秒数を用いた合計を今回のみなし実績とします。保存済みの実作業秒数は補完値で上書きしません。`complete_task`は非idempotentであり、完了済みtaskへの再実行でも実作業秒数を再加算し、routine occurrenceを再作成する場合があります。
 
