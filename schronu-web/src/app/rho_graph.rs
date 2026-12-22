@@ -31,15 +31,8 @@ pub(super) fn RhoGraph(
     offline_clock: Option<(chrono::NaiveDate, ReadSignal<i64>)>,
     #[props(default)] completions: ReadSignal<Vec<(i64, schronu_shared::rho::RhoTaskPlan)>>,
 ) -> Element {
-    let offline = offline_clock.is_some();
-    let series = use_memo(move || {
-        let build = if offline {
-            Series::build_offline
-        } else {
-            Series::build
-        };
-        build(&report.read(), &completions.read(), &activity.read())
-    });
+    let series =
+        use_memo(move || Series::build(&report.read(), &completions.read(), &activity.read()));
     let mut selection = use_signal(|| None::<(i64, i64)>);
     let mut width = use_signal(|| 0.);
     let r = report.read();
