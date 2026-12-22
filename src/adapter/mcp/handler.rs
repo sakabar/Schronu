@@ -339,15 +339,7 @@ fn defer_application_error_response(id: Value, error: ApplicationError) -> Value
 }
 
 fn defer_configuration_error_response(id: Value, message: &str) -> Value {
-    tool_result_response(
-        id,
-        json!({"error": {
-            "code": "configuration_error",
-            "field": "busy_time_slots_yaml_path",
-            "message": message
-        }}),
-        true,
-    )
+    super::configuration_error_response(id, "busy_time_slots_yaml_path", message)
 }
 
 fn call_complete_task<R: TaskRepositoryTrait>(
@@ -590,7 +582,7 @@ fn call_fill_leeway<R: TaskRepositoryTrait>(
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut free = match availability.load() {
         Ok(f) => f,
-        Err(e) => return internal_error_response(id, &e),
+        Err(e) => return defer_configuration_error_response(id, &e),
     };
     let date = input.dist_date.0;
     let plan = match fill_leeway::plan(

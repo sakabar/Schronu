@@ -1278,7 +1278,7 @@ fn mcp_stdio_deferの固定予定設定エラーは日付と次周期だけで�
 }
 
 #[test]
-fn mcp_stdio_defer_taskは既定の固定予定ファイルが未設定なら空きとして扱う() {
+fn mcp_stdio_defer_taskは既定の固定予定ファイル欠落を設定エラーにする() {
     let storage = TestStorageDirectory::new();
     let date = Local::now()
         .date_naive()
@@ -1293,10 +1293,10 @@ fn mcp_stdio_defer_taskは既定の固定予定ファイルが未設定なら空
         .spawn()
         .unwrap();
     let response = call_tool_in_process(child, "defer-default", "defer_task", Some(input.clone()));
-    assert_eq!(response["result"]["isError"], false);
+    assert_eq!(response["result"]["isError"], true);
     assert_eq!(
-        response["result"]["structuredContent"]["pending_until"],
-        local_time(date, 6, 0).to_rfc3339()
+        response["result"]["structuredContent"]["error"]["code"],
+        "configuration_error"
     );
 
     fs::write(
@@ -1656,7 +1656,10 @@ struct McpSession {
 
 impl McpSession {
     fn spawn(storage_directory: &Path) -> Self {
-        let mut child = spawn_mcp(storage_directory);
+        Self::from_child(spawn_mcp(storage_directory))
+    }
+
+    fn from_child(mut child: Child) -> Self {
         let stdout = child.stdout.take().unwrap();
         let (sender, responses) = mpsc::channel();
         let stdout_log = Arc::new(Mutex::new(Vec::new()));
@@ -2118,3 +2121,6 @@ fn 詰とfill_leewayは同一条件で移動と親保留と余差累が一致す
         );
     }
 }
+
+#[path = "mcp_stdio/configuration.rs"]
+mod configuration;

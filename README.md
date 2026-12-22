@@ -465,7 +465,7 @@ AI向けの引数一覧は、MCPの`tools/list`で返す各toolの`description`�
 
 `defer_task.pending_until_date`はサーバーのローカル時刻で解釈する`YYYY-MM-DD`の論理日です。指定日を含む7論理日にわたり、各日の06:00から日次終端と翌日06:00の早い方までで、毎週固定の`busy_time_slot`を避けた最初の空きを探します。当日は操作時刻以降を探し、過去の論理日は入力エラーです。空きがない場合や、その時刻が`deadline - 見積時間 - 5分`を過ぎる場合は保存しません。成功時は`task_id`と、保存したRFC 3339日時の`pending_until`を返します。
 
-`defer_routine_task`の対象には自身のdeadlineと直接の親の反復間隔が必要です。日付指定延期と次周期延期では、実行時に設定先から固定予定を読み込みます。既定パスのファイルが存在しない場合は固定予定なしとして扱い、明示したファイルを読み込めない場合は設定エラーを返します。
+`defer_routine_task`の対象には自身のdeadlineと直接の親の反復間隔が必要です。日付指定延期と次周期延期では、実行時に設定先から固定予定を読み込みます。既定・明示のどちらのパスでも、固定予定ファイルの欠落・不正・読取失敗は`configuration_error`を返し、保存しません。繰り返しtaskの`complete_task`と`fill_leeway`も同じ設定と失敗規則を使います。設定を必要としない照会や完全日時指定の延期ではbusyファイルを読みません。
 
 `complete_task.finished_at`の省略時は操作時刻を使い、`additional_actual_work_seconds`の省略時は0を加算します。routine親のchildを完了すると次のoccurrenceを作成して親の見積もりを調整する場合があります。この補正では完了するoccurrenceとその全子孫を対象とし、各taskの実作業秒数が正ならその値を、0なら見積秒数を用いた合計を今回のみなし実績とします。保存済みの実作業秒数は補完値で上書きしません。`complete_task`は非idempotentであり、完了済みtaskへの再実行でも実作業秒数を再加算し、routine occurrenceを再作成する場合があります。
 
