@@ -345,7 +345,7 @@ SCHRONU_STORAGE_DIR=/absolute/path/to/tasks SCHRONU_CONFIG_PATH=/absolute/path/t
 
 ### 設定ファイル
 
-`SCHRONU_CONFIG_PATH`には任意の設定YAMLのabsolute pathを指定できます。CLIの`schronu`とMCP serverの`schronu-mcp`は起動時に、`schronu-web`は最初のbootstrap時に同じ設定を読み込みます。未指定時は従来の既定値で動作します。指定したfileが読めない、YAMLが壊れている、未知のキーや不正な値がある場合、CLIとMCP serverは起動を停止し、Webは画面へerrorを表示します。
+`SCHRONU_CONFIG_PATH`には任意の設定YAMLのabsolute pathを指定できます。CLIの`schronu`は起動時、MCP serverの`schronu-mcp`は起動時と各tool呼び出し時、`schronu-web`は最初のbootstrap時に同じ設定を読み込みます。未指定時は従来の既定値で動作します。指定したfileが読めない、YAMLが壊れている、未知のキーや不正な値がある場合、CLIとMCP serverは起動を停止し、Webは画面へerrorを表示します。MCPの起動後に設定を編集すると次のtool呼び出しへ反映され、再読込に失敗した呼び出しは`configuration_error`を返して保存しません。設定修復後は同じprocessで再試行できます。環境変数やMCP起動設定の変更にはserverの再起動が必要です。
 
 仕事用設定の例です。
 
@@ -399,6 +399,10 @@ clientごとの設定形式に合わせて、commandと環境変数を次のよ�
   }
 }
 ```
+
+GUIから起動するclientがshellの環境変数を継承するとは限りません。`SCHRONU_CONFIG_PATH`はCLIと同じ絶対pathをMCP起動設定へ明示してください。設定YAMLで指定した相対busy pathは設定ファイルの親directory基準です。未指定の既定busy pathは作業directory基準なので、異なるdirectoryから使う場合も設定YAMLでpathを指定してください。
+
+設定と全11toolの対応、再読込・失敗時の契約は[MCP設定の共通仕様](docs/design/mcp_configuration.md)を参照してください。
 
 ### 余差累を調整するSkill
 

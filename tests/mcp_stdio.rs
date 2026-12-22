@@ -2033,6 +2033,15 @@ fn fill_leewayは一度保留した親を翌日に前倒しし最終案だけを
 
 #[test]
 fn 詰とfill_leewayは同一条件で移動と親保留と余差累が一致する() {
+    assert_pack_parity(false);
+}
+
+#[test]
+fn 詰とfill_leewayは非既定設定と異なるcwdでも余差累が一致する() {
+    assert_pack_parity(true);
+}
+
+fn assert_pack_parity(nondefault_config: bool) {
     let cli = TestStorageDirectory::new();
     let mcp = TestStorageDirectory::new();
     let now = Local::now().with_nanosecond(0).unwrap();
@@ -2043,6 +2052,14 @@ fn 詰とfill_leewayは同一条件で移動と親保留と余差累が一致す
     let child_id = Uuid::new_v4();
     let anchor_id = Uuid::new_v4();
     for storage in [&cli, &mcp] {
+        if nondefault_config {
+            fs::write(
+            &storage.config_path,
+            "busy_time_slots_yaml_path: busy_time_slots.yaml\nend_of_day_offset_minutes: -120\n",
+        )
+        .unwrap();
+            storage.write_busy_time_slots(|_| "\n      - start_time: '06:00'\n        duration_minutes: 180\n        name: recurring slot\n");
+        }
         let mut repo = TaskRepository::new(storage.path().to_str().unwrap());
         repo.sync_clock(now).unwrap();
         repo.load().unwrap();
@@ -2057,14 +2074,26 @@ fn 詰とfill_leewayは同一条件で移動と親保留と余差累が一致す
         parent.create_child(child).unwrap();
         let anchor = TaskHandle::with_identity("対象日作業", anchor_id, now).unwrap();
         anchor.set_start_time(start).unwrap();
-        anchor.set_estimated_work_seconds(10 * 3600).unwrap();
+        anchor
+            .set_estimated_work_seconds(if nondefault_config {
+                7 * 3600
+            } else {
+                10 * 3600
+            })
+            .unwrap();
         repo.start_new_project(parent).unwrap();
         repo.start_new_project(anchor).unwrap();
         repo.save().unwrap();
     }
     let call = |storage: &TestStorageDirectory, args| {
-        call_tool_with_config(storage, "fill", "fill_leeway", args)["result"]["structuredContent"]
-            .clone()
+        let child = mcp_command(storage.path())
+            .current_dir(&storage.root)
+            .env("SCHRONU_CONFIG_PATH", &storage.config_path)
+            .spawn()
+            .unwrap();
+        let response = call_tool_in_process(child, "fill", "fill_leeway", Some(args));
+        assert_eq!(response["result"]["isError"], false, "{response}");
+        response["result"]["structuredContent"].clone()
     };
     let plan = call(&mcp, json!({"dist_date":date}));
     assert_eq!(plan["moves"][0]["task_id"], json!(child_id));
@@ -2076,6 +2105,7 @@ fn 詰とfill_leewayは同一条件で移動と親保留と余差累が一致す
     for alias in ["詰", "pack"] {
         let output = cli
             .cli_command()
+            .current_dir(&cli.path)
             .args([alias, &date.to_string(), "preview"])
             .output()
             .unwrap();
@@ -2085,12 +2115,46 @@ fn 詰とfill_leewayは同一条件で移動と親保留と余差累が一致す
             text.contains(&format!("詰\t{source}\t{date}\t00:30")),
             "{text}"
         );
+        let parent_time = if nondefault_config { "09:00" } else { "06:00" };
         assert!(
-            text.contains(&format!("親保留\t{source} 06:00\t{parent_id}")),
+            text.contains(&format!("親保留\t{source} {parent_time}\t{parent_id}")),
             "{text}"
         );
         assert!(text.contains(&child_id.to_string()));
         assert!(text.contains("保存していません"));
+        let signed_time = |value: Option<&Value>| {
+            value.map_or_else(
+                || "予定なし".to_string(),
+                |value| {
+                    let seconds = value.as_i64().unwrap();
+                    let minutes = seconds.unsigned_abs() / 60;
+                    format!(
+                        "{}{:02}:{:02}",
+                        if seconds >= 0 { '+' } else { '-' },
+                        minutes / 60,
+                        minutes % 60
+                    )
+                },
+            )
+        };
+        let before = plan["before_seconds"].as_object().unwrap();
+        let after = plan["after_seconds"].as_object().unwrap();
+        let dates = before
+            .keys()
+            .chain(after.keys())
+            .collect::<std::collections::BTreeSet<_>>();
+        // CLIの試算表示は移動先の最終日までです。移動元を含む全日付は反映後にも照合します。
+        for day in dates
+            .into_iter()
+            .filter(|day| day.as_str() <= date.to_string().as_str())
+        {
+            let expected = format!(
+                "{day}\t{} → {}",
+                signed_time(before.get(day)),
+                signed_time(after.get(day))
+            );
+            assert!(text.contains(&expected), "missing {expected}: {text}");
+        }
         assert_eq!(persistent_storage_bytes(cli.path()), original);
     }
     let output = cli

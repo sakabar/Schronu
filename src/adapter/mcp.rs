@@ -40,6 +40,7 @@ pub struct McpServer<R> {
     lifecycle_state: LifecycleState,
     repository_state_uncertain: bool,
     availability: DeferAvailability,
+    configured_path: Option<OsString>,
 }
 
 struct DeferAvailability {
@@ -89,12 +90,14 @@ impl<R: TaskRepositoryTrait> McpServer<R> {
             lifecycle_state: LifecycleState::Uninitialized,
             repository_state_uncertain: false,
             availability: DeferAvailability::from_config(SchronuConfig::default()),
+            configured_path: None,
         }
     }
 
     pub fn with_config_path(mut self, configured_path: Option<OsString>) -> Result<Self, String> {
-        let config = load_schronu_config(configured_path)?;
+        let config = load_schronu_config(configured_path.clone())?;
         self.availability = DeferAvailability::from_config(config);
+        self.configured_path = configured_path;
         Ok(self)
     }
 
@@ -106,6 +109,7 @@ impl<R: TaskRepositoryTrait> McpServer<R> {
             lifecycle_state: LifecycleState::Uninitialized,
             repository_state_uncertain: false,
             availability: DeferAvailability::empty_for_tests(),
+            configured_path: None,
         }
     }
 
@@ -159,7 +163,16 @@ impl<R: TaskRepositoryTrait> McpServer<R> {
         operation_now: DateTime<Local>,
     ) -> Value {
         let storage_directory = self.storage_directory.clone();
-        let availability = &self.availability;
+        let reloaded = match self.configured_path.as_ref() {
+            Some(path) => match load_schronu_config(Some(path.clone())) {
+                Ok(config) => Some(DeferAvailability::from_config(config)),
+                Err(message) => {
+                    return configuration_error_response(id, "SCHRONU_CONFIG_PATH", &message)
+                }
+            },
+            None => None,
+        };
+        let availability = reloaded.as_ref().unwrap_or(&self.availability);
         match run_repository_transaction(
             &mut self.repository,
             operation_now,
