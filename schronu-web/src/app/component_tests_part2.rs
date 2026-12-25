@@ -1,4 +1,3 @@
-
 #[test]
 fn component_actionはrank非0の手動session追加を拒否する() {
     let storage = MemoryStorage::default();
@@ -27,7 +26,9 @@ fn reloadは前回一覧と入力を復元しbackground更新中もlocal追加�
         task: task(RECORD_ID).into(),
         display_task_name: None,
         advanceable_days: 0,
-        occurrence: crate::ScheduleOccurrence::Actual { task_id: RECORD_ID.to_owned() },
+        occurrence: crate::ScheduleOccurrence::Actual {
+            task_id: RECORD_ID.to_owned(),
+        },
         schedule_start_epoch_ms: 1_789_000_000_000,
         schedule_end_epoch_ms: 1_789_000_600_000,
         deadline_epoch_ms: None,
@@ -252,14 +253,13 @@ fn 背景更新中の完了modeから一覧への復帰は再取得を発行し�
     ));
 
     assert_eq!(
-        orchestrator.action(
-            &storage,
-            1_000,
-            ComponentAction::SwitchTab(ActiveTab::List),
-        ),
+        orchestrator.action(&storage, 1_000, ComponentAction::SwitchTab(ActiveTab::List),),
         ClientEffect::None
     );
-    assert_eq!(orchestrator.state().unwrap().active_tab(), ActiveTab::Session);
+    assert_eq!(
+        orchestrator.state().unwrap().active_tab(),
+        ActiveTab::Session
+    );
     assert_eq!(
         orchestrator.state().unwrap().list_mode(),
         crate::client::state::ListMode::Completed
@@ -317,15 +317,14 @@ fn mode切替先の取得失敗時はcomponent_projectionに異modeの旧rowを�
     let (mut state, _) = initialize_client(&storage, 1_000);
     state.apply_bootstrap_result(1, Ok(snapshot(1_001)));
 
-    let (completed_id, completed_date) = match state
-        .switch_list_mode(crate::client::state::ListMode::Completed)
-    {
-        ClientEffect::ListCompletedTasks {
-            request_id,
-            request,
-        } => (request_id, request.logical_date),
-        effect => panic!("完了一覧effectを期待しました: {effect:?}"),
-    };
+    let (completed_id, completed_date) =
+        match state.switch_list_mode(crate::client::state::ListMode::Completed) {
+            ClientEffect::ListCompletedTasks {
+                request_id,
+                request,
+            } => (request_id, request.logical_date),
+            effect => panic!("完了一覧effectを期待しました: {effect:?}"),
+        };
     state.apply_completed_list_result(
         completed_id,
         &completed_date,
@@ -364,15 +363,14 @@ fn mode切替先の取得失敗時はcomponent_projectionに異modeの旧rowを�
             data: Vec::new(),
         }),
     );
-    let (failed_id, failed_date) = match state
-        .switch_list_mode(crate::client::state::ListMode::Completed)
-    {
-        ClientEffect::ListCompletedTasks {
-            request_id,
-            request,
-        } => (request_id, request.logical_date),
-        effect => panic!("完了一覧effectを期待しました: {effect:?}"),
-    };
+    let (failed_id, failed_date) =
+        match state.switch_list_mode(crate::client::state::ListMode::Completed) {
+            ClientEffect::ListCompletedTasks {
+                request_id,
+                request,
+            } => (request_id, request.logical_date),
+            effect => panic!("完了一覧effectを期待しました: {effect:?}"),
+        };
     state.apply_completed_list_result(
         failed_id,
         &failed_date,
@@ -448,7 +446,9 @@ fn bootstrap後は保存日付を再取得し成功時だけ一覧をatomic置�
         task: task(RECORD_ID).into(),
         display_task_name: None,
         advanceable_days: 0,
-        occurrence: crate::ScheduleOccurrence::Actual { task_id: RECORD_ID.to_owned() },
+        occurrence: crate::ScheduleOccurrence::Actual {
+            task_id: RECORD_ID.to_owned(),
+        },
         schedule_start_epoch_ms: 1_789_000_000_000,
         schedule_end_epoch_ms: 1_789_000_600_000,
         deadline_epoch_ms: None,
@@ -532,12 +532,17 @@ fn bootstrap後は保存日付を再取得し成功時だけ一覧をatomic置�
             }),
         },
     );
-    assert!(matches!(list_effect, ClientEffect::ListTasks { request_id: 5, .. }));
+    assert!(matches!(
+        list_effect,
+        ClientEffect::ListTasks { request_id: 5, .. }
+    ));
     let refreshed_row = ScheduledTaskRow {
         task: task(COMPLETE_ID).into(),
         display_task_name: None,
         advanceable_days: 0,
-        occurrence: crate::ScheduleOccurrence::Actual { task_id: COMPLETE_ID.to_owned() },
+        occurrence: crate::ScheduleOccurrence::Actual {
+            task_id: COMPLETE_ID.to_owned(),
+        },
         schedule_start_epoch_ms: 1_789_300_000_000,
         schedule_end_epoch_ms: 1_789_300_600_000,
         deadline_epoch_ms: None,
@@ -688,7 +693,10 @@ fn native_ssrはbrowser_storageへ触れず非blockingな復元shellを描画す
     assert!(!html.contains("通信中…"), "{html}");
     assert!(!html.contains("loading-overlay"), "{html}");
     assert!(!html.contains("loading-spinner"), "{html}");
-    assert!(html.contains("class=\"task-copy-notice\" role=\"status\" aria-live=\"polite\""), "{html}");
+    assert!(
+        html.contains("class=\"task-copy-notice\" role=\"status\" aria-live=\"polite\""),
+        "{html}"
+    );
     assert!(!html.contains("aria-busy=\"true\""), "{html}");
     assert!(!html.contains("id=\"schronu-web-loading\""), "{html}");
     assert!(!html.contains("inert"), "{html}");
@@ -710,9 +718,18 @@ fn bufferは基準睡眠時間を加えた睡眠時間としてready_shellへ表
     let mut ready_dom = VirtualDom::new(ready_buffer);
     ready_dom.rebuild_in_place();
     let ready_html = dioxus::ssr::render(&ready_dom);
-    assert!(ready_html.contains("id=\"schronu-web-ready\""), "{ready_html}");
-    assert!(ready_html.contains("id=\"schronu-buffer-ready\""), "{ready_html}");
-    assert!(ready_html.contains("aria-label=\"睡眠時間\""), "{ready_html}");
+    assert!(
+        ready_html.contains("id=\"schronu-web-ready\""),
+        "{ready_html}"
+    );
+    assert!(
+        ready_html.contains("id=\"schronu-buffer-ready\""),
+        "{ready_html}"
+    );
+    assert!(
+        ready_html.contains("aria-label=\"睡眠時間\""),
+        "{ready_html}"
+    );
     assert!(ready_html.contains(">睡眠時間<"), "{ready_html}");
     assert!(!ready_html.contains("基準より"), "{ready_html}");
     assert!(ready_html.contains("08:01:01"), "{ready_html}");
@@ -1017,7 +1034,10 @@ fn server応答で最後のsessionが消えた時だけ一覧tabへ移る() {
         let response = if complete {
             ClientResponse::CompleteSession {
                 request_id,
-                result: Ok(crate::WebSuccess { snapshot: snapshot(2_000), data: None }),
+                result: Ok(crate::WebSuccess {
+                    snapshot: snapshot(2_000),
+                    data: None,
+                }),
             }
         } else {
             ClientResponse::RecordSession {
@@ -1086,16 +1106,12 @@ fn auto_sessionが追加しない応答では一時許可を維持する() {
         let mut orchestrator = mounted_orchestrator(&storage);
         orchestrator.action(&storage, 1_000, ComponentAction::EnableCarryLock);
         orchestrator.action(&storage, 2_000, ComponentAction::ArmCarryLock);
-        let request_id =
-            match orchestrator.action(&storage, 2_001, ComponentAction::AutoSession) {
-                ClientEffect::AutoSession { request_id, .. } => request_id,
-                effect => panic!("auto_session effectを期待しました: {effect:?}"),
-            };
+        let request_id = match orchestrator.action(&storage, 2_001, ComponentAction::AutoSession) {
+            ClientEffect::AutoSession { request_id, .. } => request_id,
+            effect => panic!("auto_session effectを期待しました: {effect:?}"),
+        };
 
-        orchestrator.apply_response(
-            &storage,
-            ClientResponse::AutoSession { request_id, result },
-        );
+        orchestrator.apply_response(&storage, ClientResponse::AutoSession { request_id, result });
 
         let state = orchestrator.state().unwrap();
         assert!(state.sessions().is_empty());
@@ -1114,11 +1130,10 @@ fn auto_sessionのtaskあり応答でも0件から1件以外では一時許可�
         add_session(&mut orchestrator, &storage, RECORD_ID);
         orchestrator.action(&storage, 1_600, ComponentAction::EnableCarryLock);
         orchestrator.action(&storage, 2_000, ComponentAction::ArmCarryLock);
-        let request_id =
-            match orchestrator.action(&storage, 2_001, ComponentAction::AutoSession) {
-                ClientEffect::AutoSession { request_id, .. } => request_id,
-                effect => panic!("auto_session effectを期待しました: {effect:?}"),
-            };
+        let request_id = match orchestrator.action(&storage, 2_001, ComponentAction::AutoSession) {
+            ClientEffect::AutoSession { request_id, .. } => request_id,
+            effect => panic!("auto_session effectを期待しました: {effect:?}"),
+        };
 
         orchestrator.apply_response(
             &storage,
@@ -1142,21 +1157,9 @@ fn auto_sessionのtaskあり応答でも0件から1件以外では一時許可�
 
     let failing_storage = MemoryStorage::failing_writes();
     let mut failing = mounted_orchestrator(&failing_storage);
-    failing.action(
-        &failing_storage,
-        1_000,
-        ComponentAction::EnableCarryLock,
-    );
-    failing.action(
-        &failing_storage,
-        2_000,
-        ComponentAction::ArmCarryLock,
-    );
-    let request_id = match failing.action(
-        &failing_storage,
-        2_001,
-        ComponentAction::AutoSession,
-    ) {
+    failing.action(&failing_storage, 1_000, ComponentAction::EnableCarryLock);
+    failing.action(&failing_storage, 2_000, ComponentAction::ArmCarryLock);
+    let request_id = match failing.action(&failing_storage, 2_001, ComponentAction::AutoSession) {
         ClientEffect::AutoSession { request_id, .. } => request_id,
         effect => panic!("auto_session effectを期待しました: {effect:?}"),
     };
@@ -1296,7 +1299,10 @@ fn session削除失敗と他tabでは一覧へ強制遷移しない() {
             &other_storage,
             ClientResponse::CompleteSession {
                 request_id,
-                result: Ok(crate::WebSuccess { snapshot: snapshot(2_000), data: None }),
+                result: Ok(crate::WebSuccess {
+                    snapshot: snapshot(2_000),
+                    data: None
+                }),
             },
         ),
         ClientEffect::ListTasks { .. }
@@ -1354,8 +1360,8 @@ fn snapshot(observed_at_epoch_ms: i64) -> ServerSnapshot {
 fn task(task_id: &str) -> SessionTask {
     SessionTask {
         estimate_success_percentage: None,
-                start_time_epoch_ms: None,
-                pending_until_epoch_ms: None,
+        start_time_epoch_ms: None,
+        pending_until_epoch_ms: None,
         task_id: task_id.to_owned(),
         task_name: format!("task {task_id}"),
         estimated_work_seconds: 600,
@@ -1569,15 +1575,40 @@ fn rho日付選択後は経由画面によらず過去の完了と当日の予�
     let storage = MemoryStorage::default();
     let (mut state, _) = initialize_client(&storage, 0);
     state.apply_bootstrap_result(1, Ok(snapshot(1)));
-    for (date, expected) in [("2026-09-04", ListMode::Completed), ("2026-09-05", ListMode::Scheduled)] {
-        reduce_component_action_at(&mut state, &storage, 0, ComponentAction::SwitchTab(ActiveTab::Load));
-        reduce_component_action_at(&mut state, &storage, 0, ComponentAction::SelectRhoDate(date.parse().unwrap()));
-        reduce_component_action_at(&mut state, &storage, 0, ComponentAction::SwitchTab(ActiveTab::Session));
-        let effect = reduce_component_action_at(&mut state, &storage, 0, ComponentAction::SwitchTab(ActiveTab::List));
+    for (date, expected) in [
+        ("2026-09-04", ListMode::Completed),
+        ("2026-09-05", ListMode::Scheduled),
+    ] {
+        reduce_component_action_at(
+            &mut state,
+            &storage,
+            0,
+            ComponentAction::SwitchTab(ActiveTab::Load),
+        );
+        reduce_component_action_at(
+            &mut state,
+            &storage,
+            0,
+            ComponentAction::SelectRhoDate(date.parse().unwrap()),
+        );
+        reduce_component_action_at(
+            &mut state,
+            &storage,
+            0,
+            ComponentAction::SwitchTab(ActiveTab::Session),
+        );
+        let effect = reduce_component_action_at(
+            &mut state,
+            &storage,
+            0,
+            ComponentAction::SwitchTab(ActiveTab::List),
+        );
         assert_eq!(state.list_mode(), expected);
         assert_eq!(state.selected_logical_date(), Some(date));
         match effect {
-            ClientEffect::ListCompletedTasks { request, .. } => assert_eq!(request.logical_date, date),
+            ClientEffect::ListCompletedTasks { request, .. } => {
+                assert_eq!(request.logical_date, date)
+            }
             ClientEffect::ListTasks { request, .. } => assert_eq!(request.logical_date, date),
             other => panic!("expected list request: {other:?}"),
         }
@@ -1590,21 +1621,37 @@ fn 背景更新中は日付によるmode変更が必要な一覧再進入だけ�
     for date in ["2026-09-04", "2026-09-05"] {
         for mode in [ListMode::Scheduled, ListMode::Completed] {
             let storage = MemoryStorage::default();
-            store_view_state(&storage, &ViewState {
-                selected_logical_date: Some(date.to_owned()),
-                snapshot: snapshot(1),
-                list_mode: mode,
-                list: None,
-                active_tab: ActiveTab::Load,
-                task_name_filter: String::new(),
-                date_input_text: String::new(),
-            }).unwrap();
+            store_view_state(
+                &storage,
+                &ViewState {
+                    selected_logical_date: Some(date.to_owned()),
+                    snapshot: snapshot(1),
+                    list_mode: mode,
+                    list: None,
+                    active_tab: ActiveTab::Load,
+                    task_name_filter: String::new(),
+                    date_input_text: String::new(),
+                },
+            )
+            .unwrap();
             let mut orchestrator = ComponentOrchestrator::new();
             orchestrator.mount(&storage, 2);
-            let effect = orchestrator.action(&storage, 0, ComponentAction::SwitchTab(ActiveTab::List));
+            let effect =
+                orchestrator.action(&storage, 0, ComponentAction::SwitchTab(ActiveTab::List));
             assert_eq!(effect, ClientEffect::None);
-            let target = if date == "2026-09-04" { ListMode::Completed } else { ListMode::Scheduled };
-            assert_eq!(orchestrator.state().unwrap().active_tab(), if mode == target { ActiveTab::List } else { ActiveTab::Load });
+            let target = if date == "2026-09-04" {
+                ListMode::Completed
+            } else {
+                ListMode::Scheduled
+            };
+            assert_eq!(
+                orchestrator.state().unwrap().active_tab(),
+                if mode == target {
+                    ActiveTab::List
+                } else {
+                    ActiveTab::Load
+                }
+            );
             assert_eq!(orchestrator.state().unwrap().list_mode(), mode);
         }
     }
@@ -1619,9 +1666,15 @@ fn 過去の完了modeから負荷の日付を選ぶと指定日の予定だけ�
     state.select_logical_date("2026-09-04");
     state.switch_list_mode(ListMode::Completed);
     state.switch_tab(ActiveTab::Load);
-    let effect = reduce_component_action_at(&mut state, &storage, 0,
-        ComponentAction::SelectLoadDate("2026-09-06".to_owned()));
+    let effect = reduce_component_action_at(
+        &mut state,
+        &storage,
+        0,
+        ComponentAction::SelectLoadDate("2026-09-06".to_owned()),
+    );
     assert_eq!(state.active_tab(), ActiveTab::List);
     assert_eq!(state.list_mode(), ListMode::Scheduled);
-    assert!(matches!(effect, ClientEffect::ListTasks { request, .. } if request.logical_date == "2026-09-06"));
+    assert!(
+        matches!(effect, ClientEffect::ListTasks { request, .. } if request.logical_date == "2026-09-06")
+    );
 }

@@ -20,13 +20,13 @@ use crate::client::date_input::DateInputState;
 use crate::client::state::{ActiveTab, ClientEffect, ServerFailure};
 use crate::client::view_state::{store_view_state, StoredActiveList, ViewState};
 use crate::client::work_sessions::{KeyValueStorage, StorageError};
-use crate::{
-    web_error_codes, BandDay, BandDurations, CompletedTaskRow, CreateTaskResult, LoadData, RecordSessionResult,
-    RetryAdvice, RoutineLoadReport, RoutineLoadRow, ScheduledTaskRow, ServerSnapshot, SessionTask,
-    TaskCreationDay, WebError, WebSuccess,
-};
 #[cfg(feature = "web")]
 use crate::CompletedTaskReport;
+use crate::{
+    web_error_codes, BandDay, BandDurations, CompletedTaskRow, CreateTaskResult, LoadData,
+    RecordSessionResult, RetryAdvice, RoutineLoadReport, RoutineLoadRow, ScheduledTaskRow,
+    ServerSnapshot, SessionTask, TaskCreationDay, WebError, WebSuccess,
+};
 use dioxus::dioxus_core::{AttributeValue, Mutation};
 use dioxus::prelude::VirtualDom;
 use dioxus::prelude::*;
@@ -102,11 +102,14 @@ fn 固定navigationは4tabの選択状態とcallbackを提供する() {
     }
     let tab_positions = ["セッション", "一覧", "負荷", "作成"]
         .map(|label| html.find(label).expect("tab label is rendered"));
-    assert!(tab_positions.windows(2).all(|positions| positions[0] < positions[1]), "{html}");
     assert!(
-        html.contains(
-            "class=\"tab-button is-selected\" type=\"button\" aria-pressed=true>負荷"
-        ),
+        tab_positions
+            .windows(2)
+            .all(|positions| positions[0] < positions[1]),
+        "{html}"
+    );
+    assert!(
+        html.contains("class=\"tab-button is-selected\" type=\"button\" aria-pressed=true>負荷"),
         "{html}"
     );
 
@@ -148,13 +151,13 @@ fn 繰返report開始日の帯から残り可処分秒数を導く() {
         Some(6 * 60 * 60)
     );
     assert_eq!(
-        routine_today_remaining_available_seconds(
-            &[band_day("2026-10-04", 0)],
-            Some(&report)
-        ),
+        routine_today_remaining_available_seconds(&[band_day("2026-10-04", 0)], Some(&report)),
         None
     );
-    assert_eq!(routine_today_remaining_available_seconds(&[], Some(&report)), None);
+    assert_eq!(
+        routine_today_remaining_available_seconds(&[], Some(&report)),
+        None
+    );
 }
 
 #[test]
@@ -202,24 +205,20 @@ fn 負荷viewは日次帯と累積差分と超過を表示して日付を通知�
 
     assert!(html.contains("今日から14日の負荷"), "{html}");
     assert!(html.contains("9/27(日)"), "{html}");
+    assert!(html.contains("余差累+01:15、超過"), "{html}");
     assert!(
-        html.contains("余差累+01:15、超過"),
+        html.contains("<strong class=\"load-metric-value is-over\">+01:15"),
         "{html}"
     );
     assert!(
-        html.contains(
-            "<strong class=\"load-metric-value is-over\">+01:15"
-        ),
-        "{html}"
-    );
-    assert!(
-        html.contains(
-            "<strong class=\"load-metric-value is-zero\">+00:00"
-        ),
+        html.contains("<strong class=\"load-metric-value is-zero\">+00:00"),
         "{html}"
     );
     assert!(html.contains("load-metric-value is-over\">01:30"), "{html}");
-    assert!(html.contains("load-metric-value is-within\">-24:00"), "{html}");
+    assert!(
+        html.contains("load-metric-value is-within\">-24:00"),
+        "{html}"
+    );
     assert!(html.contains("超過マイナス24時間0分"), "{html}");
 }
 
@@ -299,13 +298,22 @@ fn 負荷viewは日別負荷を初期表示して繰返負荷へ切り替える(
         initial_html.contains("aria-pressed=true>日別負荷"),
         "{initial_html}"
     );
-    assert!(initial_html.contains("今日から14日の負荷"), "{initial_html}");
+    assert!(
+        initial_html.contains("今日から14日の負荷"),
+        "{initial_html}"
+    );
     assert!(initial_html.contains("帯の凡例"), "{initial_html}");
-    assert!(!initial_html.contains("routine-load-table"), "{initial_html}");
+    assert!(
+        !initial_html.contains("routine-load-table"),
+        "{initial_html}"
+    );
     let rho_tab = initial_html.find(">ρ推移</button>").unwrap();
     let daily_tab = initial_html.find(">日別負荷</button>").unwrap();
     let routine_tab = initial_html.find(">繰返負荷</button>").unwrap();
-    assert!(rho_tab < daily_tab && daily_tab < routine_tab, "{initial_html}");
+    assert!(
+        rho_tab < daily_tab && daily_tab < routine_tab,
+        "{initial_html}"
+    );
     dispatch_click(&dom, *refresh);
     assert_eq!(*refresh_count.lock().unwrap(), 1);
 
@@ -315,7 +323,11 @@ fn 負荷viewは日別負荷を初期表示して繰返負荷へ切り替える(
     assert!(rho_html.contains("aria-pressed=true>ρ推移"), "{rho_html}");
     assert!(!rho_html.contains("帯の凡例"), "{rho_html}");
 
-    assert_eq!(*refresh_count.lock().unwrap(), 1, "表示切替で通信を要求しない");
+    assert_eq!(
+        *refresh_count.lock().unwrap(),
+        1,
+        "表示切替で通信を要求しない"
+    );
     dispatch_click(&dom, *refresh);
     assert_eq!(*refresh_count.lock().unwrap(), 2);
     dispatch_click(&dom, *routine);
@@ -342,8 +354,8 @@ fn 負荷viewは日別負荷を初期表示して繰返負荷へ切り替える(
             "missing {heading}: {routine_html}"
         );
     }
-    let table_header = &routine_html[routine_html.find("<thead>").unwrap()
-        ..routine_html.find("</thead>").unwrap()];
+    let table_header = &routine_html
+        [routine_html.find("<thead>").unwrap()..routine_html.find("</thead>").unwrap()];
     let heading_positions = [
         "間隔",
         "28日合計",
@@ -357,10 +369,10 @@ fn 負荷viewは日別負荷を初期表示して繰返負荷へ切り替える(
         heading_positions.windows(2).all(|pair| pair[0] < pair[1]),
         "{table_header}"
     );
-    let table_body = &routine_html[routine_html.find("<tbody>").unwrap()
-        ..routine_html.find("</tbody>").unwrap()];
-    let value_positions = ["2日", "28:00", "14日", "02:00", "運動"]
-        .map(|value| table_body.find(value).unwrap());
+    let table_body = &routine_html
+        [routine_html.find("<tbody>").unwrap()..routine_html.find("</tbody>").unwrap()];
+    let value_positions =
+        ["2日", "28:00", "14日", "02:00", "運動"].map(|value| table_body.find(value).unwrap());
     assert!(
         value_positions.windows(2).all(|pair| pair[0] < pair[1]),
         "{table_body}"
@@ -375,17 +387,21 @@ fn 負荷viewは日別負荷を初期表示して繰返負荷へ切り替える(
         assert!(table_body.contains(cell), "missing {cell}: {table_body}");
     }
     for value in ["運動", "健康", "2日", "28:00", "14日", "02:00"] {
-        assert!(routine_html.contains(value), "missing {value}: {routine_html}");
+        assert!(
+            routine_html.contains(value),
+            "missing {value}: {routine_html}"
+        );
     }
     assert!(
-        table_body.contains(
-            "<td class=\"routine-load-average routine-load-number\">00:04</td>"
-        ),
+        table_body.contains("<td class=\"routine-load-average routine-load-number\">00:04</td>"),
         "{table_body}"
     );
     assert!(!table_body.contains("00:03"), "{table_body}");
     assert!(!routine_html.contains("週平均"), "{routine_html}");
-    assert!(!routine_html.contains("routine-load-weekly"), "{routine_html}");
+    assert!(
+        !routine_html.contains("routine-load-weekly"),
+        "{routine_html}"
+    );
     assert!(!table_body.contains("日ごと"), "{table_body}");
     assert!(
         routine_html.contains("aria-pressed=true>繰返負荷"),
@@ -397,7 +413,11 @@ fn 負荷viewは日別負荷を初期表示して繰返負荷へ切り替える(
     );
     assert!(!routine_html.contains("role=\"tablist\""), "{routine_html}");
     assert!(!routine_html.contains("帯の凡例"), "{routine_html}");
-    assert_eq!(*refresh_count.lock().unwrap(), 2, "表示切替で通信を要求しない");
+    assert_eq!(
+        *refresh_count.lock().unwrap(),
+        2,
+        "表示切替で通信を要求しない"
+    );
     dispatch_click(&dom, *refresh);
     assert_eq!(*refresh_count.lock().unwrap(), 3);
 }
@@ -529,10 +549,19 @@ fn 負荷viewは当日だけ残り枠を全体barの上へ表示する() {
     let today_html = &html[today_start..future_start];
     let future_html = &html[future_start..];
 
-    assert_eq!(today_html.matches("class=\"load-band\"").count(), 2, "{html}");
-    assert_eq!(future_html.matches("class=\"load-band\"").count(), 1, "{html}");
+    assert_eq!(
+        today_html.matches("class=\"load-band\"").count(),
+        2,
+        "{html}"
+    );
+    assert_eq!(
+        future_html.matches("class=\"load-band\"").count(),
+        1,
+        "{html}"
+    );
     assert!(
-        today_html.find("load-focus-group").unwrap() < today_html.find("load-overview-stack").unwrap(),
+        today_html.find("load-focus-group").unwrap()
+            < today_html.find("load-overview-stack").unwrap(),
         "{html}"
     );
     let focus_start = today_html
@@ -603,9 +632,21 @@ fn 負荷viewは右寄せ超過railを当日の二尺度と未来日へ表示す
     let today_html = &html[today_start..future_start];
     let future_html = &html[future_start..];
 
-    assert_eq!(today_html.matches("class=\"load-overflow-rail\"").count(), 2, "{html}");
-    assert_eq!(future_html.matches("class=\"load-overflow-rail\"").count(), 1, "{html}");
-    assert_eq!(today_html.matches("aria-hidden=\"true\"").count(), 4, "{html}");
+    assert_eq!(
+        today_html.matches("class=\"load-overflow-rail\"").count(),
+        2,
+        "{html}"
+    );
+    assert_eq!(
+        future_html.matches("class=\"load-overflow-rail\"").count(),
+        1,
+        "{html}"
+    );
+    assert_eq!(
+        today_html.matches("aria-hidden=\"true\"").count(),
+        4,
+        "{html}"
+    );
     assert!(
         today_html.contains("class=\"load-overflow-fill\" style=\"width:50.0000%\""),
         "{html}"
@@ -618,8 +659,14 @@ fn 負荷viewは右寄せ超過railを当日の二尺度と未来日へ表示す
         future_html.contains("class=\"load-overflow-fill is-zero\" style=\"width:0.0000%\""),
         "{html}"
     );
-    assert!(future_html.contains("load-metric-value is-within\">-04:00"), "{html}");
-    assert!(today_html.contains("load-metric-value is-over\">04:00"), "{html}");
+    assert!(
+        future_html.contains("load-metric-value is-within\">-04:00"),
+        "{html}"
+    );
+    assert!(
+        today_html.contains("load-metric-value is-over\">04:00"),
+        "{html}"
+    );
     assert!(today_html.contains("超過4時間0分"), "{html}");
 }
 
@@ -726,7 +773,10 @@ fn 負荷viewはerror時にcompact固定高を解除するclassを付ける() {
     let mut dom = VirtualDom::new(root);
     let html = render_band_load_view(&mut dom);
 
-    assert!(html.contains("<section class=\"load-view has-error\""), "{html}");
+    assert!(
+        html.contains("<section class=\"load-view has-error\""),
+        "{html}"
+    );
 }
 
 #[test]
@@ -761,15 +811,14 @@ fn 日付入力actionは正規化して選択し日付buttonは入力をclearす
         "2026-09-16",
         crate::client::state::ListMode::Scheduled,
     )
-        .expect("valid date input must create one action");
+    .expect("valid date input must create one action");
     assert!(matches!(
         action,
         ComponentAction::SelectDate(ref date) if date == "2026-09-16"
     ));
     assert_eq!(date_input.text(), "2026/9/16");
 
-    let action =
-        component_action_from_date_button(&mut date_input, "2026-09-17".to_owned());
+    let action = component_action_from_date_button(&mut date_input, "2026-09-17".to_owned());
     assert!(matches!(
         action,
         ComponentAction::SelectDate(ref date) if date == "2026-09-17"
@@ -1061,7 +1110,10 @@ fn 負荷tab切替は通信せず手動更新は一覧取得から始まる() {
     ] {
         assert_eq!(
             reduce_component_action_at(
-                &mut state, &storage, 1_000, ComponentAction::SwitchTab(tab),
+                &mut state,
+                &storage,
+                1_000,
+                ComponentAction::SwitchTab(tab),
             ),
             ClientEffect::None
         );
@@ -1072,18 +1124,20 @@ fn 負荷tab切替は通信せず手動更新は一覧取得から始まる() {
         panic!("expected bootstrap");
     };
     state.apply_bootstrap_result(request_id, Ok(load_snapshot(1_000)));
-    let ClientEffect::ListTasks { request_id, request } = reduce_component_action_at(
-        &mut state,
-        &storage,
-        1_000,
-        ComponentAction::RefreshLoad,
-    ) else {
+    let ClientEffect::ListTasks {
+        request_id,
+        request,
+    } = reduce_component_action_at(&mut state, &storage, 1_000, ComponentAction::RefreshLoad)
+    else {
         panic!("expected list refresh");
     };
     let ClientEffect::LoadBand { request_id } = state.apply_list_result(
         request_id,
         &request.logical_date,
-        Ok(WebSuccess { snapshot: load_snapshot(1_050), data: Vec::new() }),
+        Ok(WebSuccess {
+            snapshot: load_snapshot(1_050),
+            data: Vec::new(),
+        }),
     ) else {
         panic!("expected load band");
     };
@@ -1099,7 +1153,6 @@ fn 負荷tab切替は通信せず手動更新は一覧取得から始まる() {
         assert_eq!(state.band_rows()[0].durations.unavailable_seconds, 2);
         assert_eq!(state.band_observed_at_epoch_ms(), Some(1_100));
     }
-
 }
 
 #[test]
@@ -1158,7 +1211,7 @@ fn 負荷取得は14日帯と28日繰返負荷を同時に置換する() {
         Ok(WebSuccess {
             snapshot: load_snapshot(1_100),
             data: LoadData {
-            repetition_skip_sources: Vec::new(),
+                repetition_skip_sources: Vec::new(),
                 band_days: (3..17)
                     .map(|day| band_day(&format!("2026-10-{day:02}"), 1))
                     .collect(),
@@ -1190,7 +1243,10 @@ fn 負荷取得は14日帯と28日繰返負荷を同時に置換する() {
 
     assert_eq!(state.band_rows().len(), 14);
     assert_eq!(state.band_rows()[13].logical_date, "2026-10-16");
-    assert_eq!(state.routine_load_report().unwrap().rows[0].routine_name, "日次集計");
+    assert_eq!(
+        state.routine_load_report().unwrap().rows[0].routine_name,
+        "日次集計"
+    );
 }
 
 #[test]
@@ -1293,10 +1349,8 @@ fn 復元した負荷tabはbootstrap失敗時も負荷を取得する() {
         date_input_text: String::new(),
     });
 
-    let effect = state.apply_bootstrap_result(
-        1,
-        Err(ServerFailure::Transport("offline".to_owned())),
-    );
+    let effect =
+        state.apply_bootstrap_result(1, Err(ServerFailure::Transport("offline".to_owned())));
 
     assert!(matches!(effect, ClientEffect::LoadBand { .. }));
 }
@@ -1326,7 +1380,7 @@ fn band_day(logical_date: &str, unavailable_seconds: i64) -> BandDay {
 
 fn load_data(band_days: Vec<BandDay>) -> LoadData {
     LoadData {
-            repetition_skip_sources: Vec::new(),
+        repetition_skip_sources: Vec::new(),
         band_days,
         routine_load: RoutineLoadReport {
             start_date: "2026-09-27".to_owned(),
@@ -1394,17 +1448,27 @@ fn 作成formは成功時だけ入力を消して作成tabに留まる() {
         logical_date: "2026-09-05".to_owned(),
         buffer_seconds: 0,
     };
-    orchestrator.apply_response(&storage, ClientResponse::Bootstrap {
-        request_id: bootstrap_id,
-        result: Ok(initial),
-    });
-    orchestrator.action(&storage, 1_000, ComponentAction::SwitchTab(ActiveTab::Create));
+    orchestrator.apply_response(
+        &storage,
+        ClientResponse::Bootstrap {
+            request_id: bootstrap_id,
+            result: Ok(initial),
+        },
+    );
+    orchestrator.action(
+        &storage,
+        1_000,
+        ComponentAction::SwitchTab(ActiveTab::Create),
+    );
     orchestrator.edit_create_name("contract task https://example.com/created".to_owned());
     orchestrator.edit_create_minutes("25".to_owned());
     assert_eq!(orchestrator.creation_day(), TaskCreationDay::SevenDaysLater);
     orchestrator.edit_creation_day(TaskCreationDay::Today);
     let request_id = match orchestrator.submit_create_task(&storage, 1_000) {
-        ClientEffect::CreateTask { request_id, request } => {
+        ClientEffect::CreateTask {
+            request_id,
+            request,
+        } => {
             assert_eq!(request.name, "contract task https://example.com/created");
             assert_eq!(request.estimated_work_minutes, Some(25));
             assert_eq!(request.creation_day, TaskCreationDay::Today);
@@ -1412,25 +1476,34 @@ fn 作成formは成功時だけ入力を消して作成tabに留まる() {
         }
         other => panic!("unexpected effect: {other:?}"),
     };
-    orchestrator.apply_response(&storage, ClientResponse::CreateTask {
-        request_id,
-        result: Ok(WebSuccess {
-            snapshot: ServerSnapshot {
-                observed_at_epoch_ms: 2_000,
-                logical_date: "2026-09-05".to_owned(),
-                buffer_seconds: 0,
-            },
-            data: CreateTaskResult {
-                task_id: RECORD_ID.to_owned(),
-                pending_until_epoch_ms: 3_000,
-            },
-        }),
-    });
+    orchestrator.apply_response(
+        &storage,
+        ClientResponse::CreateTask {
+            request_id,
+            result: Ok(WebSuccess {
+                snapshot: ServerSnapshot {
+                    observed_at_epoch_ms: 2_000,
+                    logical_date: "2026-09-05".to_owned(),
+                    buffer_seconds: 0,
+                },
+                data: CreateTaskResult {
+                    task_id: RECORD_ID.to_owned(),
+                    pending_until_epoch_ms: 3_000,
+                },
+            }),
+        },
+    );
     assert_eq!(orchestrator.create_name(), "");
     assert_eq!(orchestrator.create_minutes(), "");
     assert_eq!(orchestrator.creation_day(), TaskCreationDay::SevenDaysLater);
-    assert_eq!(orchestrator.create_success(), Some("「contract task」を作成しました。"));
-    assert_eq!(orchestrator.state().unwrap().active_tab(), ActiveTab::Create);
+    assert_eq!(
+        orchestrator.create_success(),
+        Some("「contract task」を作成しました。")
+    );
+    assert_eq!(
+        orchestrator.state().unwrap().active_tab(),
+        ActiveTab::Create
+    );
 
     orchestrator.edit_create_name("second contract task".to_owned());
     orchestrator.edit_creation_day(TaskCreationDay::Today);
@@ -1438,15 +1511,18 @@ fn 作成formは成功時だけ入力を消して作成tabに留まる() {
         ClientEffect::CreateTask { request_id, .. } => request_id,
         other => panic!("unexpected effect: {other:?}"),
     };
-    orchestrator.apply_response(&storage, ClientResponse::CreateTask {
-        request_id,
-        result: Err(ServerFailure::Operation(WebError {
-            code: web_error_codes::INVALID_INPUT.to_owned(),
-            message: "入力を確認してください。".to_owned(),
-            retry_advice: RetryAdvice::ManualCheck,
-            current_actual_work_seconds: None,
-        })),
-    });
+    orchestrator.apply_response(
+        &storage,
+        ClientResponse::CreateTask {
+            request_id,
+            result: Err(ServerFailure::Operation(WebError {
+                code: web_error_codes::INVALID_INPUT.to_owned(),
+                message: "入力を確認してください。".to_owned(),
+                retry_advice: RetryAdvice::ManualCheck,
+                current_actual_work_seconds: None,
+            })),
+        },
+    );
     assert_eq!(orchestrator.create_name(), "second contract task");
     assert_eq!(orchestrator.create_minutes(), "");
     assert_eq!(orchestrator.creation_day(), TaskCreationDay::Today);
@@ -1473,11 +1549,7 @@ fn 製品orchestratorの一覧追加は成功時だけ検索を解除し日付�
             }),
         },
     );
-    orchestrator.action(
-        &storage,
-        1_000,
-        ComponentAction::SwitchTab(ActiveTab::List),
-    );
+    orchestrator.action(&storage, 1_000, ComponentAction::SwitchTab(ActiveTab::List));
     let list_effect = orchestrator.action(
         &storage,
         1_000,
@@ -1508,12 +1580,7 @@ fn 製品orchestratorの一覧追加は成功時だけ検索を解除し日付�
     assert!(date_input.error().is_some());
     orchestrator.edit_task_name_filter(&storage, "実装".to_owned());
 
-    let effect = orchestrator.start_session_from_list(
-        &storage,
-        1_000,
-        task(RECORD_ID),
-        true,
-    );
+    let effect = orchestrator.start_session_from_list(&storage, 1_000, task(RECORD_ID), true);
 
     let state = orchestrator.state().unwrap();
     assert_eq!(effect, ClientEffect::None);
@@ -1529,19 +1596,10 @@ fn 製品orchestratorの一覧追加は保存失敗時に検索を保つ() {
     let storage = MemoryStorage::failing_writes();
     let mut orchestrator = ComponentOrchestrator::new();
     orchestrator.mount(&storage, 1_000);
-    orchestrator.action(
-        &storage,
-        1_000,
-        ComponentAction::SwitchTab(ActiveTab::List),
-    );
+    orchestrator.action(&storage, 1_000, ComponentAction::SwitchTab(ActiveTab::List));
     orchestrator.edit_task_name_filter(&storage, "保存失敗".to_owned());
 
-    let effect = orchestrator.start_session_from_list(
-        &storage,
-        1_000,
-        task(RECORD_ID),
-        true,
-    );
+    let effect = orchestrator.start_session_from_list(&storage, 1_000, task(RECORD_ID), true);
 
     assert_eq!(effect, ClientEffect::None);
     assert!(orchestrator.state().unwrap().sessions().is_empty());
@@ -2158,19 +2216,67 @@ fn repetition_skip_action_uses_mutation_safety_and_refreshes_after_success() {
     let (mut state, _) = initialize_client(&storage, 1_000);
     let request = crate::RepetitionSkipRequest {
         source_task_id: "00000000-0000-4000-8000-000000000001".to_owned(),
-        deadline_epoch_ms: Some(1_797_685_200_000), expected_first_deadline_epoch_ms: None,
-        expected_generation_token: None, skipped: true,
+        deadline_epoch_ms: Some(1_797_685_200_000),
+        expected_first_deadline_epoch_ms: None,
+        expected_generation_token: None,
+        skipped: true,
     };
-    let effect = reduce_component_action_at(&mut state, &storage, 1_000, ComponentAction::SetRepetitionSkip(request.clone()));
-    let ClientEffect::SetRepetitionSkip { request_id, request: sent } = effect else { panic!("expected skip mutation"); };
+    let effect = reduce_component_action_at(
+        &mut state,
+        &storage,
+        1_000,
+        ComponentAction::SetRepetitionSkip(request.clone()),
+    );
+    let ClientEffect::SetRepetitionSkip {
+        request_id,
+        request: sent,
+    } = effect
+    else {
+        panic!("expected skip mutation");
+    };
     assert_eq!(sent, request);
-    assert_eq!(state.request_repetition_skip(&storage, request.clone()), ClientEffect::None);
-    assert_eq!(state.apply_repetition_skip_result(&storage, request_id + 1, Ok(ServerSnapshot { observed_at_epoch_ms:1_000, logical_date:"2026-09-05".to_owned(), buffer_seconds:0 })), ClientEffect::None);
-    let follow_up = state.apply_repetition_skip_result(&storage, request_id, Ok(ServerSnapshot { observed_at_epoch_ms:1_000, logical_date:"2026-09-05".to_owned(), buffer_seconds:0 }));
+    assert_eq!(
+        state.request_repetition_skip(&storage, request.clone()),
+        ClientEffect::None
+    );
+    assert_eq!(
+        state.apply_repetition_skip_result(
+            &storage,
+            request_id + 1,
+            Ok(ServerSnapshot {
+                observed_at_epoch_ms: 1_000,
+                logical_date: "2026-09-05".to_owned(),
+                buffer_seconds: 0
+            })
+        ),
+        ClientEffect::None
+    );
+    let follow_up = state.apply_repetition_skip_result(
+        &storage,
+        request_id,
+        Ok(ServerSnapshot {
+            observed_at_epoch_ms: 1_000,
+            logical_date: "2026-09-05".to_owned(),
+            buffer_seconds: 0,
+        }),
+    );
     assert!(matches!(follow_up, ClientEffect::ListTasks { .. }));
     assert!(!state.mutation_globally_blocked());
-    reduce_component_action_at(&mut state, &storage, 2_000, ComponentAction::EnableCarryLock);
-    assert_eq!(reduce_component_action_at(&mut state, &storage, 2_000, ComponentAction::SetRepetitionSkip(request)), ClientEffect::None);
+    reduce_component_action_at(
+        &mut state,
+        &storage,
+        2_000,
+        ComponentAction::EnableCarryLock,
+    );
+    assert_eq!(
+        reduce_component_action_at(
+            &mut state,
+            &storage,
+            2_000,
+            ComponentAction::SetRepetitionSkip(request)
+        ),
+        ClientEffect::None
+    );
 }
 
 #[test]
@@ -2178,12 +2284,30 @@ fn repetition_skip_transport_failure_requires_repository_confirmation() {
     let storage = MemoryStorage::default();
     let (mut state, _) = initialize_client(&storage, 1_000);
     let request = crate::RepetitionSkipRequest {
-        source_task_id: "00000000-0000-4000-8000-000000000001".to_owned(), deadline_epoch_ms:None,
+        source_task_id: "00000000-0000-4000-8000-000000000001".to_owned(),
+        deadline_epoch_ms: None,
         expected_first_deadline_epoch_ms: Some(1_797_685_200_000),
-        expected_generation_token: None, skipped:true,
+        expected_generation_token: None,
+        skipped: true,
     };
-    let ClientEffect::SetRepetitionSkip { request_id, .. } = state.request_repetition_skip(&storage, request.clone()) else { panic!("expected skip mutation"); };
-    assert_eq!(state.apply_repetition_skip_result(&storage, request_id, Err(ServerFailure::Transport("connection interrupted".to_owned()))), ClientEffect::None);
+    let ClientEffect::SetRepetitionSkip { request_id, .. } =
+        state.request_repetition_skip(&storage, request.clone())
+    else {
+        panic!("expected skip mutation");
+    };
+    assert_eq!(
+        state.apply_repetition_skip_result(
+            &storage,
+            request_id,
+            Err(ServerFailure::Transport(
+                "connection interrupted".to_owned()
+            ))
+        ),
+        ClientEffect::None
+    );
     assert!(state.mutation_globally_blocked());
-    assert_eq!(state.request_repetition_skip(&storage, request), ClientEffect::None);
+    assert_eq!(
+        state.request_repetition_skip(&storage, request),
+        ClientEffect::None
+    );
 }
