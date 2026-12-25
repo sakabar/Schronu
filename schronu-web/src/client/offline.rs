@@ -1,4 +1,4 @@
-use super::local_time::{jst_logical_date, local_datetime, JAPAN_UTC_OFFSET_MINUTES};
+use super::local_time::{jst_logical_date_with_start, local_datetime, JAPAN_UTC_OFFSET_MINUTES};
 use super::state::{ActiveTab, ListMode};
 use super::time_model::{
     buffer_timing_with_sessions, session_credit_start_epoch_ms, session_timing,
@@ -63,7 +63,7 @@ impl OfflineState {
             .unwrap_or_else(|| {
                 let days = &self.bundle.days;
                 match (
-                    jst_logical_date(now),
+                    jst_logical_date_with_start(now, self.bundle.snapshot.start_of_day_minutes),
                     days.first_key_value(),
                     days.last_key_value(),
                 ) {
@@ -209,7 +209,8 @@ impl OfflineState {
             OfflineOperationKind::CompleteWithoutRecording => (actual, estimate),
         };
         if kind != OfflineOperationKind::CompleteWithoutRecording {
-            let (credit_start, credit_end) = protected_interval(session, now);
+            let (credit_start, credit_end) =
+                protected_interval(session, now, self.bundle.snapshot.start_of_day_minutes);
             let credit = buffer_timing_with_sessions(now, 0, now, &[(credit_start, credit_end)])
                 .display_buffer_seconds;
             self.finished_credits.insert(
@@ -351,7 +352,9 @@ impl OfflineState {
         let intervals = self
             .sessions
             .iter()
-            .map(|session| protected_interval(session, now))
+            .map(|session| {
+                protected_interval(session, now, self.bundle.snapshot.start_of_day_minutes)
+            })
             .collect::<Vec<_>>();
         buffer_timing_with_sessions(
             snapshot.observed_at_epoch_ms,
@@ -389,18 +392,23 @@ impl OfflineState {
     }
 
     pub fn prior_day_estimate(&self, now: i64) -> bool {
-        jst_logical_date(now)
+        jst_logical_date_with_start(now, self.bundle.snapshot.start_of_day_minutes)
             .is_some_and(|date| date.to_string() != self.bundle.snapshot.logical_date)
     }
 }
 
-fn protected_interval(session: &WorkSession, now: i64) -> (i64, Option<i64>) {
+fn protected_interval(
+    session: &WorkSession,
+    now: i64,
+    start_of_day_minutes: u16,
+) -> (i64, Option<i64>) {
     let start = session_credit_start_epoch_ms(
         session.started_at_epoch_ms,
         session.start_time_epoch_ms,
         session.pending_until_epoch_ms,
         now,
         &|_| Some(JAPAN_UTC_OFFSET_MINUTES),
+        start_of_day_minutes,
     )
     .max(
         session

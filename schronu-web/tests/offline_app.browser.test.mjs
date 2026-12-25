@@ -27,7 +27,7 @@ async function until(description, attempt, timeout = 30_000) {
     throw Error("Timed out waiting for " + description);
 }
 
-async function isolatedServer(work, actualSeconds = 0, estimatedSeconds = 3600, name = taskName) {
+async function isolatedServer(work, actualSeconds = 0, estimatedSeconds = 3600, name = taskName, { startOfDayTime = "06:00", endOfDayOffsetMinutes = 360 } = {}) {
     const storage = join(work, "tasks");
     const project = join(storage, "fixture");
     const yaml = join(project, "project.yaml");
@@ -41,7 +41,7 @@ async function isolatedServer(work, actualSeconds = 0, estimatedSeconds = 3600, 
   create_time: "2025/01/01 07:00:00"
   start_time: "2025/01/01 07:00:00"
 `);
-    await writeFile(config, "busy_time_slots_yaml_path: slots.yaml\nend_of_day_offset_minutes: 360\n");
+    await writeFile(config, `busy_time_slots_yaml_path: slots.yaml\nstart_of_day_time: "${startOfDayTime}"\nend_of_day_offset_minutes: ${endOfDayOffsetMinutes}\n`);
     const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
     await writeFile(join(work, "slots.yaml"), "days_of_week:\n" +
         days.map(day => `  - day_of_week: ${day}\n    busy_time_slots: []\n`).join(""));
@@ -367,8 +367,8 @@ async function assertCompletedTaskHidden(page, date) {
     await selectSavedDate(page, date);
 }
 
-async function assertCompletedRows(page, epoch, expected, offline = true, expectedRatio) {
-    const date = jst(epoch - 6 * hour).slice(0, 10);
+async function assertCompletedRows(page, epoch, expected, offline = true, expectedRatio, startOfDayMinutes = 360) {
+    const date = jst(epoch - startOfDayMinutes * minute).slice(0, 10);
     if (!offline) {
         await until("online list ready", () => page.evaluate(`!document.querySelector('.offline-shell, main[inert]') &&
             Boolean(document.querySelector('.list-screen .date-pill[title]:not(:disabled)'))`));
@@ -948,18 +948,19 @@ test("discarded measurement persists through offline restart and sync replay", {
     }
 });
 
-test("two splits in the same minute remain distinct across the logical day boundary", {
+for (const [startOfDayTime, startOfDayMinutes, endOfDayOffsetMinutes] of [["06:00", 360, 360], ["01:30", 90, 0]]) {
+test(`two splits in the same minute remain distinct across the ${startOfDayTime} logical day boundary`, {
     skip: !(chrome && serverBinary && cliBinary), timeout: 120_000,
 }, async () => {
     const work = await mkdtemp(join(tmpdir(), "schronu-offline-completion-days-"));
     const profile = join(work, "profile");
     let server;
     try {
-        server = await isolatedServer(work);
+        server = await isolatedServer(work, 0, 3600, taskName, { startOfDayTime, endOfDayOffsetMinutes });
         await server.start();
         const date = jst(Date.now() - 24 * hour).slice(0, 10).replaceAll("/", "-");
-        const boundary = Date.parse(date + "T06:00:00+09:00");
-        const name = taskName + "-" + date.replaceAll("-", "") + "-0559";
+        const boundary = Date.parse(date + "T" + startOfDayTime + ":00+09:00");
+        const name = taskName + "-" + date.replaceAll("-", "") + "-" + jst(boundary - 40_000).slice(11, 16).replace(":", "");
         const splitRows = [[name, "00:00:03"], [name, "00:00:02"]];
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
             await page.click("一覧");
@@ -980,25 +981,26 @@ test("two splits in the same minute remain distinct across the logical day bound
                 await savedSchedule(page);
             }
             await page.clock(boundary + 10 * 24 * hour);
-            await assertCompletedRows(page, boundary - 1000, splitRows);
-            await assertCompletedRows(page, boundary, [[taskName, "00:00:10"]]);
+            await assertCompletedRows(page, boundary - 1000, splitRows, true, undefined, startOfDayMinutes);
+            await assertCompletedRows(page, boundary, [[taskName, "00:00:10"]], true, undefined, startOfDayMinutes);
         });
         await withBrowser(profile, server.url, "Asia/Tokyo", async page => {
             await savedSchedule(page);
-            await assertCompletedRows(page, boundary - 1000, splitRows);
+            await assertCompletedRows(page, boundary - 1000, splitRows, true, undefined, startOfDayMinutes);
             await page.click("セッション");
             await server.start();
             await page.setOffline(false);
             await page.sync();
             await page.show("同期しました");
             await page.click("一覧");
-            await assertCompletedRows(page, boundary - 1000, splitRows, false);
-            await assertCompletedRows(page, boundary, [[taskName, "00:00:10"]], false);
+            await assertCompletedRows(page, boundary - 1000, splitRows, false, undefined, startOfDayMinutes);
+            await assertCompletedRows(page, boundary, [[taskName, "00:00:10"]], false, undefined, startOfDayMinutes);
         }, { offlineAtStartup: true });
     } finally {
         try { await server?.stop(); } finally { await rm(work, { recursive: true, force: true, maxRetries: 3 }); }
     }
 });
+}
 
 test("saved recurrence skips live in the list settings menu", {
     skip: !(chrome && serverBinary && cliBinary), timeout: 60_000,

@@ -39,8 +39,14 @@ pub struct DeferPlanDto {
     pub repetition_interval_days: Option<i64>,
 }
 
+fn default_start_of_day_minutes() -> u16 {
+    360
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ServerSnapshot {
+    #[serde(default = "default_start_of_day_minutes")]
+    pub start_of_day_minutes: u16,
     pub observed_at_epoch_ms: i64,
     pub logical_date: String,
     pub buffer_seconds: i64,

@@ -149,6 +149,7 @@ fn reload_and_list_refresh_keep_pre_boundary_work_excluded() {
     assert_eq!(state.display_buffer_seconds(), Some(-540));
     let (request_id, _) = list_effect(state.request_list("2026-12-31"));
     let refreshed = ServerSnapshot {
+        start_of_day_minutes: 360,
         observed_at_epoch_ms: now + 840_000,
         logical_date: "2026-12-31".to_owned(),
         buffer_seconds: 60 - 840,
@@ -325,4 +326,31 @@ fn future_completion_conflict_freezes_fractional_click_without_second_jitter() {
             assert_eq!(state.display_buffer_seconds(), expected);
         }
     }
+}
+
+#[test]
+fn configured_minute_boundary_keeps_card_label_and_buffer_credit_in_sync() {
+    let storage = FakeStorage::default();
+    let now = japan_epoch("2026-12-31T01:20:00");
+    let boundary = japan_epoch("2026-12-31T01:30:00");
+    let mut state = planned_session(&storage, now, Some(boundary + 600_000), None);
+    let id = bootstrap_effect(state.request_bootstrap());
+    let mut configured = snapshot("2026-12-30", now);
+    configured.start_of_day_minutes = 90;
+    state.apply_bootstrap_result(id, Ok(configured));
+    assert_eq!(
+        project_session_cards(&state, JST_OFFSET_MINUTES)[0]
+            .future_pending_date_label
+            .as_deref(),
+        Some("2026/12/31 開始可能")
+    );
+    state.tick(boundary - 1);
+    assert_eq!(state.display_buffer_seconds(), Some(60 - 599));
+    state.tick(boundary);
+    assert_eq!(
+        project_session_cards(&state, JST_OFFSET_MINUTES)[0].future_pending_date_label,
+        None
+    );
+    state.tick(boundary + 300_000);
+    assert_eq!(state.display_buffer_seconds(), Some(60 - 600));
 }

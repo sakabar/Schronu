@@ -1,4 +1,5 @@
-use crate::application::daily_capacity::{try_logical_date, try_logical_date_start};
+use crate::application::daily_capacity::LogicalDateTimePolicyExt;
+
 use crate::application::task_use_case::ApplicationError;
 use chrono::{DateTime, Local, NaiveDate};
 
@@ -17,7 +18,24 @@ pub(super) fn misses_deadline(
     deadline_time_opt.is_some_and(|deadline| *deadline < scheduled_end)
 }
 
+#[cfg(test)]
 pub(super) fn classify_deadline_display(
+    deadline_time_opt: Option<&DateTime<Local>>,
+    scheduled_end: DateTime<Local>,
+    scheduled_logical_date: NaiveDate,
+) -> Result<DeadlineDisplayStatus, ApplicationError> {
+    classify_deadline_display_with_policy(
+        crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        ),
+        deadline_time_opt,
+        scheduled_end,
+        scheduled_logical_date,
+    )
+}
+
+pub(super) fn classify_deadline_display_with_policy(
+    policy: crate::entity::datetime::LogicalDateTimePolicy,
     deadline_time_opt: Option<&DateTime<Local>>,
     scheduled_end: DateTime<Local>,
     scheduled_logical_date: NaiveDate,
@@ -35,7 +53,7 @@ pub(super) fn classify_deadline_display(
             .ok_or(ApplicationError::LogicalDateStartOutOfRange {
                 date: scheduled_logical_date,
             })?;
-    let next_logical_date_start = try_logical_date_start(next_logical_date)?;
+    let next_logical_date_start = policy.try_logical_date_start(next_logical_date)?;
     if *deadline < next_logical_date_start {
         Ok(DeadlineDisplayStatus::DueWithinLogicalDate)
     } else {
@@ -43,7 +61,24 @@ pub(super) fn classify_deadline_display(
     }
 }
 
+#[cfg(test)]
 pub(super) fn format_deadline_remaining_time(
+    deadline_time_opt: Option<&DateTime<Local>>,
+    end_datetime: DateTime<Local>,
+    last_synced_time: DateTime<Local>,
+) -> Result<String, ApplicationError> {
+    format_deadline_remaining_time_with_policy(
+        crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        ),
+        deadline_time_opt,
+        end_datetime,
+        last_synced_time,
+    )
+}
+
+pub(super) fn format_deadline_remaining_time_with_policy(
+    policy: crate::entity::datetime::LogicalDateTimePolicy,
     deadline_time_opt: Option<&DateTime<Local>>,
     end_datetime: DateTime<Local>,
     last_synced_time: DateTime<Local>,
@@ -62,8 +97,8 @@ pub(super) fn format_deadline_remaining_time(
         ));
     }
 
-    let deadline_logical_date = try_logical_date(*deadline_time)?;
-    let end_logical_date = try_logical_date(end_datetime)?;
+    let deadline_logical_date = policy.try_logical_date(*deadline_time)?;
+    let end_logical_date = policy.try_logical_date(end_datetime)?;
     let logical_date_difference = (deadline_logical_date - end_logical_date).num_days();
 
     if logical_date_difference > 0 {

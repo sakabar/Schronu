@@ -1,5 +1,6 @@
 use super::error::InvalidParams;
-use crate::application::daily_capacity::{try_logical_date_start, try_next_logical_date_start};
+use crate::application::daily_capacity::LogicalDateTimePolicyExt;
+
 use crate::application::task_use_case::{
     ApplicationError, BreakdownTaskInput as ApplicationBreakdownTaskInput,
     CompleteTaskInput as ApplicationCompleteTaskInput,
@@ -1161,38 +1162,55 @@ fn categories_schema(generator: &mut SchemaGenerator) -> Schema {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct GetScheduleInput {
-    /// The logical date at the inclusive start of the range, in YYYY-MM-DD format without a time or time zone. Its boundary is 06:00 local time. With no until, selects this one logical day; with no from or until, the range starts now.
+    /// The logical date at the inclusive start of the range, in YYYY-MM-DD format without a time or time zone. Its boundary is the configured start_of_day_time in server-local time (06:00 by default). With no until, selects this one logical day; with no from or until, the range starts now.
     #[serde(default)]
     pub(super) from: OptionalValue<IsoDate>,
-    /// The logical date at the exclusive end of the range, in YYYY-MM-DD format without a time or time zone. Its boundary is 06:00 local time. With no from, the range starts now; with neither bound, it ends at the next 06:00 boundary.
+    /// The logical date at the exclusive end of the range, in YYYY-MM-DD format without a time or time zone. Its boundary is the configured start_of_day_time in server-local time (06:00 by default). With no from, the range starts now; with neither bound, it ends at the next configured day-start boundary.
     #[serde(default)]
     pub(super) until: OptionalValue<IsoDate>,
 }
 
 impl GetScheduleInput {
+    #[cfg(test)]
     pub(super) fn into_period(
         self,
         now: DateTime<Local>,
     ) -> Result<(DateTime<Local>, DateTime<Local>), ToolInputError> {
+        self.into_period_with_policy(
+            now,
+            crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            ),
+        )
+    }
+    pub(super) fn into_period_with_policy(
+        self,
+        now: DateTime<Local>,
+        policy: crate::entity::datetime::LogicalDateTimePolicy,
+    ) -> Result<(DateTime<Local>, DateTime<Local>), ToolInputError> {
         let from = match self.from {
             OptionalValue::Missing => None,
-            OptionalValue::Value(date) => Some(schedule_day_start(date, "from")?),
+            OptionalValue::Value(date) => Some(schedule_day_start(policy, date, "from")?),
         };
         let until = match self.until {
             OptionalValue::Missing => None,
-            OptionalValue::Value(date) => Some(schedule_day_start(date, "until")?),
+            OptionalValue::Value(date) => Some(schedule_day_start(policy, date, "until")?),
         };
 
         let (from, until) = match (from, until) {
             (Some(from), Some(until)) => (from, until),
             (Some(from), None) => (
                 from,
-                try_next_logical_date_start(from).map_err(ToolInputError::Application)?,
+                policy
+                    .try_next_logical_date_start(from)
+                    .map_err(ToolInputError::Application)?,
             ),
             (None, Some(until)) => (now, until),
             (None, None) => (
                 now,
-                try_next_logical_date_start(now).map_err(ToolInputError::Application)?,
+                policy
+                    .try_next_logical_date_start(now)
+                    .map_err(ToolInputError::Application)?,
             ),
         };
         if from >= until {
@@ -1207,10 +1225,13 @@ impl GetScheduleInput {
 }
 
 fn schedule_day_start(
+    policy: crate::entity::datetime::LogicalDateTimePolicy,
     date: IsoDate,
     _field: &'static str,
 ) -> Result<DateTime<Local>, ToolInputError> {
-    try_logical_date_start(date.0).map_err(ToolInputError::Application)
+    policy
+        .try_logical_date_start(date.0)
+        .map_err(ToolInputError::Application)
 }
 
 pub(super) fn generated_input_schema<T: JsonSchema>() -> Value {

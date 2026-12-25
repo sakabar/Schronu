@@ -468,6 +468,7 @@ fn restored_sessionの未送信進捗は見積到達時刻で打ち切る() {
     state.apply_bootstrap_result(
         bootstrap_id,
         Ok(schronu_web::ServerSnapshot {
+            start_of_day_minutes: 360,
             observed_at_epoch_ms: 20_000,
             logical_date: "2026-09-05".to_owned(),
             buffer_seconds: 40,
@@ -483,6 +484,7 @@ fn restored_sessionの未送信進捗は見積到達時刻で打ち切る() {
         &request.logical_date,
         Ok(WebSuccess {
             snapshot: schronu_web::ServerSnapshot {
+                start_of_day_minutes: 360,
                 observed_at_epoch_ms: 40_000,
                 logical_date: "2026-09-05".to_owned(),
                 buffer_seconds: 20,
@@ -533,6 +535,7 @@ fn restored_sessionの未送信進捗を個別にserver_bufferへ加算する() 
     state.apply_bootstrap_result(
         bootstrap_id,
         Ok(schronu_web::ServerSnapshot {
+            start_of_day_minutes: 360,
             observed_at_epoch_ms: 1_030_000,
             logical_date: "2026-09-05".to_owned(),
             buffer_seconds: 30,
@@ -553,6 +556,7 @@ fn restored_sessionの未送信進捗を個別にserver_bufferへ加算する() 
         &request.logical_date,
         Ok(WebSuccess {
             snapshot: schronu_web::ServerSnapshot {
+                start_of_day_minutes: 360,
                 observed_at_epoch_ms: 1_050_000,
                 logical_date: "2026-09-05".to_owned(),
                 buffer_seconds: 10,
@@ -588,6 +592,7 @@ fn restored_sessionの未送信進捗は終了click時刻で打ち切る() {
     state.apply_bootstrap_result(
         bootstrap_id,
         Ok(schronu_web::ServerSnapshot {
+            start_of_day_minutes: 360,
             observed_at_epoch_ms: 1_020_000,
             logical_date: "2026-09-05".to_owned(),
             buffer_seconds: 40,
@@ -603,6 +608,7 @@ fn restored_sessionの未送信進捗は終了click時刻で打ち切る() {
         &request.logical_date,
         Ok(WebSuccess {
             snapshot: schronu_web::ServerSnapshot {
+                start_of_day_minutes: 360,
                 observed_at_epoch_ms: 1_050_000,
                 logical_date: "2026-09-05".to_owned(),
                 buffer_seconds: 10,
@@ -786,6 +792,7 @@ fn active_session中の新snapshotへ未送信進捗を加算する() {
         &request.logical_date,
         Ok(WebSuccess {
             snapshot: schronu_web::ServerSnapshot {
+                start_of_day_minutes: 360,
                 observed_at_epoch_ms: 1_030_000,
                 logical_date: "2026-09-05".to_owned(),
                 buffer_seconds: 30,
@@ -819,6 +826,7 @@ fn active_session中の一覧再取得は未送信進捗を新snapshotへ加算�
             &request.logical_date,
             Ok(WebSuccess {
                 snapshot: schronu_web::ServerSnapshot {
+                    start_of_day_minutes: 360,
                     observed_at_epoch_ms,
                     logical_date: "2026-09-05".to_owned(),
                     buffer_seconds,
@@ -839,6 +847,7 @@ fn 負のbufferも一覧再取得ごとに未送信進捗を加算する() {
     state.apply_bootstrap_result(
         bootstrap_id,
         Ok(schronu_web::ServerSnapshot {
+            start_of_day_minutes: 360,
             observed_at_epoch_ms: 1_000_000,
             logical_date: "2026-09-05".to_owned(),
             buffer_seconds: -30,
@@ -854,6 +863,7 @@ fn 負のbufferも一覧再取得ごとに未送信進捗を加算する() {
             &request.logical_date,
             Ok(WebSuccess {
                 snapshot: schronu_web::ServerSnapshot {
+                    start_of_day_minutes: 360,
                     observed_at_epoch_ms,
                     logical_date: "2026-09-05".to_owned(),
                     buffer_seconds,
@@ -874,6 +884,7 @@ fn zero_bufferも一覧再取得後に符号を変えない() {
     state.apply_bootstrap_result(
         bootstrap_id,
         Ok(schronu_web::ServerSnapshot {
+            start_of_day_minutes: 360,
             observed_at_epoch_ms: 1_000_000,
             logical_date: "2026-09-05".to_owned(),
             buffer_seconds: 10,
@@ -889,6 +900,7 @@ fn zero_bufferも一覧再取得後に符号を変えない() {
         &request.logical_date,
         Ok(WebSuccess {
             snapshot: schronu_web::ServerSnapshot {
+                start_of_day_minutes: 360,
                 observed_at_epoch_ms: 1_030_000,
                 logical_date: "2026-09-05".to_owned(),
                 buffer_seconds: -20,
@@ -916,6 +928,7 @@ fn active_session中にbusy_timeを跨いだsnapshotもserver基準へ未送信�
         &request.logical_date,
         Ok(WebSuccess {
             snapshot: schronu_web::ServerSnapshot {
+                start_of_day_minutes: 360,
                 observed_at_epoch_ms: 1_030_000,
                 logical_date: "2026-09-05".to_owned(),
                 buffer_seconds: 50,
@@ -946,6 +959,7 @@ fn 複数session中の記録snapshotへ残存sessionの未送信進捗を足す(
         request_id,
         Ok(WebSuccess {
             snapshot: schronu_web::ServerSnapshot {
+                start_of_day_minutes: 360,
                 observed_at_epoch_ms: 1_030_000,
                 logical_date: "2026-09-05".to_owned(),
                 buffer_seconds: 40,
@@ -975,6 +989,7 @@ fn logical_date変更snapshotへも未送信進捗を足す() {
     state.apply_bootstrap_result(
         bootstrap_id,
         Ok(schronu_web::ServerSnapshot {
+            start_of_day_minutes: 360,
             observed_at_epoch_ms: boundary - 10_000,
             logical_date: "2026-09-05".to_owned(),
             buffer_seconds: 60,
@@ -990,6 +1005,7 @@ fn logical_date変更snapshotへも未送信進捗を足す() {
         &request.logical_date,
         Ok(WebSuccess {
             snapshot: schronu_web::ServerSnapshot {
+                start_of_day_minutes: 360,
                 observed_at_epoch_ms: boundary + 10_000,
                 logical_date: "2026-09-06".to_owned(),
                 buffer_seconds: 50,

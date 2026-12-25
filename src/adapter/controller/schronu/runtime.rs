@@ -32,9 +32,12 @@ use crate::adapter::gateway::schronu_config::{load_schronu_config, SchronuConfig
 use crate::adapter::gateway::storage_lock::{LockMode, StorageLock, StorageLockError};
 use crate::adapter::gateway::storage_snapshot::SnapshotError;
 use crate::adapter::gateway::task_repository::TaskRepository;
-use crate::application::daily_capacity::try_next_logical_date_start;
 #[cfg(test)]
-use crate::application::daily_capacity::{calculate_daily_band_durations, try_logical_date_start};
+use crate::application::daily_capacity::{try_logical_date_start, try_next_logical_date_start};
+
+#[cfg(test)]
+use crate::application::daily_capacity::calculate_daily_band_durations;
+use crate::application::daily_capacity::LogicalDateTimePolicyExt;
 use crate::application::interface::{BusyTimeSlotLoadError, FreeTimeManagerTrait};
 use crate::application::interface::{TaskRepositoryError, TaskRepositoryTrait};
 use crate::application::obsidian_search::make_obsidian_root_task_search_url_with_vault;
@@ -414,6 +417,7 @@ pub(super) fn select_focus_task_id(
     task_repository: &mut dyn TaskRepositoryTrait,
     focus_selection_mode: &FocusSelectionMode,
 ) -> Result<Option<Uuid>, ApplicationError> {
+    let policy = task_repository.logical_date_time_policy();
     match focus_selection_mode {
         FocusSelectionMode::HighestPriority {
             tucked_task_ids, ..
@@ -424,7 +428,7 @@ pub(super) fn select_focus_task_id(
             ..
         } => {
             let now = task_repository.get_last_synced_time();
-            let first_logical_date_start = try_next_logical_date_start(now)?;
+            let first_logical_date_start = policy.try_next_logical_date_start(now)?;
             let threshold_out_of_range = || ApplicationError::LogicalDateOutOfRange {
                 operation: "defer_candidate_threshold",
                 datetime: now,
@@ -996,6 +1000,8 @@ pub(super) fn application() {
             .expect("storage path was validated"),
     );
     let mut free_time_manager = FreeTimeManager::new();
+    task_repository.set_logical_date_time_policy(active_config().logical_date_time_policy());
+    free_time_manager.set_logical_date_time_policy(active_config().logical_date_time_policy());
 
     // controllerで実体を見るのを避けるために、1つ関数を切る
     let result = match command_tokens_opt {

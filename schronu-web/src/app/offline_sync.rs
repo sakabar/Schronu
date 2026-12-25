@@ -333,6 +333,7 @@ mod tests {
             rho_days: BTreeMap::new(),
             buffer_work_seconds_by_task: BTreeMap::new(),
             snapshot: ServerSnapshot {
+                start_of_day_minutes: 360,
                 observed_at_epoch_ms: 0,
                 logical_date: "2026-01-01".into(),
                 buffer_seconds: 0,

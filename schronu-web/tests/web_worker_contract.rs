@@ -480,6 +480,7 @@ impl WebOperations for RecordingOperations {
 
 fn snapshot(observed_at_epoch_ms: i64) -> ServerSnapshot {
     ServerSnapshot {
+        start_of_day_minutes: 360,
         observed_at_epoch_ms,
         logical_date: "2026-09-05".to_owned(),
         buffer_seconds: 60,

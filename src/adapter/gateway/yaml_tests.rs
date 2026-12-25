@@ -1728,3 +1728,25 @@ fn repetition_skips_canonicalize_dates_and_omit_empty_settings() {
     assert!(encoded["skipped_occurrence_deadlines"].is_badvalue());
     assert!(encoded["skip_next_occurrence"].is_badvalue());
 }
+
+#[test]
+fn 繰返発生基準は旧欠落を06時に復元し明示分精度を往復する() {
+    let old = YamlLoader::load_from_str("name: recurrence basis contract\nrepetition_interval_days: 7\n").unwrap();
+    let task=yaml_to_task(&old[0],yaml_test_now()).unwrap();
+    assert_eq!(task.get_repetition_day_start_time_opt().unwrap(),Some(NaiveTime::from_hms_opt(6,0,0).unwrap()));
+    assert_eq!(task.get_repetition_deadline_time_opt().unwrap(),Some(NaiveTime::from_hms_opt(5,59,59).unwrap()));
+    task.set_repetition_day_start_time_opt(Some(NaiveTime::from_hms_opt(1,30,0).unwrap())).unwrap();
+    let serialized=task_snapshot_to_yaml(&task.snapshot().unwrap());
+    let restored=yaml_to_task(&serialized,yaml_test_now()).unwrap();
+    assert_eq!(restored.get_repetition_day_start_time_opt().unwrap(),Some(NaiveTime::from_hms_opt(1,30,0).unwrap()));
+    assert_eq!(restored.get_repetition_deadline_time_opt().unwrap(),Some(NaiveTime::from_hms_opt(5,59,59).unwrap()));
+}
+
+#[test]
+fn 繰返発生基準は非繰返と秒精度と不正値を理由付きで拒否する() {
+    for suffix in ["repetition_day_start_time: '01:30:00'\n", "repetition_interval_days: 7\nrepetition_day_start_time: '01:30:20'\n", "repetition_interval_days: 7\nrepetition_day_start_time: null\n", "repetition_interval_days: 7\nrepetition_day_start_time: '24:00:00'\n"] {
+        let yaml=YamlLoader::load_from_str(&format!("name: invalid basis contract\n{suffix}")).unwrap();
+        let error=yaml_to_task(&yaml[0],yaml_test_now()).unwrap_err();
+        assert!(error.to_string().contains("repetition_day_start_time"),"{error}");
+    }
+}

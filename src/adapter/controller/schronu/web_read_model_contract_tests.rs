@@ -142,6 +142,9 @@ fn projected_occurrenceはread_onlyの一覧rowを構築する() {
     task.set_fixed_start(true).unwrap();
     let repository = TestTaskRepository::new(vec![task.clone()], start);
     let schedule = [ScheduledTaskView {
+        logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        ),
         occurrence: ScheduleOccurrenceKey::Projected {
             source_task_id,
             deadline: start + Duration::days(3),
@@ -194,6 +197,9 @@ fn listは指定logical_dateだけを開始時刻のstable昇順でsegment単位
     let second = get_task(&repository, second_id).unwrap().unwrap();
     let schedule = vec![
         ScheduledTaskView {
+            logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            ),
             occurrence: ScheduleOccurrenceKey::Actual { task_id: first_id },
             task: first.clone().into(),
             first_available_time: day_start - Duration::minutes(1),
@@ -204,6 +210,9 @@ fn listは指定logical_dateだけを開始時刻のstable昇順でsegment単位
             rank: 0,
         },
         ScheduledTaskView {
+            logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            ),
             occurrence: ScheduleOccurrenceKey::Actual { task_id: first_id },
             task: first.clone().into(),
             first_available_time: day_start,
@@ -214,6 +223,9 @@ fn listは指定logical_dateだけを開始時刻のstable昇順でsegment単位
             rank: 0,
         },
         ScheduledTaskView {
+            logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            ),
             occurrence: ScheduleOccurrenceKey::Actual { task_id: second_id },
             task: second.into(),
             first_available_time: day_start,
@@ -224,6 +236,9 @@ fn listは指定logical_dateだけを開始時刻のstable昇順でsegment単位
             rank: 0,
         },
         ScheduledTaskView {
+            logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            ),
             occurrence: ScheduleOccurrenceKey::Actual { task_id: first_id },
             task: first.clone().into(),
             first_available_time: day_start,
@@ -234,6 +249,9 @@ fn listは指定logical_dateだけを開始時刻のstable昇順でsegment単位
             rank: 0,
         },
         ScheduledTaskView {
+            logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            ),
             occurrence: ScheduleOccurrenceKey::Actual { task_id: first_id },
             task: first.into(),
             first_available_time: day_start,
@@ -316,6 +334,9 @@ fn listのdtoはtask値とdeadlineとleaf判定を情報を落とさず返す() 
     let rows = scheduled_task_rows(
         &repository,
         &[ScheduledTaskView {
+            logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            ),
             occurrence: ScheduleOccurrenceKey::Actual { task_id },
             task: task.into(),
             first_available_time: start,
@@ -404,6 +425,9 @@ fn listのdtoは予定終了が締切を過ぎる場合だけmisses_deadlineに�
     let schedule = handles
         .iter()
         .map(|handle| ScheduledTaskView {
+            logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            ),
             occurrence: ScheduleOccurrenceKey::Actual {
                 task_id: handle.get_id().unwrap(),
             },
@@ -451,6 +475,9 @@ fn listは固定・祖先から継承した繰返・単発を分類する() {
         .into_iter()
         .enumerate()
         .map(|(index, id)| ScheduledTaskView {
+            logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            ),
             occurrence: ScheduleOccurrenceKey::Actual { task_id: id },
             task: get_task(&repository, id).unwrap().unwrap().into(),
             first_available_time: start,
@@ -499,6 +526,9 @@ fn listは締切なし・超過・当日・将来をlogical_date境界で分類�
     let schedule = handles
         .iter()
         .map(|handle| ScheduledTaskView {
+            logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            ),
             occurrence: ScheduleOccurrenceKey::Actual {
                 task_id: handle.get_id().unwrap(),
             },
@@ -549,6 +579,9 @@ fn listのleaf判定はtask_treeの子ではなくschedule_rank_0だけを採用
         &repository,
         &[
             ScheduledTaskView {
+                logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+                    crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+                ),
                 occurrence: ScheduleOccurrenceKey::Actual {
                     task_id: rank_zero_id,
                 },
@@ -561,6 +594,9 @@ fn listのleaf判定はtask_treeの子ではなくschedule_rank_0だけを採用
                 rank: 0,
             },
             ScheduledTaskView {
+                logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+                    crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+                ),
                 occurrence: ScheduleOccurrenceKey::Actual {
                     task_id: rank_one_id,
                 },
@@ -596,6 +632,9 @@ fn 負荷は空日で累積を進めず前倒し可能量へtask見積値を使�
     let adjustable_view = get_task(&repository, adjustable_id).unwrap().unwrap();
     let schedule = vec![
         ScheduledTaskView {
+            logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            ),
             occurrence: ScheduleOccurrenceKey::Actual { task_id: first_id },
             task: first_view.into(),
             first_available_time: operation_now,
@@ -606,6 +645,9 @@ fn 負荷は空日で累積を進めず前倒し可能量へtask見積値を使�
             rank: 0,
         },
         ScheduledTaskView {
+            logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            ),
             occurrence: ScheduleOccurrenceKey::Actual {
                 task_id: adjustable_id,
             },
@@ -649,6 +691,9 @@ fn 負荷は遅延したprojected回の見積をoccurrence単位で前倒し可�
     let delayed_start = operation_now + Duration::days(2);
     let schedule = vec![
         ScheduledTaskView {
+            logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            ),
             occurrence: ScheduleOccurrenceKey::Actual { task_id: first_id },
             task: first_view.into(),
             first_available_time: operation_now,
@@ -659,6 +704,9 @@ fn 負荷は遅延したprojected回の見積をoccurrence単位で前倒し可�
             rank: 0,
         },
         ScheduledTaskView {
+            logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            ),
             occurrence,
             task: projected_view.clone().into(),
             first_available_time: operation_now,
@@ -669,6 +717,9 @@ fn 負荷は遅延したprojected回の見積をoccurrence単位で前倒し可�
             rank: 0,
         },
         ScheduledTaskView {
+            logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            ),
             occurrence,
             task: projected_view.into(),
             first_available_time: operation_now,
@@ -752,6 +803,9 @@ fn 負荷は祖先から継承した繰返を単発から分離する() {
     let repository = TestTaskRepository::new(vec![parent], operation_now);
     let child_view = get_task(&repository, child_id).unwrap().unwrap();
     let schedule = [ScheduledTaskView {
+        logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        ),
         occurrence: ScheduleOccurrenceKey::Actual { task_id: child_id },
         task: child_view.into(),
         first_available_time: operation_now,
@@ -827,6 +881,9 @@ fn 一覧の前倒し日数は保留解除と予測回の論理日差を使う()
         payload.start_time = now + Duration::days(start_offset);
         payload.is_on_other_side = other_side;
         let segment = ScheduledTaskView {
+            logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            ),
             occurrence: if projected {
                 ScheduleOccurrenceKey::Projected {
                     source_task_id: task_id,
@@ -864,6 +921,9 @@ fn 一覧の前倒し日数は午前6時を日付境界にする() {
     let repository = TestTaskRepository::new(vec![task], now);
     for (minute, expected) in [(59, 0), (60, 1)] {
         let segment = ScheduledTaskView {
+            logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            ),
             occurrence: ScheduleOccurrenceKey::Actual { task_id },
             task: get_task(&repository, task_id).unwrap().unwrap().into(),
             first_available_time: now + Duration::hours(22) + Duration::minutes(minute),

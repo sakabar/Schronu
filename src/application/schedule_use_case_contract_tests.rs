@@ -62,6 +62,9 @@ fn 数値選定は分割片ではなくtask全体の残作業を比較し同値�
         .unwrap()
         .unwrap();
     let segment = |seconds| ScheduledTaskView {
+        logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        ),
         occurrence: ScheduleOccurrenceKey::Actual { task_id: view.id },
         task: view.clone().into(),
         first_available_time: now,
@@ -105,6 +108,9 @@ fn 数値選定は未来開始と翌日境界と相手待ちと親と予測を�
         .unwrap()
         .unwrap();
     let base = ScheduledTaskView {
+        logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        ),
         occurrence: ScheduleOccurrenceKey::Actual { task_id: view.id },
         task: view.into(),
         first_available_time: now,
@@ -189,6 +195,9 @@ fn scheduled_segment_metadataは06時境界と入力順とrankに対応する() 
         .unwrap()
         .unwrap();
     let segment = |scheduled_start, rank| ScheduledTaskView {
+        logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        ),
         occurrence: ScheduleOccurrenceKey::Actual { task_id: task.id },
         task: task.clone().into(),
         first_available_time: scheduled_start,

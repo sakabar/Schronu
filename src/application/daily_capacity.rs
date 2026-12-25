@@ -165,7 +165,8 @@ pub fn calculate_free_time_minutes_for_logical_date_with_end_of_day_offset_minut
     free_time_manager: &mut dyn FreeTimeManagerTrait,
     end_of_day_offset_minutes: i64,
 ) -> Result<i64, ApplicationError> {
-    let current_logical_date = try_logical_date(last_synced_time)?;
+    let policy = free_time_manager.logical_date_time_policy();
+    let current_logical_date = policy.try_logical_date(last_synced_time)?;
     if *date != current_logical_date {
         return calculate_full_day_free_time_minutes_for_logical_date_with_end_of_day_offset_minutes(
             date,
@@ -174,7 +175,7 @@ pub fn calculate_free_time_minutes_for_logical_date_with_end_of_day_offset_minut
         );
     }
 
-    let eod = try_logical_date_end(*date, end_of_day_offset_minutes)?;
+    let eod = policy.try_logical_date_end(*date, end_of_day_offset_minutes)?;
     if last_synced_time < eod {
         Ok(free_time_manager.get_free_minutes(&last_synced_time, &eod))
     } else {
@@ -198,77 +199,141 @@ pub fn calculate_full_day_free_time_minutes_for_logical_date_with_end_of_day_off
     free_time_manager: &mut dyn FreeTimeManagerTrait,
     end_of_day_offset_minutes: i64,
 ) -> Result<i64, ApplicationError> {
-    let start = try_logical_date_start(*date)?;
-    let end = try_logical_date_end(*date, end_of_day_offset_minutes)?;
+    let policy = free_time_manager.logical_date_time_policy();
+    let start = policy.try_logical_date_start(*date)?;
+    let end = policy.try_logical_date_end(*date, end_of_day_offset_minutes)?;
     Ok(free_time_manager.get_free_minutes(&start, &end))
 }
 
 pub fn try_logical_date(datetime: DateTime<Local>) -> Result<NaiveDate, ApplicationError> {
-    LogicalDateTimePolicy::new(END_OF_DAY_OFFSET_MINUTES)
-        .logical_date(datetime)
-        .ok_or(ApplicationError::LogicalDateOutOfRange {
-            operation: "logical_date",
-            datetime,
-        })
+    LogicalDateTimePolicy::new(END_OF_DAY_OFFSET_MINUTES).try_logical_date(datetime)
 }
 
 pub fn try_local_date_and_time(
     date: NaiveDate,
     time: NaiveTime,
 ) -> Result<DateTime<Local>, ApplicationError> {
-    let local_datetime = date.and_time(time);
-    resolve_local_datetime(local_datetime, Local.from_local_datetime(&local_datetime))
-}
-
-pub(crate) fn try_logical_date_and_time(
-    date: NaiveDate,
-    time: NaiveTime,
-    operation: &'static str,
-    reference: DateTime<Local>,
-) -> Result<DateTime<Local>, ApplicationError> {
-    let local_datetime = LogicalDateTimePolicy::new(END_OF_DAY_OFFSET_MINUTES)
-        .logical_date_and_time_naive(date, time)
-        .ok_or(ApplicationError::LogicalDateOutOfRange {
-            operation,
-            datetime: reference,
-        })?;
-    resolve_local_datetime(local_datetime, Local.from_local_datetime(&local_datetime))
+    LogicalDateTimePolicy::new(END_OF_DAY_OFFSET_MINUTES).try_local_date_and_time(date, time)
 }
 
 pub fn try_next_logical_date_start(
     datetime: DateTime<Local>,
 ) -> Result<DateTime<Local>, ApplicationError> {
-    let policy = LogicalDateTimePolicy::new(END_OF_DAY_OFFSET_MINUTES);
-    let naive = policy.next_logical_date_start_naive(datetime).ok_or(
-        ApplicationError::LogicalDateOutOfRange {
-            operation: "next_logical_date_start",
-            datetime,
-        },
-    )?;
-    resolve_local_datetime(naive, policy.next_logical_date_start(datetime))
+    LogicalDateTimePolicy::new(END_OF_DAY_OFFSET_MINUTES).try_next_logical_date_start(datetime)
 }
 
 pub fn try_logical_date_start(date: NaiveDate) -> Result<DateTime<Local>, ApplicationError> {
-    let policy = LogicalDateTimePolicy::new(END_OF_DAY_OFFSET_MINUTES);
-    let naive = policy
-        .logical_date_start_naive(date)
-        .ok_or(ApplicationError::LogicalDateStartOutOfRange { date })?;
-    resolve_local_datetime(naive, policy.logical_date_start(date))
+    LogicalDateTimePolicy::new(END_OF_DAY_OFFSET_MINUTES).try_logical_date_start(date)
 }
 
 pub fn try_logical_date_end(
     date: NaiveDate,
     end_of_day_offset_minutes: i64,
 ) -> Result<DateTime<Local>, ApplicationError> {
-    let policy = LogicalDateTimePolicy::new(end_of_day_offset_minutes);
-    let naive =
-        policy
-            .logical_date_end_naive(date)
-            .ok_or(ApplicationError::LogicalDateEndOutOfRange {
+    LogicalDateTimePolicy::new(END_OF_DAY_OFFSET_MINUTES)
+        .try_logical_date_end(date, end_of_day_offset_minutes)
+}
+
+pub trait LogicalDateTimePolicyExt {
+    fn try_logical_date(&self, datetime: DateTime<Local>) -> Result<NaiveDate, ApplicationError>;
+    fn try_local_date_and_time(
+        &self,
+        date: NaiveDate,
+        time: NaiveTime,
+    ) -> Result<DateTime<Local>, ApplicationError>;
+    fn try_logical_date_and_time(
+        &self,
+        date: NaiveDate,
+        time: NaiveTime,
+        operation: &'static str,
+        reference: DateTime<Local>,
+    ) -> Result<DateTime<Local>, ApplicationError>;
+    fn try_next_logical_date_start(
+        &self,
+        datetime: DateTime<Local>,
+    ) -> Result<DateTime<Local>, ApplicationError>;
+    fn try_logical_date_start(&self, date: NaiveDate) -> Result<DateTime<Local>, ApplicationError>;
+    fn try_logical_date_end(
+        &self,
+        date: NaiveDate,
+        end_of_day_offset_minutes: i64,
+    ) -> Result<DateTime<Local>, ApplicationError>;
+}
+
+impl LogicalDateTimePolicyExt for LogicalDateTimePolicy {
+    fn try_logical_date(&self, datetime: DateTime<Local>) -> Result<NaiveDate, ApplicationError> {
+        (*self)
+            .logical_date(datetime)
+            .ok_or(ApplicationError::LogicalDateOutOfRange {
+                operation: "logical_date",
+                datetime,
+            })
+    }
+
+    fn try_local_date_and_time(
+        &self,
+        date: NaiveDate,
+        time: NaiveTime,
+    ) -> Result<DateTime<Local>, ApplicationError> {
+        let local_datetime = date.and_time(time);
+        resolve_local_datetime(local_datetime, Local.from_local_datetime(&local_datetime))
+    }
+
+    fn try_logical_date_and_time(
+        &self,
+        date: NaiveDate,
+        time: NaiveTime,
+        operation: &'static str,
+        reference: DateTime<Local>,
+    ) -> Result<DateTime<Local>, ApplicationError> {
+        let local_datetime = (*self).logical_date_and_time_naive(date, time).ok_or(
+            ApplicationError::LogicalDateOutOfRange {
+                operation,
+                datetime: reference,
+            },
+        )?;
+        resolve_local_datetime(local_datetime, Local.from_local_datetime(&local_datetime))
+    }
+
+    fn try_next_logical_date_start(
+        &self,
+        datetime: DateTime<Local>,
+    ) -> Result<DateTime<Local>, ApplicationError> {
+        let policy = *self;
+        let naive = policy.next_logical_date_start_naive(datetime).ok_or(
+            ApplicationError::LogicalDateOutOfRange {
+                operation: "next_logical_date_start",
+                datetime,
+            },
+        )?;
+        resolve_local_datetime(naive, policy.next_logical_date_start(datetime))
+    }
+
+    fn try_logical_date_start(&self, date: NaiveDate) -> Result<DateTime<Local>, ApplicationError> {
+        let policy = *self;
+        let naive = policy
+            .logical_date_start_naive(date)
+            .ok_or(ApplicationError::LogicalDateStartOutOfRange { date })?;
+        resolve_local_datetime(naive, policy.logical_date_start(date))
+    }
+
+    fn try_logical_date_end(
+        &self,
+        date: NaiveDate,
+        end_of_day_offset_minutes: i64,
+    ) -> Result<DateTime<Local>, ApplicationError> {
+        let policy = LogicalDateTimePolicy::with_start_of_day_time(
+            self.start_of_day_time(),
+            end_of_day_offset_minutes,
+        );
+        let naive = policy.logical_date_end_naive(date).ok_or(
+            ApplicationError::LogicalDateEndOutOfRange {
                 date,
                 end_of_day_offset_minutes,
-            })?;
-    resolve_local_datetime(naive, policy.logical_date_end(date))
+            },
+        )?;
+        resolve_local_datetime(naive, policy.logical_date_end(date))
+    }
 }
 
 pub(crate) fn find_defer_time_on_date(
@@ -277,9 +342,10 @@ pub(crate) fn find_defer_time_on_date(
     free_time_manager: &mut dyn FreeTimeManagerTrait,
     end_of_day_offset_minutes: i64,
 ) -> Result<Option<DateTime<Local>>, ApplicationError> {
-    let day_start = try_logical_date_start(date)?;
-    if date < try_logical_date(now)? {
-        // Past dates skip availability and use the specified date's 06:00:01.
+    let policy = free_time_manager.logical_date_time_policy();
+    let day_start = policy.try_logical_date_start(date)?;
+    if date < policy.try_logical_date(now)? {
+        // Past dates skip availability and use one second after the configured day start.
         return day_start
             .checked_add_signed(Duration::seconds(1))
             .map(Some)
@@ -300,8 +366,9 @@ pub(crate) fn find_first_defer_time(
     free_time_manager: &mut dyn FreeTimeManagerTrait,
     end_of_day_offset_minutes: i64,
 ) -> Result<Option<DateTime<Local>>, ApplicationError> {
+    let policy = free_time_manager.logical_date_time_policy();
     find_first_defer_time_from_date(
-        try_logical_date(start_from)?,
+        policy.try_logical_date(start_from)?,
         start_from,
         free_time_manager,
         end_of_day_offset_minutes,
@@ -314,13 +381,15 @@ pub(crate) fn find_first_defer_time_from_date(
     free_time_manager: &mut dyn FreeTimeManagerTrait,
     end_of_day_offset_minutes: i64,
 ) -> Result<Option<DateTime<Local>>, ApplicationError> {
-    let mut start = try_logical_date_start(first_date)?;
+    let policy = free_time_manager.logical_date_time_policy();
+    let mut start = policy.try_logical_date_start(first_date)?;
     let first_minute = defer_minute_start(start_from, "defer_search_start")?;
 
     for _ in 0..DAYS_PER_WEEK {
-        let next_start = try_next_logical_date_start(start)?;
-        let end =
-            try_logical_date_end(start.date_naive(), end_of_day_offset_minutes)?.min(next_start);
+        let next_start = policy.try_next_logical_date_start(start)?;
+        let end = policy
+            .try_logical_date_end(start.date_naive(), end_of_day_offset_minutes)?
+            .min(next_start);
         if let Some(available_at) =
             free_time_manager.first_free_minute(start.max(first_minute), end)
         {

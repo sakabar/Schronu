@@ -403,10 +403,10 @@ impl ClientState {
             self.read.requested_active_date.take().is_some() || preserve_across_logical_date_change;
         match result {
             Ok(success) => {
-                let same_logical_date =
-                    self.read.snapshot.as_ref().is_some_and(|current| {
-                        current.logical_date == success.snapshot.logical_date
-                    });
+                let same_logical_date = self.read.snapshot.as_ref().is_some_and(|current| {
+                    current.logical_date == success.snapshot.logical_date
+                        && current.start_of_day_minutes == success.snapshot.start_of_day_minutes
+                });
                 let snapshot_result = if preserve_across_logical_date_change {
                     self.apply_snapshot_metadata(success.snapshot)
                 } else {
@@ -468,10 +468,10 @@ impl ClientState {
             self.read.requested_active_date.take().is_some() || preserve_across_logical_date_change;
         match result {
             Ok(success) => {
-                let same_logical_date =
-                    self.read.snapshot.as_ref().is_some_and(|current| {
-                        current.logical_date == success.snapshot.logical_date
-                    });
+                let same_logical_date = self.read.snapshot.as_ref().is_some_and(|current| {
+                    current.logical_date == success.snapshot.logical_date
+                        && current.start_of_day_minutes == success.snapshot.start_of_day_minutes
+                });
                 let snapshot_result = if preserve_across_logical_date_change {
                     self.apply_snapshot_metadata(success.snapshot)
                 } else {
@@ -556,6 +556,9 @@ impl ClientState {
     }
 
     pub(super) fn apply_snapshot_metadata(&mut self, snapshot: ServerSnapshot) -> Option<bool> {
+        if snapshot.start_of_day_minutes >= 1440 {
+            return None;
+        }
         if self
             .read
             .snapshot
@@ -564,11 +567,25 @@ impl ClientState {
         {
             return None;
         }
+        let boundary_changed =
+            self.read.snapshot.as_ref().is_some_and(|current| {
+                current.start_of_day_minutes != snapshot.start_of_day_minutes
+            });
         let changed = self
             .read
             .snapshot
             .as_ref()
-            .is_none_or(|current| current.logical_date != snapshot.logical_date);
+            .is_none_or(|current| current.logical_date != snapshot.logical_date)
+            || boundary_changed;
+        if boundary_changed {
+            self.read.latest_list_request_id = None;
+            self.read.latest_completed_list_request_id = None;
+            self.read.scheduled_rows.clear();
+            self.read.completed_report = None;
+            self.read.has_list = false;
+            self.invalidate_all_tasks();
+            self.invalidate_load_cache();
+        }
         if changed {
             self.read.date_buttons =
                 logical_date_buttons_for_mode(&snapshot.logical_date, self.read.list_mode)

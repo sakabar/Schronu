@@ -372,3 +372,35 @@ fn mutation後は日付別取得の成否にかかわらず選択中allを自動
         }
     }
 }
+
+#[test]
+fn changed_boundary_between_pages_restarts_without_mixing_rows() {
+    let storage = FakeStorage::default();
+    let mut state = load_client_state(&storage, 0).unwrap();
+    let (first_id, first_request) = all_effect(state.select_all_tasks());
+    let (second_id, second_request) = all_effect(state.apply_all_tasks_result(
+        first_id,
+        first_request,
+        Ok(page(vec![all_row(0)], Some("old:1"))),
+    ));
+    let mut changed = page(vec![all_row(1)], None);
+    changed.snapshot.start_of_day_minutes = 60;
+    changed.snapshot.observed_at_epoch_ms = 2;
+    let (restarted_id, restarted) =
+        all_effect(state.apply_all_tasks_result(second_id, second_request, Ok(changed)));
+    assert_eq!(restarted.cursor, None);
+    assert!(state.all_task_rows().is_none());
+    let mut fresh = page(vec![all_row(2)], None);
+    fresh.snapshot.start_of_day_minutes = 60;
+    fresh.snapshot.observed_at_epoch_ms = 3;
+    state.apply_all_tasks_result(restarted_id, restarted, Ok(fresh));
+    assert_eq!(
+        state
+            .all_task_rows()
+            .unwrap()
+            .iter()
+            .map(|row| row.segment_index)
+            .collect::<Vec<_>>(),
+        vec![2]
+    );
+}

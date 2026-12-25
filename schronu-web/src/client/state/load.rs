@@ -69,6 +69,10 @@ impl ClientState {
         self.load.error.as_deref()
     }
 
+    pub(super) fn invalidate_load_cache(&mut self) {
+        self.load = LoadState::new();
+    }
+
     pub(super) fn invalidate_load_requests(&mut self) {
         self.load.latest_request_id = None;
         self.load.loading = false;
@@ -210,6 +214,9 @@ impl ClientState {
         match result {
             Ok(success) => {
                 let observed_at = success.snapshot.observed_at_epoch_ms;
+                let boundary_changed = self.snapshot().is_some_and(|current| {
+                    current.start_of_day_minutes != success.snapshot.start_of_day_minutes
+                });
                 if self.apply_snapshot_metadata(success.snapshot).is_none() {
                     return self.request_rho_history();
                 }
@@ -219,6 +226,12 @@ impl ClientState {
                 self.load.observed_at_epoch_ms = Some(observed_at);
                 self.load.error = None;
                 self.record_server_success(invocation);
+                if boundary_changed {
+                    let effect = self.request_selected_or_current_list();
+                    if effect != ClientEffect::None {
+                        return effect;
+                    }
+                }
             }
             Err(error) => {
                 self.load.error = Some(match &error {

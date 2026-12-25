@@ -1357,6 +1357,7 @@ fn 復元した負荷tabはbootstrap失敗時も負荷を取得する() {
 
 fn load_snapshot(observed_at_epoch_ms: i64) -> ServerSnapshot {
     ServerSnapshot {
+        start_of_day_minutes: 360,
         observed_at_epoch_ms,
         logical_date: "2026-09-27".to_owned(),
         buffer_seconds: 0,
@@ -1444,6 +1445,7 @@ fn 作成formは成功時だけ入力を消して作成tabに留まる() {
         other => panic!("unexpected effect: {other:?}"),
     };
     let initial = ServerSnapshot {
+        start_of_day_minutes: 360,
         observed_at_epoch_ms: 1_000,
         logical_date: "2026-09-05".to_owned(),
         buffer_seconds: 0,
@@ -1482,6 +1484,7 @@ fn 作成formは成功時だけ入力を消して作成tabに留まる() {
             request_id,
             result: Ok(WebSuccess {
                 snapshot: ServerSnapshot {
+                    start_of_day_minutes: 360,
                     observed_at_epoch_ms: 2_000,
                     logical_date: "2026-09-05".to_owned(),
                     buffer_seconds: 0,
@@ -1543,6 +1546,7 @@ fn 製品orchestratorの一覧追加は成功時だけ検索を解除し日付�
         ClientResponse::Bootstrap {
             request_id: bootstrap_request_id,
             result: Ok(ServerSnapshot {
+                start_of_day_minutes: 360,
                 observed_at_epoch_ms: 1_000,
                 logical_date: "2026-09-05".to_owned(),
                 buffer_seconds: 60,
@@ -1566,6 +1570,7 @@ fn 製品orchestratorの一覧追加は成功時だけ検索を解除し日付�
             requested_date: "2026-09-16".to_owned(),
             result: Ok(WebSuccess {
                 snapshot: ServerSnapshot {
+                    start_of_day_minutes: 360,
                     observed_at_epoch_ms: 1_000,
                     logical_date: "2026-09-05".to_owned(),
                     buffer_seconds: 60,
@@ -2244,6 +2249,7 @@ fn repetition_skip_action_uses_mutation_safety_and_refreshes_after_success() {
             &storage,
             request_id + 1,
             Ok(ServerSnapshot {
+                start_of_day_minutes: 360,
                 observed_at_epoch_ms: 1_000,
                 logical_date: "2026-09-05".to_owned(),
                 buffer_seconds: 0
@@ -2255,6 +2261,7 @@ fn repetition_skip_action_uses_mutation_safety_and_refreshes_after_success() {
         &storage,
         request_id,
         Ok(ServerSnapshot {
+            start_of_day_minutes: 360,
             observed_at_epoch_ms: 1_000,
             logical_date: "2026-09-05".to_owned(),
             buffer_seconds: 0,

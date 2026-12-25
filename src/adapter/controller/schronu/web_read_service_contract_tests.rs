@@ -2634,3 +2634,56 @@ fn rho_historyは固定予約の作業量を論理日境界で配賦する() {
         assert_eq!(day.tasks[&id].segments, [0]);
     }
 }
+
+#[test]
+fn 現在の開始設定は17時間容量とsnapshotと過去完了とrhoの再分類に一致する() {
+    let fixture = WebReadServiceFixture::new();
+    fs::write(
+        &fixture.busy_time_slots,
+        weekly_busy_time_slots_yaml(|_| &[("00:00", 60), ("18:00", 359)]),
+    )
+    .unwrap();
+    let now = Local
+        .with_ymd_and_hms(2030, 1, 12, 12, 0, 0)
+        .single()
+        .unwrap();
+    let completed = Local
+        .with_ymd_and_hms(2030, 1, 11, 3, 0, 0)
+        .single()
+        .unwrap();
+    let root = TaskHandle::with_identity("completed boundary contract", Uuid::new_v4(), completed)
+        .unwrap();
+    root.set_actual_work_seconds(120).unwrap();
+    root.set_end_time_opt(Some(completed)).unwrap();
+    root.set_orig_status(Status::Done).unwrap();
+    let mut repository = TaskRepository::new(fixture.storage.to_str().unwrap());
+    repository.sync_clock(now).unwrap();
+    repository.load().unwrap();
+    repository.start_new_project(root).unwrap();
+    repository.save().unwrap();
+    let selected = completed.date_naive();
+    for (hour, offset, expected_rows) in [(6, 30, 0), (1, -360, 1), (6, 30, 0)] {
+        let config = SchronuConfig {
+            start_of_day_time: NaiveTime::from_hms_opt(hour, 0, 0).unwrap(),
+            end_of_day_offset_minutes: offset,
+            ..fixture.config()
+        };
+        let mut service = WebService::new(fixture.storage.clone(), config);
+        let snapshot = service.bootstrap_at(now).unwrap();
+        assert_eq!(snapshot.start_of_day_minutes, hour as u16 * 60);
+        let report = service.list_completed_tasks_at(now, selected).unwrap();
+        assert_eq!(report.data.rows.len(), expected_rows);
+        let history = service.rho_history_at(now, selected).unwrap();
+        assert_eq!(history.completed.len(), expected_rows);
+        let expected_start = Local
+            .with_ymd_and_hms(2030, 1, 11, hour, 0, 0)
+            .single()
+            .unwrap();
+        assert_eq!(history.start, expected_start.timestamp());
+        if hour == 1 {
+            assert_eq!(history.free_minutes.len(), 17 * 60);
+            assert!(history.free_minutes.iter().all(|minute| *minute));
+            assert_eq!(report.data.available_seconds, 17 * 60 * 60);
+        }
+    }
+}

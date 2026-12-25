@@ -16,10 +16,8 @@ use super::view::{
 };
 use crate::adapter::gateway::schronu_config::SchronuConfig;
 use crate::application::completed_task_report::build_completed_task_report;
-use crate::application::daily_capacity::{
-    find_defer_time_on_date, try_local_date_and_time, try_logical_date, try_logical_date_and_time,
-    try_logical_date_start, try_next_logical_date_start,
-};
+use crate::application::daily_capacity::LogicalDateTimePolicyExt;
+use crate::application::daily_capacity::{find_defer_time_on_date, try_local_date_and_time};
 use crate::application::flatten_use_case::{
     flatten_tasks_with_end_of_day_offset_minutes, FlattenResult,
 };
@@ -44,11 +42,26 @@ use uuid::Uuid;
 
 const MAX_ARRANGE_ESTIMATED_WORK_MINUTES: i64 = 1439;
 
+#[cfg(test)]
 pub(super) fn resolve_completed_logical_date(
     value: Option<&str>,
     now: DateTime<Local>,
 ) -> Result<NaiveDate, HandlerError> {
-    let current = try_logical_date(now)?;
+    resolve_completed_logical_date_with_policy(
+        crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        ),
+        value,
+        now,
+    )
+}
+
+pub(super) fn resolve_completed_logical_date_with_policy(
+    policy: crate::entity::datetime::LogicalDateTimePolicy,
+    value: Option<&str>,
+    now: DateTime<Local>,
+) -> Result<NaiveDate, HandlerError> {
+    let current = policy.try_logical_date(now)?;
     let Some(value) = value else {
         return Ok(current);
     };
@@ -93,7 +106,22 @@ pub(super) fn resolve_completed_logical_date(
     Err(invalid())
 }
 
+#[cfg(test)]
 pub(super) fn resolve_upcoming_mmdd(
+    mmdd: &str,
+    now: DateTime<Local>,
+) -> Result<Option<DateTime<Local>>, ApplicationError> {
+    resolve_upcoming_mmdd_with_policy(
+        crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        ),
+        mmdd,
+        now,
+    )
+}
+
+pub(super) fn resolve_upcoming_mmdd_with_policy(
+    policy: crate::entity::datetime::LogicalDateTimePolicy,
     mmdd: &str,
     now: DateTime<Local>,
 ) -> Result<Option<DateTime<Local>>, ApplicationError> {
@@ -111,7 +139,7 @@ pub(super) fn resolve_upcoming_mmdd(
     };
     let current_year_date =
         NaiveDate::from_ymd_opt(now.year(), month, day).ok_or_else(out_of_range)?;
-    let current_year_start = try_logical_date_start(current_year_date)?;
+    let current_year_start = policy.try_logical_date_start(current_year_date)?;
     if current_year_start >= now {
         return Ok(Some(current_year_start));
     }
@@ -122,20 +150,35 @@ pub(super) fn resolve_upcoming_mmdd(
         return Ok(None);
     }
     let next_year_date = NaiveDate::from_ymd_opt(next_year, month, day).ok_or_else(out_of_range)?;
-    Ok(Some(try_logical_date_start(next_year_date)?))
+    Ok(Some(policy.try_logical_date_start(next_year_date)?))
 }
 
+#[cfg(test)]
 pub(super) fn resolve_upcoming_clear_or_gather_day(
     date: &str,
     now: DateTime<Local>,
 ) -> Result<Option<DateTime<Local>>, ApplicationError> {
+    resolve_upcoming_clear_or_gather_day_with_policy(
+        crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        ),
+        date,
+        now,
+    )
+}
+
+pub(super) fn resolve_upcoming_clear_or_gather_day_with_policy(
+    policy: crate::entity::datetime::LogicalDateTimePolicy,
+    date: &str,
+    now: DateTime<Local>,
+) -> Result<Option<DateTime<Local>>, ApplicationError> {
     if date == "明" {
-        return Ok(Some(try_next_logical_date_start(now)?));
+        return Ok(Some(policy.try_next_logical_date_start(now)?));
     }
 
     let days_of_week = ["月", "火", "水", "木", "金", "土", "日"];
     if let Some(target_days_of_week_ind) = days_of_week.iter().position(|day| *day == date) {
-        let logical_date = try_logical_date(now)?;
+        let logical_date = policy.try_logical_date(now)?;
         let now_days_of_week_ind = days_of_week
             .iter()
             .position(|day| *day == get_weekday_jp(&logical_date))
@@ -154,24 +197,58 @@ pub(super) fn resolve_upcoming_clear_or_gather_day(
                 operation: "weekday_date",
                 datetime: now,
             })?;
-        let target_datetime = try_logical_date_start(target_date)?;
+        let target_datetime = policy.try_logical_date_start(target_date)?;
         return Ok(Some(target_datetime));
     }
 
-    resolve_upcoming_mmdd(date, now)
+    resolve_upcoming_mmdd_with_policy(policy, date, now)
 }
 
+#[cfg(test)]
 pub(super) fn resolve_show_all_pattern(
     pattern: &str,
     now: DateTime<Local>,
 ) -> Result<String, ApplicationError> {
-    Ok(match resolve_upcoming_mmdd(pattern, now)? {
-        Some(datetime) => datetime.format("%Y/%m/%d").to_string(),
-        None => pattern.to_string(),
-    })
+    resolve_show_all_pattern_with_policy(
+        crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        ),
+        pattern,
+        now,
+    )
 }
 
+pub(super) fn resolve_show_all_pattern_with_policy(
+    policy: crate::entity::datetime::LogicalDateTimePolicy,
+    pattern: &str,
+    now: DateTime<Local>,
+) -> Result<String, ApplicationError> {
+    Ok(
+        match resolve_upcoming_mmdd_with_policy(policy, pattern, now)? {
+            Some(datetime) => datetime.format("%Y/%m/%d").to_string(),
+            None => pattern.to_string(),
+        },
+    )
+}
+
+#[cfg(test)]
 pub(super) fn parse_clear_or_gather_defer_to_datetime(
+    cmd_str: &str,
+    arg: &str,
+    now: DateTime<Local>,
+) -> Result<Option<DateTime<Local>>, ApplicationError> {
+    parse_clear_or_gather_defer_to_datetime_with_policy(
+        crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        ),
+        cmd_str,
+        arg,
+        now,
+    )
+}
+
+pub(super) fn parse_clear_or_gather_defer_to_datetime_with_policy(
+    policy: crate::entity::datetime::LogicalDateTimePolicy,
     cmd_str: &str,
     arg: &str,
     now: DateTime<Local>,
@@ -185,7 +262,7 @@ pub(super) fn parse_clear_or_gather_defer_to_datetime(
         let Some(calendar_time) = NaiveTime::from_hms_opt(hour % 24, minute, 0) else {
             return Ok(None);
         };
-        let logical_date = try_logical_date(now)?;
+        let logical_date = policy.try_logical_date(now)?;
         let target_date = logical_date
             .checked_add_signed(Duration::days(i64::from(hour / 24)))
             .ok_or(ApplicationError::LogicalDateOutOfRange {
@@ -233,12 +310,31 @@ pub(super) fn resolve_dated_clear_or_gather_end_naive(
     Some(target)
 }
 
+#[cfg(test)]
 pub(super) fn parse_dated_clear_or_gather_time_range(
     time: &str,
     mmdd: &str,
     now: DateTime<Local>,
 ) -> Result<Option<ClearOrGatherTimeRange>, ApplicationError> {
-    let Some(schronu_day_start) = resolve_upcoming_clear_or_gather_day(mmdd, now)? else {
+    parse_dated_clear_or_gather_time_range_with_policy(
+        crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        ),
+        time,
+        mmdd,
+        now,
+    )
+}
+
+pub(super) fn parse_dated_clear_or_gather_time_range_with_policy(
+    policy: crate::entity::datetime::LogicalDateTimePolicy,
+    time: &str,
+    mmdd: &str,
+    now: DateTime<Local>,
+) -> Result<Option<ClearOrGatherTimeRange>, ApplicationError> {
+    let Some(schronu_day_start) =
+        resolve_upcoming_clear_or_gather_day_with_policy(policy, mmdd, now)?
+    else {
         return Ok(None);
     };
     let hhmm_reg = Regex::new(r"^(\d+):(\d{1,2})$").unwrap();
@@ -263,6 +359,7 @@ fn scheduled_leaves_on_schronu_day(
     task_repository: &dyn TaskRepositoryTrait,
     schronu_day_start: DateTime<Local>,
 ) -> Result<Vec<TaskHandle>, ApplicationError> {
+    let policy = task_repository.logical_date_time_policy();
     let mut seen_ids = HashSet::new();
     let mut leaves = Vec::new();
     for scheduled in get_schedule(task_repository)? {
@@ -273,7 +370,7 @@ fn scheduled_leaves_on_schronu_day(
             continue;
         }
         let scheduled_day_start =
-            try_logical_date_start(try_logical_date(scheduled.scheduled_start)?)?;
+            policy.try_logical_date_start(policy.try_logical_date(scheduled.scheduled_start)?)?;
         if scheduled_day_start != schronu_day_start || !seen_ids.insert(task_id) {
             continue;
         }
@@ -291,6 +388,7 @@ fn execute_clear_or_gather(
     kind: CommandKind,
     values: &[String],
 ) -> Result<(), ApplicationError> {
+    let policy = task_repository.logical_date_time_policy();
     match values {
         [defer_to] => {
             let canonical_name = match kind {
@@ -298,7 +396,8 @@ fn execute_clear_or_gather(
                 CommandKind::Gather => "集",
                 _ => return Ok(()),
             };
-            let Some(defer_to_datetime) = parse_clear_or_gather_defer_to_datetime(
+            let Some(defer_to_datetime) = parse_clear_or_gather_defer_to_datetime_with_policy(
+                policy,
                 canonical_name,
                 defer_to,
                 task_repository.get_last_synced_time(),
@@ -349,11 +448,13 @@ fn execute_clear_or_gather(
             }
         }
         [time, mmdd] => {
-            let Some((schronu_day_start, end)) = parse_dated_clear_or_gather_time_range(
-                time,
-                mmdd,
-                task_repository.get_last_synced_time(),
-            )?
+            let Some((schronu_day_start, end)) =
+                parse_dated_clear_or_gather_time_range_with_policy(
+                    policy,
+                    time,
+                    mmdd,
+                    task_repository.get_last_synced_time(),
+                )?
             else {
                 return Ok(());
             };
@@ -450,6 +551,7 @@ pub(super) fn execute_defer(
     amount: i64,
     unit_str: &str,
 ) -> Result<(), ApplicationError> {
+    let policy = task_repository.logical_date_time_policy();
     let now = task_repository.get_last_synced_time();
     let duration_out_of_range = || ApplicationError::LogicalDateOutOfRange {
         operation: "defer_pending_until",
@@ -458,7 +560,7 @@ pub(super) fn execute_defer(
     let duration = match unit_str.chars().next() {
         // 日単位の延期は固定24時間ではなく、次の論理日開始を基準にする
         Some('日') | Some('d') => {
-            let target = defer_logical_date_target(now, amount)?;
+            let target = defer_logical_date_target_with_policy(policy, now, amount)?;
             target - now
         }
         Some('時') | Some('h') => Duration::try_hours(amount).ok_or_else(duration_out_of_range)?,
@@ -487,7 +589,22 @@ fn defer_focused_task(
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn defer_logical_date_target(
+    now: DateTime<Local>,
+    amount: i64,
+) -> Result<DateTime<Local>, ApplicationError> {
+    defer_logical_date_target_with_policy(
+        crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        ),
+        now,
+        amount,
+    )
+}
+
+pub(super) fn defer_logical_date_target_with_policy(
+    policy: crate::entity::datetime::LogicalDateTimePolicy,
     now: DateTime<Local>,
     amount: i64,
 ) -> Result<DateTime<Local>, ApplicationError> {
@@ -495,7 +612,7 @@ pub(super) fn defer_logical_date_target(
         return Ok(now);
     }
 
-    let first_logical_date_start = try_next_logical_date_start(now)?;
+    let first_logical_date_start = policy.try_next_logical_date_start(now)?;
     let out_of_range = || ApplicationError::LogicalDateOutOfRange {
         operation: "defer_logical_dates",
         datetime: now,
@@ -506,14 +623,15 @@ pub(super) fn defer_logical_date_target(
         .date_naive()
         .checked_add_signed(additional_duration)
         .ok_or_else(out_of_range)?;
-    try_logical_date_start(target_date)
+    policy.try_logical_date_start(target_date)
 }
 
-fn seconds_until_next_logical_date_start_with_offset(
+fn seconds_until_next_logical_date_start_with_offset_with_policy(
+    policy: crate::entity::datetime::LogicalDateTimePolicy,
     now: DateTime<Local>,
     offset_seconds: i64,
 ) -> Result<i64, ApplicationError> {
-    let next_logical_date_start = try_next_logical_date_start(now)?;
+    let next_logical_date_start = policy.try_next_logical_date_start(now)?;
     (next_logical_date_start - now)
         .num_seconds()
         .checked_add(offset_seconds)
@@ -523,11 +641,12 @@ fn seconds_until_next_logical_date_start_with_offset(
         })
 }
 
-fn days_until_defer_weekday(
+fn days_until_defer_weekday_with_policy(
+    policy: crate::entity::datetime::LogicalDateTimePolicy,
     now: DateTime<Local>,
     weekday: Weekday,
 ) -> Result<i64, ApplicationError> {
-    let days = weekday.days_since(try_logical_date(now)?.weekday());
+    let days = weekday.days_since(policy.try_logical_date(now)?.weekday());
     Ok(i64::from(if days == 0 { 7 } else { days }))
 }
 
@@ -548,6 +667,7 @@ pub(super) fn execute_defer_expression(
     focused_task_id_opt: &mut Option<Uuid>,
     values: &[String],
 ) -> Result<(), DeferCommandError> {
+    let policy = task_repository.logical_date_time_policy();
     match values {
         [amount, unit, ..] => {
             let amount = amount.parse::<i64>().map_err(|_| {
@@ -573,11 +693,13 @@ pub(super) fn execute_defer_expression(
                 match NaiveDate::parse_from_str(value, "%Y/%m/%d") {
                     Ok(date) => Some(seconds_until_defer_date(
                         now,
-                        try_logical_date_start(date)?,
+                        policy.try_logical_date_start(date)?,
                     )?),
                     Err(_) => None,
                 }
-            } else if let Some(defer_dst_time) = resolve_upcoming_mmdd(value, now)? {
+            } else if let Some(defer_dst_time) =
+                resolve_upcoming_mmdd_with_policy(policy, value, now)?
+            {
                 let seconds = (defer_dst_time - now).num_seconds() + 1;
                 (seconds > 0).then_some(seconds)
             } else if let Some(captures) = hhmm_reg.captures(value) {
@@ -609,7 +731,7 @@ pub(super) fn execute_defer_expression(
                     .ok_or_else(out_of_range)?;
                 (seconds > 0).then_some(seconds)
             } else if let Some(weekday) = parse_japanese_weekday(value) {
-                let offset_seconds = days_until_defer_weekday(now, weekday)?
+                let offset_seconds = days_until_defer_weekday_with_policy(policy, now, weekday)?
                     .checked_sub(1)
                     .and_then(|days| days.checked_mul(86_400))
                     .and_then(|seconds| seconds.checked_add(1))
@@ -617,10 +739,13 @@ pub(super) fn execute_defer_expression(
                         operation: "next_logical_date_start",
                         datetime: now,
                     })?;
-                Some(seconds_until_next_logical_date_start_with_offset(
-                    now,
-                    offset_seconds,
-                )?)
+                Some(
+                    seconds_until_next_logical_date_start_with_offset_with_policy(
+                        policy,
+                        now,
+                        offset_seconds,
+                    )?,
+                )
             } else {
                 let (amount, unit) = split_amount_and_unit(value);
                 if let Ok(amount) = amount.parse::<i64>() {
@@ -828,7 +953,22 @@ fn command_parse_error(
     HandlerError::Parse(CommandParseError::new(command, field, reason, usage))
 }
 
+#[cfg(test)]
 pub(super) fn resolve_deadline_date(
+    value: &str,
+    now: DateTime<Local>,
+) -> Result<String, HandlerError> {
+    resolve_deadline_date_with_policy(
+        crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        ),
+        value,
+        now,
+    )
+}
+
+pub(super) fn resolve_deadline_date_with_policy(
+    policy: crate::entity::datetime::LogicalDateTimePolicy,
     value: &str,
     now: DateTime<Local>,
 ) -> Result<String, HandlerError> {
@@ -836,17 +976,18 @@ pub(super) fn resolve_deadline_date(
         return Ok(value.to_string());
     }
     if value.starts_with('今') {
-        return Ok(try_logical_date(now)?.format("%Y/%m/%d").to_string());
+        return Ok(policy.try_logical_date(now)?.format("%Y/%m/%d").to_string());
     }
     if value.starts_with('明') {
-        return Ok(try_next_logical_date_start(now)?
+        return Ok(policy
+            .try_next_logical_date_start(now)?
             .format("%Y/%m/%d")
             .to_string());
     }
 
     let days_of_week = ["月", "火", "水", "木", "金", "土", "日"];
     if days_of_week.contains(&value) {
-        let today = try_logical_date(now)?;
+        let today = policy.try_logical_date(now)?;
         let current_index = days_of_week
             .iter()
             .position(|day| *day == get_weekday_jp(&today))
@@ -876,7 +1017,7 @@ pub(super) fn resolve_deadline_date(
             || command_parse_error("〆", "deadline", "日時が不正です", DEADLINE_USAGE);
         let month = captures[1].parse::<u32>().map_err(|_| invalid_deadline())?;
         let day = captures[2].parse::<u32>().map_err(|_| invalid_deadline())?;
-        let today = try_logical_date(now)?;
+        let today = policy.try_logical_date(now)?;
         let validation_year = 2000 + today.year().rem_euclid(400);
         if NaiveDate::from_ymd_opt(validation_year, month, day).is_none() {
             return Err(invalid_deadline());
@@ -907,6 +1048,7 @@ fn resolve_deadline_time(
     now: DateTime<Local>,
     config: &SchronuConfig,
 ) -> Result<Option<DateTime<Local>>, HandlerError> {
+    let policy = config.logical_date_time_policy();
     let invalid_datetime =
         || command_parse_error("〆", "deadline", "日時が不正です", DEADLINE_USAGE);
     let (date_value, explicit_time) = match deadline_values {
@@ -924,10 +1066,10 @@ fn resolve_deadline_time(
     };
 
     let date = if let Some(value) = date_value {
-        let deadline_date_str = resolve_deadline_date(value, now)?;
+        let deadline_date_str = resolve_deadline_date_with_policy(policy, value, now)?;
         NaiveDate::parse_from_str(&deadline_date_str, "%Y/%m/%d").map_err(|_| invalid_datetime())?
     } else {
-        try_logical_date(now)?
+        policy.try_logical_date(now)?
     };
     let (time, next_calendar_date) = explicit_time.unwrap_or((config.default_deadline_time, false));
     if explicit_time.is_some() && date_value.is_some_and(|value| !is_relative_deadline_date(value))
@@ -943,7 +1085,7 @@ fn resolve_deadline_time(
         };
         Ok(Some(try_local_date_and_time(date, time)?))
     } else {
-        Ok(Some(try_logical_date_and_time(
+        Ok(Some(policy.try_logical_date_and_time(
             date,
             time,
             "deadline_time",
@@ -1218,7 +1360,11 @@ impl DeferCommandContext for RuntimeDeferCommandContext<'_> {
         }
 
         let now = self.task_repository.get_last_synced_time();
-        let target_start = defer_logical_date_target(now, amount)?;
+        let target_start = defer_logical_date_target_with_policy(
+            self.task_repository.logical_date_time_policy(),
+            now,
+            amount,
+        )?;
         self.defer_on_logical_date(target_start.date_naive())
     }
 
@@ -1227,9 +1373,20 @@ impl DeferCommandContext for RuntimeDeferCommandContext<'_> {
         let target_date = match date {
             DeferDate::Tomorrow => return self.defer_next_morning(),
             DeferDate::Weekday(weekday) => {
-                return self.defer(days_until_defer_weekday(now, *weekday)?, "日");
+                return self.defer(
+                    days_until_defer_weekday_with_policy(
+                        self.task_repository.logical_date_time_policy(),
+                        now,
+                        *weekday,
+                    )?,
+                    "日",
+                );
             }
-            DeferDate::MonthDay(value) => match resolve_upcoming_mmdd(value, now)? {
+            DeferDate::MonthDay(value) => match resolve_upcoming_mmdd_with_policy(
+                self.task_repository.logical_date_time_policy(),
+                value,
+                now,
+            )? {
                 Some(start) => start.date_naive(),
                 None => return self.defer_expression(std::slice::from_ref(value)),
             },
@@ -1262,8 +1419,11 @@ impl DeferCommandContext for RuntimeDeferCommandContext<'_> {
 
     fn defer_five_years(&mut self) -> Result<(), DeferCommandError> {
         let now = self.task_repository.get_last_synced_time();
-        let seconds =
-            seconds_until_next_logical_date_start_with_offset(now, 86400 * (7 * 52 * 5 - 1) + 1)?;
+        let seconds = seconds_until_next_logical_date_start_with_offset_with_policy(
+            self.task_repository.logical_date_time_policy(),
+            now,
+            86400 * (7 * 52 * 5 - 1) + 1,
+        )?;
         self.defer(seconds, "秒")
     }
 
@@ -1365,7 +1525,11 @@ impl TaskTreeCommandContext for RuntimeTaskTreeCommandContext<'_, '_, '_> {
         let pattern = pattern
             .map(|pattern| {
                 if resolve_pattern {
-                    resolve_show_all_pattern(pattern, self.task_repository.get_last_synced_time())
+                    resolve_show_all_pattern_with_policy(
+                        self.task_repository.logical_date_time_policy(),
+                        pattern,
+                        self.task_repository.get_last_synced_time(),
+                    )
                 } else {
                     Ok(pattern.to_string())
                 }
@@ -1515,6 +1679,9 @@ pub(super) struct CliCommandContext<'repository, 'factory, 'generator> {
 }
 
 impl ProjectCommandContext for CliCommandContext<'_, '_, '_> {
+    fn logical_date_time_policy(&self) -> crate::entity::datetime::LogicalDateTimePolicy {
+        self.task_repository.logical_date_time_policy()
+    }
     fn last_synced_time(&self) -> DateTime<Local> {
         self.task_repository.get_last_synced_time()
     }
@@ -1543,8 +1710,11 @@ impl ProjectCommandContext for CliCommandContext<'_, '_, '_> {
 
     fn create_repetition(
         &mut self,
-        input: CreateRepetitionInput,
+        mut input: CreateRepetitionInput,
     ) -> Result<Vec<Uuid>, ApplicationError> {
+        input
+            .deadline_time
+            .get_or_insert(self.config.default_deadline_time);
         create_repetition(self.task_repository, input, self.task_factory)
     }
 
@@ -1729,6 +1899,9 @@ impl DeferCommandContext for CliCommandContext<'_, '_, '_> {
 }
 
 impl FinishPlacementCommandContext for CliCommandContext<'_, '_, '_> {
+    fn placement_policy(&self) -> crate::entity::datetime::LogicalDateTimePolicy {
+        self.task_repository.logical_date_time_policy()
+    }
     fn last_synced_time(&self) -> DateTime<Local> {
         self.task_repository.get_last_synced_time()
     }

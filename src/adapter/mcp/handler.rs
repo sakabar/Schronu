@@ -183,7 +183,10 @@ pub(super) fn call_get_schedule<R: TaskRepositoryTrait>(
     id: Value,
     input: GetScheduleInput,
 ) -> Value {
-    let (from, until) = match input.into_period(repository.get_last_synced_time()) {
+    let (from, until) = match input.into_period_with_policy(
+        repository.get_last_synced_time(),
+        repository.logical_date_time_policy(),
+    ) {
         Ok(period) => period,
         Err(ToolInputError::Schema(error)) => return invalid_params_response(id, error),
         Err(ToolInputError::Semantic { field, message }) => {
@@ -624,6 +627,7 @@ fn call_fill_leeway<R: TaskRepositoryTrait>(
         date,
         &moves,
         availability.end_of_day_offset_minutes,
+        availability.policy.start_of_day_time(),
         weekly_free_minutes,
     )
         .hash(&mut hash);

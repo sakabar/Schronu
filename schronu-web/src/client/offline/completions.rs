@@ -1,6 +1,6 @@
 use super::{format_jst, OfflineState};
 use crate::client::completed::{CompletionId, CompletionRow};
-use crate::client::local_time::jst_logical_date;
+use crate::client::local_time::jst_logical_date_with_start;
 use crate::client::rho_activity::WorkInterval;
 use crate::{OfflineOperation, OfflineOperationKind};
 use schronu_shared::rho::RhoTaskPlan;
@@ -39,7 +39,11 @@ impl OfflineState {
             .iter()
             .filter_map(|(id, row)| {
                 let end = row.completed_at_epoch_ms.div_euclid(1000);
-                if jst_logical_date(row.completed_at_epoch_ms) != Some(date) {
+                if jst_logical_date_with_start(
+                    row.completed_at_epoch_ms,
+                    self.bundle.snapshot.start_of_day_minutes,
+                ) != Some(date)
+                {
                     return None;
                 }
                 let pending = self.pending.iter().any(|op| &op.operation_id == id);
@@ -65,7 +69,12 @@ impl OfflineState {
         };
         self.completion_history
             .values()
-            .filter(|row| jst_logical_date(row.completed_at_epoch_ms) == Some(date))
+            .filter(|row| {
+                jst_logical_date_with_start(
+                    row.completed_at_epoch_ms,
+                    self.bundle.snapshot.start_of_day_minutes,
+                ) == Some(date)
+            })
             .cloned()
             .map(|mut row| {
                 if row.actual_work_seconds == Some(0) {

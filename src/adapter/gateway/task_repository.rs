@@ -37,6 +37,7 @@ use load::{parse_storage_revision, RepositoryLoadBuilder};
 const PROJECT_DIRECTORY_COMPONENT_MAX_BYTES: usize = 255;
 
 pub struct TaskRepository {
+    logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy,
     projects: Vec<Project>,
     project_storage_dir_name: String,
     last_synced_time: DateTime<Local>,
@@ -231,6 +232,9 @@ impl Project {
 impl TaskRepository {
     pub fn new(project_storage_dir_name: &str) -> Self {
         Self {
+            logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            ),
             projects: vec![],
             project_storage_dir_name: project_storage_dir_name.to_string(),
             last_synced_time: DateTime::<Local>::MIN_UTC.into(),
@@ -240,6 +244,13 @@ impl TaskRepository {
             pending_offline_receipts: RefCell::new(None),
             storage_transaction_io: Arc::new(FileSystemStorageTransactionIo),
         }
+    }
+
+    pub fn set_logical_date_time_policy(
+        &mut self,
+        policy: crate::entity::datetime::LogicalDateTimePolicy,
+    ) {
+        self.logical_date_time_policy = policy;
     }
 
     #[cfg(test)]
@@ -431,6 +442,9 @@ impl TaskRepository {
 }
 
 impl TaskRepositoryTrait for TaskRepository {
+    fn logical_date_time_policy(&self) -> crate::entity::datetime::LogicalDateTimePolicy {
+        self.logical_date_time_policy
+    }
     fn get_project_storage_dir_name(&self) -> &str {
         &self.project_storage_dir_name
     }

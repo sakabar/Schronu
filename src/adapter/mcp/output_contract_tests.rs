@@ -72,6 +72,9 @@ fn scheduled_task_viewのserde表現は操作用task_identityを含まない() {
     let first_available_time = Local.with_ymd_and_hms(2026, 8, 11, 12, 30, 0).unwrap();
     let scheduled_end = Local.with_ymd_and_hms(2026, 8, 11, 13, 15, 0).unwrap();
     let scheduled = ScheduledTaskView {
+        logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        ),
         occurrence: ScheduleOccurrenceKey::Actual { task_id },
         task: TaskView {
             id: task_id,

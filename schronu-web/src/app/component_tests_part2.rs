@@ -49,6 +49,7 @@ fn reloadは前回一覧と入力を復元しbackground更新中もlocal追加�
         &ViewState {
             selected_logical_date: None,
             snapshot: ServerSnapshot {
+                start_of_day_minutes: 360,
                 observed_at_epoch_ms: 1_789_000_000_000,
                 logical_date: "2026-09-09".to_owned(),
                 buffer_seconds: 60,
@@ -156,6 +157,7 @@ fn 保存済み完了一覧はbootstrap後に同じ日を完了endpointで背景
         &ViewState {
             selected_logical_date: None,
             snapshot: ServerSnapshot {
+                start_of_day_minutes: 360,
                 observed_at_epoch_ms: 1_789_000_000_000,
                 logical_date: "2026-09-08".to_owned(),
                 buffer_seconds: 60,
@@ -189,6 +191,7 @@ fn 保存済み完了一覧はbootstrap後に同じ日を完了endpointで背景
         ClientResponse::Bootstrap {
             request_id: 1,
             result: Ok(ServerSnapshot {
+                start_of_day_minutes: 360,
                 observed_at_epoch_ms: 1_789_100_000_000,
                 logical_date: "2026-09-10".to_owned(),
                 buffer_seconds: 30,
@@ -489,6 +492,7 @@ fn bootstrap後は保存日付を再取得し成功時だけ一覧をatomic置�
         ClientResponse::Bootstrap {
             request_id: 1,
             result: Ok(ServerSnapshot {
+                start_of_day_minutes: 360,
                 observed_at_epoch_ms: 1_789_100_000_000,
                 logical_date: "2026-09-10".to_owned(),
                 buffer_seconds: 30,
@@ -526,6 +530,7 @@ fn bootstrap後は保存日付を再取得し成功時だけ一覧をatomic置�
         ClientResponse::Bootstrap {
             request_id: 4,
             result: Ok(ServerSnapshot {
+                start_of_day_minutes: 360,
                 observed_at_epoch_ms: 1_789_200_000_000,
                 logical_date: "2026-09-11".to_owned(),
                 buffer_seconds: 20,
@@ -560,6 +565,7 @@ fn bootstrap後は保存日付を再取得し成功時だけ一覧をatomic置�
             requested_date: "2026-09-12".to_owned(),
             result: Ok(WebSuccess {
                 snapshot: ServerSnapshot {
+                    start_of_day_minutes: 360,
                     observed_at_epoch_ms: 1_789_300_000_000,
                     logical_date: "2026-09-12".to_owned(),
                     buffer_seconds: 20,
@@ -603,6 +609,7 @@ fn 古いview_stateを破棄した後はbootstrapの現在論理日を新規取�
         ClientResponse::Bootstrap {
             request_id: 1,
             result: Ok(ServerSnapshot {
+                start_of_day_minutes: 360,
                 observed_at_epoch_ms: 1_789_100_000_000,
                 logical_date: "2026-09-10".to_owned(),
                 buffer_seconds: 30,
@@ -913,6 +920,7 @@ fn 製品orchestratorはmountを一度に制限しresponseとtickを同じstate�
         ClientResponse::Bootstrap {
             request_id: 1,
             result: Ok(ServerSnapshot {
+                start_of_day_minutes: 360,
                 observed_at_epoch_ms: 1_000,
                 logical_date: "2026-09-05".to_owned(),
                 buffer_seconds: 60,
@@ -1351,6 +1359,7 @@ fn mutation_request_id(effect: &ClientEffect) -> u64 {
 
 fn snapshot(observed_at_epoch_ms: i64) -> ServerSnapshot {
     ServerSnapshot {
+        start_of_day_minutes: 360,
         observed_at_epoch_ms,
         logical_date: "2026-09-05".to_owned(),
         buffer_seconds: 60,
@@ -1550,6 +1559,7 @@ fn 最後のセッション終了は選択日にかかわらず最新の今日�
                     requested_date: expected_day.into(),
                     result: Ok(WebSuccess {
                         snapshot: ServerSnapshot {
+                            start_of_day_minutes: 360,
                             logical_date: expected_day.into(),
                             ..snapshot(4_000)
                         },

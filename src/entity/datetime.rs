@@ -1,10 +1,11 @@
 use chrono::{
     DateTime, Duration, Local, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, ParseError,
-    TimeZone, Timelike,
+    TimeZone,
 };
 use std::fmt;
 
 const LOGICAL_DATE_START_HOUR: u32 = 6;
+pub const DEFAULT_START_OF_DAY_TIME: NaiveTime = NaiveTime::from_hms_opt(6, 0, 0).unwrap();
 pub(crate) const DEFAULT_REPETITION_DEADLINE_TIME: NaiveTime =
     NaiveTime::from_hms_opt(LOGICAL_DATE_START_HOUR - 1, 59, 59).unwrap();
 const DEADLINE_PENDING_BUFFER_MINUTES: i64 = 5;
@@ -107,26 +108,49 @@ pub(crate) fn try_appointment_deadline(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LogicalDateTimePolicy {
+    start_of_day_time: NaiveTime,
     end_of_day_offset_minutes: i64,
 }
 
 impl LogicalDateTimePolicy {
     pub fn new(end_of_day_offset_minutes: i64) -> Self {
+        Self::with_start_of_day_time(DEFAULT_START_OF_DAY_TIME, end_of_day_offset_minutes)
+    }
+
+    pub fn with_start_of_day_time(
+        start_of_day_time: NaiveTime,
+        end_of_day_offset_minutes: i64,
+    ) -> Self {
         Self {
+            start_of_day_time,
             end_of_day_offset_minutes,
         }
     }
 
-    pub fn logical_date(&self, datetime: DateTime<Local>) -> Option<NaiveDate> {
-        self.logical_date_from_local_date_and_hour(datetime.date_naive(), datetime.hour())
+    pub fn start_of_day_time(self) -> NaiveTime {
+        self.start_of_day_time
     }
 
-    fn logical_date_from_local_date_and_hour(
+    pub fn end_of_day_offset_minutes(self) -> i64 {
+        self.end_of_day_offset_minutes
+    }
+
+    pub fn default_deadline_time(self) -> NaiveTime {
+        self.start_of_day_time
+            .overflowing_sub_signed(Duration::seconds(1))
+            .0
+    }
+
+    pub fn logical_date(&self, datetime: DateTime<Local>) -> Option<NaiveDate> {
+        self.logical_date_from_local_date_and_time(datetime.date_naive(), datetime.time())
+    }
+
+    fn logical_date_from_local_date_and_time(
         &self,
         date: NaiveDate,
-        hour: u32,
+        time: NaiveTime,
     ) -> Option<NaiveDate> {
-        if hour < LOGICAL_DATE_START_HOUR {
+        if time < self.start_of_day_time {
             date.pred_opt()
         } else {
             Some(date)
@@ -221,7 +245,7 @@ impl LogicalDateTimePolicy {
         date: NaiveDate,
         time: NaiveTime,
     ) -> Option<NaiveDateTime> {
-        let date = if time.hour() < LOGICAL_DATE_START_HOUR {
+        let date = if time < self.start_of_day_time {
             date.succ_opt()?
         } else {
             date
@@ -230,19 +254,19 @@ impl LogicalDateTimePolicy {
     }
 
     pub(crate) fn logical_date_start_naive(&self, date: NaiveDate) -> Option<NaiveDateTime> {
-        date.and_hms_opt(LOGICAL_DATE_START_HOUR, 0, 0)
+        Some(date.and_time(self.start_of_day_time))
     }
 
     pub(crate) fn next_logical_date_start_naive(
         &self,
         datetime: DateTime<Local>,
     ) -> Option<NaiveDateTime> {
-        let date = if datetime.hour() < LOGICAL_DATE_START_HOUR {
+        let date = if datetime.time() < self.start_of_day_time {
             Some(datetime.date_naive())
         } else {
             datetime.date_naive().succ_opt()
         };
-        date.and_then(|date| date.and_hms_opt(LOGICAL_DATE_START_HOUR, 0, 0))
+        date.map(|date| date.and_time(self.start_of_day_time))
     }
 
     pub(crate) fn logical_date_end_naive(&self, date: NaiveDate) -> Option<NaiveDateTime> {
@@ -331,7 +355,10 @@ mod logical_date_time_policy_contract_tests {
         let policy = LogicalDateTimePolicy::new(30);
 
         assert_eq!(
-            policy.logical_date_from_local_date_and_hour(chrono::NaiveDate::MIN, 5),
+            policy.logical_date_from_local_date_and_time(
+                chrono::NaiveDate::MIN,
+                NaiveTime::from_hms_opt(5, 0, 0).unwrap()
+            ),
             None
         );
     }
@@ -490,6 +517,74 @@ mod logical_date_time_policy_contract_tests {
         assert_eq!(
             policy.deadline_force_todo_after_start_threshold(deadline, 0),
             local_datetime(2026, 8, 20, 11, 0)
+        );
+    }
+}
+
+#[cfg(test)]
+mod configured_day_start_tests {
+    use super::*;
+
+    #[test]
+    fn 分精度の開始境界ちょうどで論理日と時刻変換と次開始を切り替える() {
+        let boundary = NaiveTime::from_hms_opt(1, 30, 0).unwrap();
+        let policy = LogicalDateTimePolicy::with_start_of_day_time(boundary, -360);
+        let date = NaiveDate::from_ymd_opt(2030, 1, 10).unwrap();
+        let before = Local
+            .from_local_datetime(&date.and_hms_opt(1, 29, 59).unwrap())
+            .single()
+            .unwrap();
+        let exact = Local
+            .from_local_datetime(&date.and_time(boundary))
+            .single()
+            .unwrap();
+        assert_eq!(policy.logical_date(before), date.pred_opt());
+        assert_eq!(policy.logical_date(exact), Some(date));
+        assert_eq!(policy.next_logical_date_start(before).single(), Some(exact));
+        assert_eq!(
+            policy
+                .next_logical_date_start(exact)
+                .single()
+                .unwrap()
+                .date_naive(),
+            date.succ_opt().unwrap()
+        );
+        assert_eq!(
+            policy
+                .logical_date_and_time_naive(date, NaiveTime::from_hms_opt(1, 29, 59).unwrap())
+                .unwrap()
+                .date(),
+            date.succ_opt().unwrap()
+        );
+        assert_eq!(
+            policy
+                .logical_date_and_time_naive(date, boundary)
+                .unwrap()
+                .date(),
+            date
+        );
+        assert_eq!(
+            policy.logical_date_end(date).single().unwrap().time(),
+            NaiveTime::from_hms_opt(18, 0, 0).unwrap()
+        );
+    }
+
+    #[test]
+    fn 深夜零時開始は同じ暦日へ分類し省略締切は23時59分59秒になる() {
+        let policy = LogicalDateTimePolicy::with_start_of_day_time(NaiveTime::MIN, 0);
+        let date = NaiveDate::from_ymd_opt(2030, 1, 10).unwrap();
+        let exact = Local
+            .from_local_datetime(&date.and_time(NaiveTime::MIN))
+            .single()
+            .unwrap();
+        assert_eq!(policy.logical_date(exact), Some(date));
+        assert_eq!(
+            policy.logical_date_end(date).single().unwrap().date_naive(),
+            date.succ_opt().unwrap()
+        );
+        assert_eq!(
+            policy.default_deadline_time(),
+            NaiveTime::from_hms_opt(23, 59, 59).unwrap()
         );
     }
 }

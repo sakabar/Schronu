@@ -58,16 +58,16 @@ fn グラフ下に交点時刻をしきい値ごとの色で時刻順に表示�
     for (label, mark, position, name, class) in [
         (
             crossings[0],
-            "①06:01",
+            "①09:01",
             "1.111%",
-            "全体と単発のρ=1の交点 06:01",
+            "全体と単発のρ=1の交点 09:01",
             "rho-crossing-1 both",
         ),
         (
             crossings[1],
-            "⓪06:07",
+            "⓪09:07",
             "7.778%",
-            "全体と単発のρ=0の交点 06:07",
+            "全体と単発のρ=0の交点 09:07",
             "rho-crossing-0 both",
         ),
     ] {
@@ -76,7 +76,7 @@ fn グラフ下に交点時刻をしきい値ごとの色で時刻順に表示�
         assert!(label.contains(position), "{label}");
         assert!(label.contains(&format!(">{mark}</span>")), "{label}");
     }
-    for fixed in ["06:00", "06:45", "07:30"] {
+    for fixed in ["09:00", "09:45", "10:30"] {
         assert!(
             labels.iter().all(|label| !label.contains(fixed)),
             "{labels:?}"
@@ -118,7 +118,7 @@ fn 空白は作業間の利用可能な連続三分から確認し同じ分の�
     assert_eq!(valleys.len(), 4, "{valleys:?}");
     for (label, time) in valleys
         .into_iter()
-        .zip(["06:05", "06:08", "06:10", "06:16"])
+        .zip(["09:05", "09:08", "09:10", "09:16"])
     {
         assert!(
             label.contains(&format!("谷 {time}")) && label.contains(&format!(">∨{time}<")),
@@ -169,7 +169,7 @@ fn 完了済みと計測中の短い見積は超過が六十秒を超えると�
                 usize::from(marked),
                 "{state} 見積{estimate}秒 実績{actual}秒"
             );
-            assert_eq!(html.contains(">∨06:01<"), marked, "{state} 着手時刻");
+            assert_eq!(html.contains(">∨09:01<"), marked, "{state} 着手時刻");
         }
     }
 }

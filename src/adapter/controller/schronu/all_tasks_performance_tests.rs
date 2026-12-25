@@ -97,6 +97,7 @@ fn fixed_segment_tasks(operation_now: chrono::DateTime<Local>, count: usize) -> 
 
 fn snapshot(operation_now: chrono::DateTime<Local>) -> ServerSnapshot {
     ServerSnapshot {
+        start_of_day_minutes: 360,
         observed_at_epoch_ms: operation_now.timestamp_millis(),
         logical_date: "2026-09-05".to_owned(),
         buffer_seconds: 0,

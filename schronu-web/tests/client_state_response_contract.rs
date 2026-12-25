@@ -775,3 +775,63 @@ fn repository確認後はuncertain由来のtask_blockも残さない() {
         ClientEffect::RecordSession { .. }
     ));
 }
+
+#[test]
+fn same_date_boundary_change_invalidates_saved_rows_and_inflight_old_responses() {
+    let storage = FakeStorage::default();
+    let mut state = load_client_state(&storage, 0).unwrap();
+    let id = bootstrap_effect(state.request_bootstrap());
+    state.apply_bootstrap_result(id, Ok(snapshot("2026-09-05", 100)));
+    let (id, _) = list_effect(state.request_list("2026-09-05"));
+    state.apply_list_result(
+        id,
+        "2026-09-05",
+        Ok(WebSuccess {
+            snapshot: snapshot("2026-09-05", 200),
+            data: vec![row(TASK_ID, 0)],
+        }),
+    );
+    assert!(!state.scheduled_rows().is_empty());
+    let (old_id, _) = list_effect(state.request_list("2026-09-05"));
+    let id = bootstrap_effect(state.request_bootstrap());
+    let mut changed = snapshot("2026-09-05", 300);
+    changed.start_of_day_minutes = 60;
+    let effect = state.apply_bootstrap_result(id, Ok(changed));
+    assert!(state.scheduled_rows().is_empty());
+    assert_eq!(state.snapshot().unwrap().start_of_day_minutes, 60);
+    let (fresh_id, fresh_request) = list_effect(effect);
+    assert_eq!(fresh_request.logical_date, "2026-09-05");
+    state.apply_list_result(
+        old_id,
+        "2026-09-05",
+        Ok(WebSuccess {
+            snapshot: snapshot("2026-09-05", 200),
+            data: vec![row(TASK_ID, 0)],
+        }),
+    );
+    assert!(state.scheduled_rows().is_empty());
+    assert_eq!(state.snapshot().unwrap().start_of_day_minutes, 60);
+    let mut fresh = snapshot("2026-09-05", 400);
+    fresh.start_of_day_minutes = 60;
+    state.apply_list_result(
+        fresh_id,
+        "2026-09-05",
+        Ok(WebSuccess {
+            snapshot: fresh,
+            data: vec![row(TASK_ID, 17)],
+        }),
+    );
+    assert_eq!(state.scheduled_rows()[0].task.actual_work_seconds, 17);
+    assert_eq!(state.snapshot().unwrap().start_of_day_minutes, 60);
+    let (late_id, _) = list_effect(state.request_list("2026-09-05"));
+    state.apply_list_result(
+        late_id,
+        "2026-09-05",
+        Ok(WebSuccess {
+            snapshot: snapshot("2026-09-05", 250),
+            data: vec![row(TASK_ID, 3)],
+        }),
+    );
+    assert_eq!(state.scheduled_rows()[0].task.actual_work_seconds, 17);
+    assert_eq!(state.snapshot().unwrap().start_of_day_minutes, 60);
+}

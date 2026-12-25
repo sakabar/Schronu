@@ -5,15 +5,16 @@ use super::model::{
     ScheduledTaskDto, ScheduledTaskRowDto, ServerSnapshot, SessionTaskDto, TaskDisplayKind,
 };
 use crate::adapter::controller::deadline_display::{
-    classify_deadline_display, format_deadline_remaining_time, misses_deadline,
-    DeadlineDisplayStatus,
+    classify_deadline_display_with_policy, format_deadline_remaining_time_with_policy,
+    misses_deadline, DeadlineDisplayStatus,
 };
 use crate::application::completed_task_report::CompletedTaskReportRow;
+use crate::application::daily_capacity::LogicalDateTimePolicyExt;
 use crate::application::daily_capacity::{
     calculate_daily_band_durations, calculate_daily_rho_diff_hours,
     calculate_free_time_minutes_for_logical_date_with_end_of_day_offset_minutes,
     calculate_full_day_free_time_minutes_for_logical_date_with_end_of_day_offset_minutes,
-    try_logical_date, DailyLoadAccumulator, DailyLoadDayInput,
+    DailyLoadAccumulator, DailyLoadDayInput,
 };
 use crate::application::interface::{FreeTimeManagerTrait, TaskRepositoryTrait};
 use crate::application::routine_load::{build_routine_load_forecasts, build_routine_load_report};
@@ -26,7 +27,7 @@ use crate::application::task_use_case::{
     DeferMode, DeferTaskPlan, TaskView,
 };
 use crate::entity::task::TaskHandle;
-use chrono::{DateTime, Days, Local, NaiveDate};
+use chrono::{DateTime, Days, Local, NaiveDate, Timelike};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use uuid::Uuid;
 
@@ -37,7 +38,10 @@ pub(in crate::adapter::controller) fn build_routine_load_report_dto(
     operation_now: DateTime<Local>,
     end_of_day_offset_minutes: i64,
 ) -> Result<RoutineLoadReportDto, WebReadCoreError> {
-    let start_date = try_logical_date(operation_now).map_err(WebReadCoreError::Application)?;
+    let policy = repository.logical_date_time_policy();
+    let start_date = policy
+        .try_logical_date(operation_now)
+        .map_err(WebReadCoreError::Application)?;
     let report = build_routine_load_report(repository, schedule, start_date)
         .map_err(WebReadCoreError::Application)?;
     let full_day_available_seconds_by_date = (0..report.horizon_day_count)
@@ -123,7 +127,8 @@ pub(in crate::adapter::controller) fn build_all_task_rows(
         .enumerate()
         .map(|(segment_index, (logical_date, segment))| {
             let deadline = segment.task.deadline_time;
-            let deadline_label = format_deadline_remaining_time(
+            let deadline_label = format_deadline_remaining_time_with_policy(
+                segment.logical_date_time_policy,
                 deadline.as_ref(),
                 segment.scheduled_end,
                 last_synced_time,
@@ -167,8 +172,11 @@ where
     R: TaskRepositoryTrait,
     F: FreeTimeManagerTrait,
 {
+    let policy = repository.logical_date_time_policy();
     const HORIZON_DAYS: i64 = 14;
-    let today = try_logical_date(operation_now).map_err(WebReadCoreError::Application)?;
+    let today = policy
+        .try_logical_date(operation_now)
+        .map_err(WebReadCoreError::Application)?;
     let last_synced_time = repository.get_last_synced_time();
     let logical_dates = scheduled_logical_dates(schedule).map_err(WebReadCoreError::Application)?;
     let mut totals = HashMap::<NaiveDate, i64>::new();
@@ -191,7 +199,8 @@ where
             }
         }
 
-        let available_date = try_logical_date(segment.first_available_time)
+        let available_date = policy
+            .try_logical_date(segment.first_available_time)
             .map_err(WebReadCoreError::Application)?;
         if segment.is_leaf()
             && !segment.task.is_on_other_side
@@ -293,29 +302,30 @@ where
     R: TaskRepositoryTrait,
     F: FreeTimeManagerTrait,
 {
-    let logical_date = try_logical_date(operation_now).map_err(WebReadCoreError::Application)?;
-    let observed_at = task_repository.get_last_synced_time();
-    let current_logical_date =
-        try_logical_date(observed_at).map_err(WebReadCoreError::Application)?;
-    let remaining_capacity_seconds = if logical_date == current_logical_date {
-        let end = crate::application::daily_capacity::try_logical_date_end(
-            logical_date,
-            end_of_day_offset_minutes,
-        )
+    let policy = task_repository.logical_date_time_policy();
+    let logical_date = policy
+        .try_logical_date(operation_now)
         .map_err(WebReadCoreError::Application)?;
+    let observed_at = task_repository.get_last_synced_time();
+    let current_logical_date = policy
+        .try_logical_date(observed_at)
+        .map_err(WebReadCoreError::Application)?;
+    let remaining_capacity_seconds = if logical_date == current_logical_date {
+        let end = policy
+            .try_logical_date_end(logical_date, end_of_day_offset_minutes)
+            .map_err(WebReadCoreError::Application)?;
         if observed_at < end {
             free_time_manager.get_free_seconds(&observed_at, &end)
         } else {
             end.signed_duration_since(observed_at).num_seconds()
         }
     } else {
-        let start = crate::application::daily_capacity::try_logical_date_start(logical_date)
+        let start = policy
+            .try_logical_date_start(logical_date)
             .map_err(WebReadCoreError::Application)?;
-        let end = crate::application::daily_capacity::try_logical_date_end(
-            logical_date,
-            end_of_day_offset_minutes,
-        )
-        .map_err(WebReadCoreError::Application)?;
+        let end = policy
+            .try_logical_date_end(logical_date, end_of_day_offset_minutes)
+            .map_err(WebReadCoreError::Application)?;
         free_time_manager.get_free_seconds(&start, &end)
     };
     let segment_logical_dates =
@@ -332,6 +342,11 @@ where
     )?;
 
     Ok(ServerSnapshot {
+        start_of_day_minutes: (task_repository
+            .logical_date_time_policy()
+            .start_of_day_time()
+            .num_seconds_from_midnight()
+            / 60) as u16,
         observed_at_epoch_ms: operation_now.timestamp_millis(),
         logical_date: logical_date.format("%Y-%m-%d").to_string(),
         buffer_seconds,
@@ -374,7 +389,8 @@ pub(in crate::adapter::controller) fn build_scheduled_task_rows(
         .into_iter()
         .map(|(_, segment)| {
             let deadline = segment.task.deadline_time;
-            let deadline_label = format_deadline_remaining_time(
+            let deadline_label = format_deadline_remaining_time_with_policy(
+                segment.logical_date_time_policy,
                 deadline.as_ref(),
                 segment.scheduled_end,
                 last_synced_time,
@@ -422,7 +438,8 @@ fn classify_deadline_kind(
     logical_date: NaiveDate,
 ) -> Result<DeadlineDisplayKind, WebReadCoreError> {
     Ok(
-        match classify_deadline_display(
+        match classify_deadline_display_with_policy(
+            segment.logical_date_time_policy,
             segment.task.deadline_time.as_ref(),
             segment.scheduled_end,
             logical_date,

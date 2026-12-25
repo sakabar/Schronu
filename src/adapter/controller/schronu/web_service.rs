@@ -214,7 +214,7 @@ impl WebService {
     ) -> Result<(ServerSnapshot, String, i64), WebReadError> {
         self.run_mutation_at(operation_now, |repository, free_time_manager, offset| {
             let pending_until = creation_day
-                .pending_until(operation_now)
+                .pending_until_with_policy(operation_now, repository.logical_date_time_policy())
                 .map_err(WebReadCoreError::Application)?;
             validate_task_name(&name, "name").map_err(WebReadCoreError::Application)?;
             let estimated_work_seconds = estimated_work_minutes
@@ -251,11 +251,18 @@ impl WebService {
     }
 
     pub fn new(storage_directory: PathBuf, config: SchronuConfig) -> Self {
-        let task_repository = storage_directory.to_str().map(TaskRepository::new);
+        let policy = config.logical_date_time_policy();
+        let task_repository = storage_directory.to_str().map(|path| {
+            let mut repository = TaskRepository::new(path);
+            repository.set_logical_date_time_policy(policy);
+            repository
+        });
+        let mut free_time_manager = FreeTimeManager::new();
+        free_time_manager.set_logical_date_time_policy(policy);
         Self {
             storage_directory,
             task_repository,
-            free_time_manager: FreeTimeManager::new(),
+            free_time_manager,
             config,
             repository_state_uncertain: false,
             mutation_repository_factory: Box::new(TaskRepository::new),
@@ -607,6 +614,7 @@ impl WebService {
             .to_str()
             .ok_or_else(|| WebReadError::PathEncoding(storage_directory.clone()))?;
         let mut task_repository = (self.mutation_repository_factory)(storage_path);
+        task_repository.set_logical_date_time_policy(self.config.logical_date_time_policy());
         let free_time_manager = &mut self.free_time_manager;
 
         let result = Self::run_with_repository_at(

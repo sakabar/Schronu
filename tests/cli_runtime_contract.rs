@@ -198,3 +198,48 @@ fn busy_time_slots_yaml(start: &str, minutes: i64) -> String {
     }
     yaml
 }
+
+#[test]
+fn cli新規繰返は設定開始基準と省略締切の明示設定優先を保存する() {
+    use chrono::NaiveTime;
+    for (configured, expected) in [
+        (None, NaiveTime::from_hms_opt(1, 29, 59).unwrap()),
+        (Some("19:00"), NaiveTime::from_hms_opt(19, 0, 0).unwrap()),
+    ] {
+        let fixture = CliFixture::seeded();
+        let mut config = fs::read_to_string(&fixture.config).unwrap();
+        config.push_str("start_of_day_time: '01:30'\nend_of_day_offset_minutes: -360\n");
+        if let Some(value) = configured {
+            config.push_str(&format!("default_deadline_time: '{value}'\n"));
+        }
+        fs::write(&fixture.config, config).unwrap();
+        let output = fixture.run(&["繰", "recurrence default contract", "15", "7"]);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let mut repository = TaskRepository::new(fixture.storage.to_str().unwrap());
+        repository.sync_clock(Local::now()).unwrap();
+        repository.load().unwrap();
+        let root = repository.get_all_projects()[0];
+        let source = root
+            .get_children()
+            .unwrap()
+            .into_iter()
+            .find(|task| task.get_repetition_interval_days_opt().unwrap().is_some())
+            .unwrap();
+        assert_eq!(
+            source.get_repetition_day_start_time_opt().unwrap(),
+            Some(NaiveTime::from_hms_opt(1, 30, 0).unwrap())
+        );
+        assert_eq!(
+            source.get_repetition_start_time_opt().unwrap(),
+            Some(NaiveTime::from_hms_opt(1, 30, 0).unwrap())
+        );
+        assert_eq!(
+            source.get_repetition_deadline_time_opt().unwrap(),
+            Some(expected)
+        );
+    }
+}

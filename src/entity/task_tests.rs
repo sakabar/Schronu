@@ -2615,3 +2615,17 @@ fn test_list_all_parent_tasks_with_first_available_time_繰り返しタスクの
 
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn 繰返発生基準は分精度だけを受理し不正変更はrevisionと値を維持する() {
+    use chrono::NaiveTime;
+    let task=crate::test_support::new_task_handle("recurrence basis precision contract").unwrap();
+    task.set_repetition_interval_days_opt(Some(7)).unwrap();
+    task.set_repetition_day_start_time_opt(Some(NaiveTime::from_hms_opt(1,30,0).unwrap())).unwrap();
+    let revision=task.get_persistent_mutation_revision().unwrap();
+    assert_eq!(task.set_repetition_day_start_time_opt(Some(NaiveTime::from_hms_opt(1,30,1).unwrap())),Err(TaskTreeError::RepetitionDayStartNotMinuteAligned));
+    assert_eq!(task.get_persistent_mutation_revision().unwrap(),revision);
+    assert_eq!(task.get_repetition_day_start_time_opt().unwrap(),Some(NaiveTime::from_hms_opt(1,30,0).unwrap()));
+    task.set_repetition_interval_days_opt(None).unwrap();
+    assert_eq!(task.get_repetition_day_start_time_opt().unwrap(),None);
+}

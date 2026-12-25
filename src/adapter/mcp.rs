@@ -1,3 +1,4 @@
+mod configured_repository;
 use crate::adapter::gateway::free_time_manager::FreeTimeManager;
 use crate::adapter::gateway::schronu_config::{load_schronu_config, SchronuConfig};
 use crate::adapter::gateway::storage_lock::{
@@ -44,6 +45,7 @@ pub struct McpServer<R> {
 }
 
 struct DeferAvailability {
+    policy: crate::entity::datetime::LogicalDateTimePolicy,
     busy_time_slots_path: Option<PathBuf>,
     end_of_day_offset_minutes: i64,
 }
@@ -51,6 +53,7 @@ struct DeferAvailability {
 impl DeferAvailability {
     fn from_config(config: SchronuConfig) -> Self {
         Self {
+            policy: config.logical_date_time_policy(),
             busy_time_slots_path: Some(config.busy_time_slots_yaml_path),
             end_of_day_offset_minutes: config.end_of_day_offset_minutes,
         }
@@ -58,6 +61,7 @@ impl DeferAvailability {
 
     fn load(&self) -> Result<FreeTimeManager, String> {
         let mut free_time_manager = FreeTimeManager::new();
+        free_time_manager.set_logical_date_time_policy(self.policy);
         let Some(path) = &self.busy_time_slots_path else {
             return Ok(free_time_manager);
         };
@@ -173,8 +177,12 @@ impl<R: TaskRepositoryTrait> McpServer<R> {
             None => None,
         };
         let availability = reloaded.as_ref().unwrap_or(&self.availability);
-        match run_repository_transaction(
+        let mut configured_repository = configured_repository::ConfiguredRepository::new(
             &mut self.repository,
+            availability.policy,
+        );
+        match run_repository_transaction(
+            &mut configured_repository,
             operation_now,
             || match storage_directory {
                 Some(storage_directory) => StorageLock::acquire_with_timeout(
@@ -312,3 +320,6 @@ mod task_name_contract_tests;
 mod test_support;
 #[cfg(test)]
 mod tool_contract_tests;
+
+#[cfg(test)]
+mod day_start_contract_tests;

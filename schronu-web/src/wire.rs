@@ -5,9 +5,35 @@ use uuid::Uuid;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ServerSnapshot {
+    #[serde(
+        default = "default_start_of_day_minutes",
+        skip_serializing_if = "is_default_start_of_day_minutes",
+        deserialize_with = "deserialize_start_of_day_minutes"
+    )]
+    pub start_of_day_minutes: u16,
     pub observed_at_epoch_ms: i64,
     pub logical_date: String,
     pub buffer_seconds: i64,
+}
+
+pub(crate) const fn default_start_of_day_minutes() -> u16 {
+    360
+}
+
+fn is_default_start_of_day_minutes(minutes: &u16) -> bool {
+    *minutes == default_start_of_day_minutes()
+}
+
+fn deserialize_start_of_day_minutes<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<u16, D::Error> {
+    let minutes = u16::deserialize(deserializer)?;
+    if minutes >= 1440 {
+        return Err(serde::de::Error::custom(
+            "start_of_day_minutes must be less than 1440",
+        ));
+    }
+    Ok(minutes)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

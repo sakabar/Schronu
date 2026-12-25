@@ -1,4 +1,5 @@
 use super::*;
+use crate::application::daily_capacity::LogicalDateTimePolicyExt;
 use crate::application::daily_capacity::{DailyLoadAccumulator, DailyLoadDayInput};
 use crate::application::task_use_case::pend_task_until;
 use crate::entity::task::TaskHandle;
@@ -25,6 +26,7 @@ pub(crate) struct Plan {
 }
 
 struct Calendar {
+    policy: crate::entity::datetime::LogicalDateTimePolicy,
     now: DateTime<Local>,
     capacity: BTreeMap<NaiveDate, i64>,
     repetitive: HashSet<Uuid>,
@@ -48,7 +50,7 @@ impl Calendar {
             if self.repetitive.contains(&c.task_id) || c.work_seconds > -current + 60 {
                 continue;
             }
-            let source = try_logical_date(c.planned_start)?;
+            let source = self.policy.try_logical_date(c.planned_start)?;
             if self.capacity.contains_key(&source) {
                 candidates.push((source, c));
             }
@@ -84,7 +86,9 @@ impl Calendar {
         }
         let mut counted = HashSet::new();
         for row in schedule {
-            let date = try_logical_date(row.scheduled_start)?;
+            let date = row
+                .logical_date_time_policy
+                .try_logical_date(row.scheduled_start)?;
             let Some(&free_time_minutes) = self.capacity.get(&date) else {
                 continue;
             };
@@ -114,6 +118,7 @@ fn fits(
     offset: i64,
     free: &mut dyn FreeTimeManagerTrait,
 ) -> Result<bool, ApplicationError> {
+    let policy = repo.datetime_policy();
     let segments = schedule
         .iter()
         .filter(|row| row.actual_task_id() == Some(task.task_id))
@@ -145,7 +150,7 @@ fn fits(
         &segments,
         PackTargetDay {
             date: task.target_date,
-            end: try_logical_date_end(task.target_date, offset)?,
+            end: policy.try_logical_date_end(task.target_date, offset)?,
         },
         task.work_seconds,
         first.task.atomic,
@@ -184,6 +189,7 @@ fn defer_parent(
     free: &mut dyn FreeTimeManagerTrait,
     offset: i64,
 ) -> Result<Option<(PendingChange, ParentDeferral)>, ApplicationError> {
+    let policy = free.logical_date_time_policy();
     use crate::application::daily_capacity::find_defer_time_on_date;
     use crate::application::task_use_case::deadline_pending_limit;
     let Some(parent) = child.parent().map_err(ApplicationError::TaskTree)? else {
@@ -200,7 +206,7 @@ fn defer_parent(
         return Ok(None);
     };
     // 通常の延期は翌日以降も検索するが、ここでは元の論理日だけを許す。
-    if try_logical_date(until)? != source
+    if policy.try_logical_date(until)? != source
         || (*attr.get_orig_status() == Status::Pending && *attr.get_pending_until() >= until)
     {
         return Ok(None);
@@ -241,8 +247,9 @@ pub(crate) fn simulate(
     last: NaiveDate,
     offset: i64,
 ) -> Result<Plan, ApplicationError> {
+    let policy = repo.datetime_policy();
     let now = repo.now();
-    let today = try_logical_date(now)?;
+    let today = policy.try_logical_date(now)?;
     if !(0..DAYS).contains(&(last - today).num_days()) {
         return Err(ApplicationError::InvalidInput {
             field: "dist_date",
@@ -250,6 +257,7 @@ pub(crate) fn simulate(
         });
     }
     let mut calendar = Calendar {
+        policy: repo.datetime_policy(),
         now,
         capacity: BTreeMap::new(),
         repetitive: HashSet::new(),
@@ -293,7 +301,7 @@ pub(crate) fn simulate(
         if !calendar.repetitive.contains(&c.task_id)
             && calendar
                 .capacity
-                .contains_key(&try_logical_date(c.planned_start)?)
+                .contains_key(&policy.try_logical_date(c.planned_start)?)
         {
             skipped.push(SkippedTask {
                 task_id: c.task_id,
@@ -311,7 +319,7 @@ pub(crate) fn simulate(
     for date in today.iter_days().take_while(|d| *d <= last) {
         let target = PackTargetDay {
             date,
-            end: try_logical_date_end(date, offset)?,
+            end: policy.try_logical_date_end(date, offset)?,
         };
         // 固定の行動不能時間だけで連続枠がない場合、他の候補を動かしても結果は変わらない。
         let mut no_atomic_window = HashSet::new();
@@ -336,11 +344,12 @@ pub(crate) fn simulate(
                 };
                 if row.task.fixed_start
                     || row.task.repetition_interval_days.is_some()
-                    || try_logical_date(old)? <= date
+                    || policy.try_logical_date(old)? <= date
                 {
                     continue;
                 }
-                let start = try_logical_date_start(date)?
+                let start = policy
+                    .try_logical_date_start(date)?
                     .max(row.task.start_time)
                     .max(now);
                 if no_atomic_window.contains(&c.task_id) {

@@ -15,6 +15,7 @@ const MINUTES_PER_DAY: i64 = 24 * 60;
 
 // Scheduleをどう持つか: 日付をキーとする辞書
 pub struct FreeTimeManager {
+    logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy,
     weekly_busy_time_slots: HashMap<Weekday, Vec<BusyTimeSlot>>,
     registered_busy_time_slots_map: HashMap<NaiveDate, Vec<i64>>,
 }
@@ -28,9 +29,19 @@ impl Default for FreeTimeManager {
 impl FreeTimeManager {
     pub fn new() -> Self {
         Self {
+            logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            ),
             weekly_busy_time_slots: HashMap::new(),
             registered_busy_time_slots_map: HashMap::new(),
         }
+    }
+
+    pub fn set_logical_date_time_policy(
+        &mut self,
+        policy: crate::entity::datetime::LogicalDateTimePolicy,
+    ) {
+        self.logical_date_time_policy = policy;
     }
 
     fn load_busy_time_slots_from_file(
@@ -315,6 +326,9 @@ fn mark_busy_time_slot(free_time_slot: &mut [i64], busy_time_slot: &BusyTimeSlot
 }
 
 impl FreeTimeManagerTrait for FreeTimeManager {
+    fn logical_date_time_policy(&self) -> crate::entity::datetime::LogicalDateTimePolicy {
+        self.logical_date_time_policy
+    }
     fn first_free_minute(
         &mut self,
         start: DateTime<Local>,

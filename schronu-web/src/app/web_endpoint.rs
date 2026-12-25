@@ -636,6 +636,7 @@ mod tests {
 
     fn snapshot() -> ServerSnapshot {
         ServerSnapshot {
+            start_of_day_minutes: 360,
             observed_at_epoch_ms: 1,
             logical_date: "2026-09-05".to_owned(),
             buffer_seconds: 2,

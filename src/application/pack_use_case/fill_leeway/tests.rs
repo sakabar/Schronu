@@ -1,4 +1,5 @@
 use super::*;
+use crate::application::daily_capacity::try_logical_date_start;
 use crate::application::schedule_use_case::get_schedule;
 use crate::test_support::{
     new_task_attr, new_task_handle, TestFreeTimeManager, TestTaskRepository,
