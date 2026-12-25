@@ -12,6 +12,8 @@ fn repository_path(path: &str) -> std::path::PathBuf {
 fn run_copy_script(input: &str) -> std::process::Output {
     let mut child = Command::new("/bin/zsh")
         .arg(repository_path("shell/copy_for_spreadsheet.sh"))
+        .env_remove("SCHRONU_CONFIG_PATH")
+        .env_remove("SCHRONU_BIN")
         .env("PATH", "/usr/bin:/bin")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

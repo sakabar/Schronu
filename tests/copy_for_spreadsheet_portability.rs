@@ -40,9 +40,17 @@ fn repository_path(path: &str) -> std::path::PathBuf {
 }
 
 fn run_copy_script(path: &str, input: &str) -> Output {
-    let mut child = Command::new("/bin/zsh")
+    let mut command = Command::new("/bin/zsh");
+    command
         .arg(repository_path("shell/copy_for_spreadsheet.sh"))
         .env("PATH", path)
+        .env_remove("SCHRONU_CONFIG_PATH")
+        .env_remove("SCHRONU_BIN");
+    run_copy_command(command, input)
+}
+
+fn run_copy_command(mut command: Command, input: &str) -> Output {
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -55,6 +63,58 @@ fn run_copy_script(path: &str, input: &str) -> Output {
         .write_all(input.as_bytes())
         .expect("fixture is written to script stdin");
     child.wait_with_output().expect("script exits")
+}
+
+fn configured_copy_command(config: &Path) -> Command {
+    let mut command = Command::new("/bin/zsh");
+    command
+        .arg(repository_path("shell/copy_for_spreadsheet.sh"))
+        .env("PATH", STANDARD_MACOS_PATH)
+        .env("SCHRONU_CONFIG_PATH", config)
+        .env("SCHRONU_BIN", env!("CARGO_BIN_EXE_schronu"));
+    command
+}
+
+#[test]
+fn copy_for_spreadsheetは設定した開始境界で睡眠行を判定する() {
+    let directory = TemporaryDirectory::new();
+    let config = directory.path().join("config.yaml");
+    fs::write(
+        &config,
+        "start_of_day_time: '01:00'\nend_of_day_offset_minutes: -360\n",
+    )
+    .unwrap();
+    let input = "0001 22222222-2222-2222-2222-222222222222 - ____-00:00 01/02(水)-01:00~01:30 0 30 01 維 boundary task\n\
+0000 11111111-1111-1111-1111-111111111111 - ____-00:00 01/02(水)-00:30~01:00 0 30 01 維 earlier task\n";
+    let output = run_copy_command(configured_copy_command(&config), input);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let rows: Vec<_> = stdout
+        .lines()
+        .take(2)
+        .map(|row| row.split('\t').collect::<Vec<_>>())
+        .collect();
+    assert_eq!(rows[0][13], "");
+    assert_eq!(rows[1][13], "F");
+    assert!(rows[1][15].contains("+420"));
+    assert_eq!(rows[1][6], "30");
+}
+
+#[test]
+fn copy_for_spreadsheetは設定読込失敗時に出力を公開しない() {
+    let directory = TemporaryDirectory::new();
+    let config = directory.path().join("invalid.yaml");
+    fs::write(&config, "start_of_day_time: '25:00'\n").unwrap();
+    assert_failure_without_output(run_copy_command(configured_copy_command(&config), ""));
+}
+
+#[test]
+fn copy_for_spreadsheetは空の設定pathを既定値へ戻さない() {
+    assert_failure_without_output(run_copy_command(configured_copy_command(Path::new("")), ""));
 }
 
 fn assert_failure_without_output(output: Output) {

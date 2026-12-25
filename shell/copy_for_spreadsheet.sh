@@ -3,6 +3,19 @@
 set -ue
 set -o pipefail
 
+# Resolve the YAML with the same parser as the CLI. With no config, preserve
+# the standalone converter's default and macOS-standard command dependencies.
+start_of_day_time='06:00'
+if (( ${+SCHRONU_CONFIG_PATH} )); then
+    schronu_command=${SCHRONU_BIN:-schronu}
+    start_of_day_time=$("${schronu_command}" --print-start-of-day) || exit $?
+fi
+if [[ ! ${start_of_day_time} =~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' ]]; then
+    print -u2 -- 'invalid start of day returned by schronu'
+    exit 1
+fi
+start_of_day_minutes=$((10#${start_of_day_time%:*} * 60 + 10#${start_of_day_time#*:}))
+
 reverse_lines() {
     awk '
     {
@@ -110,10 +123,10 @@ function fail_incomplete_task_row(line_number) {
         calendar_day_gap=$(((scheduled_ordinal - previous_scheduled_ordinal + 365) % 365))
         [[ ${previous_scheduled_date} == '02/29' && ${scheduled_date} == '03/01' ]] && calendar_day_gap=1
         if [[ ${scheduled_date} == ${previous_scheduled_date} ]]; then
-            if (( previous_scheduled_start_minutes < 360 && scheduled_start_minutes >= 360 )); then
+            if (( previous_scheduled_start_minutes < start_of_day_minutes && scheduled_start_minutes >= start_of_day_minutes )); then
                 sleep_minutes=420
             fi
-        elif (( scheduled_start_minutes >= 360 || previous_scheduled_start_minutes < 360 )) ||
+        elif (( scheduled_start_minutes >= start_of_day_minutes || previous_scheduled_start_minutes < start_of_day_minutes )) ||
             (( calendar_day_gap != 1 )) ||
             [[ ${weekday_order} != *${previous_scheduled_weekday}${scheduled_weekday}* ]]; then
             sleep_minutes=420

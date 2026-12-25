@@ -977,7 +977,17 @@ fn reconcile_focus_after_reload(
 }
 
 pub(super) fn application() {
-    let command_tokens_opt = parse_non_interactive_command(env::args().skip(1).collect());
+    let args: Vec<String> = env::args().skip(1).collect();
+    let print_start = args.iter().any(|arg| arg == "--print-start-of-day");
+    if print_start && args.len() != 1 {
+        eprintln!("[Error] --print-start-of-day cannot be combined with other arguments");
+        process::exit(1);
+    }
+    let command_tokens_opt = if print_start {
+        None
+    } else {
+        parse_non_interactive_command(args)
+    };
     let config = match load_schronu_config(env::var_os("SCHRONU_CONFIG_PATH")) {
         Ok(config) => config,
         Err(error) => {
@@ -985,6 +995,10 @@ pub(super) fn application() {
             process::exit(1);
         }
     };
+    if print_start {
+        println!("{}", config.start_of_day_time.format("%H:%M"));
+        return;
+    }
     let _ = ACTIVE_CONFIG.set(config);
     let project_storage_directory =
         match resolve_project_storage_directory(env::var_os("SCHRONU_STORAGE_DIR")) {
