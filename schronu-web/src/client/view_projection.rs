@@ -1,6 +1,6 @@
 #[cfg(all(feature = "web", any(test, target_arch = "wasm32")))]
 use super::local_time::JAPAN_UTC_OFFSET_MINUTES;
-use super::local_time::{local_datetime, logical_date_with_offset};
+use super::local_time::{local_datetime, logical_date_with_start};
 use super::state::ClientState;
 use super::time_model::{session_plan_dates, session_timing, SessionTiming};
 use super::work_sessions::WorkSession;
@@ -466,33 +466,38 @@ fn project_session_cards_with(
                         record_elapsed_seconds: conflict.original_request.record_elapsed_seconds,
                     }
                 }),
-                ..project_session_card(
+                ..project_session_card_with_start(
                     session,
                     timing,
                     state.tick_now_epoch_ms(),
                     server_committed,
                     &offset_at,
                     &logical_offset_at,
+                    state
+                        .snapshot()
+                        .map_or(360, |snapshot| snapshot.start_of_day_minutes),
                 )
             }
         })
         .collect()
 }
 
-pub(crate) fn project_session_card(
+pub(crate) fn project_session_card_with_start(
     session: &WorkSession,
     timing: SessionTiming,
     now: i64,
     server_committed: bool,
     offset_at: &impl Fn(i64) -> Option<i32>,
     logical_offset_at: &impl Fn(i64) -> Option<i32>,
+    start_of_day_minutes: u16,
 ) -> SessionCardViewModel {
     let future_pending_date_label =
-        logical_date_with_offset(now, logical_offset_at).and_then(|today| {
+        logical_date_with_start(now, start_of_day_minutes, logical_offset_at).and_then(|today| {
             let [start, pending] = session_plan_dates(
                 session.start_time_epoch_ms,
                 session.pending_until_epoch_ms,
                 logical_offset_at,
+                start_of_day_minutes,
             );
             if let Some(start) = start.filter(|start| *start > today) {
                 return Some(format!("{} 開始可能", start.format("%Y/%m/%d")));

@@ -1,9 +1,8 @@
 use super::{WebReadError, WebService};
 use crate::adapter::gateway::free_time_manager::FreeTimeManager;
 use crate::application::completed_task_report::list_completed_tasks_on;
-use crate::application::daily_capacity::{
-    try_logical_date, try_logical_date_end, try_logical_date_start, try_next_logical_date_start,
-};
+use crate::application::daily_capacity::LogicalDateTimePolicyExt;
+
 use crate::application::interface::TaskRepositoryTrait;
 use crate::application::schedule_use_case::{get_schedule, ScheduledTaskView};
 use crate::application::task_use_case::ApplicationError;
@@ -32,7 +31,8 @@ pub(super) fn build_history(
     offset: i64,
     saved_schedule: Option<&[ScheduledTaskView]>,
 ) -> Result<RhoHistory, ApplicationError> {
-    let today = try_logical_date(now)?;
+    let policy = repository.logical_date_time_policy();
+    let today = policy.try_logical_date(now)?;
     let last_date = today.checked_add_signed(Duration::days(27)).ok_or(
         ApplicationError::LogicalDateOutOfRange {
             operation: "rho_forecast_horizon",
@@ -45,8 +45,8 @@ pub(super) fn build_history(
             reason: "rho forecast is limited to the next 28 logical dates",
         });
     }
-    let start = try_logical_date_start(date)?;
-    let end = try_logical_date_end(date, offset)?;
+    let start = policy.try_logical_date_start(date)?;
+    let end = policy.try_logical_date_end(date, offset)?;
 
     let completed = list_completed_tasks_on(repository, date)?
         .into_iter()
@@ -90,7 +90,7 @@ pub(super) fn build_history(
         if history.today {
             add_current_plan(repository, schedule, now, date, &mut history)?;
         } else {
-            let until = try_next_logical_date_start(start)?;
+            let until = policy.try_next_logical_date_start(start)?;
             let mut counted = HashSet::new();
             for segment in schedule
                 .iter()
@@ -126,7 +126,7 @@ pub(super) fn build_history(
             }
             history.unfinished_count = counted.len();
         }
-        let until = try_next_logical_date_start(start)?;
+        let until = policy.try_next_logical_date_start(start)?;
         let mut reservations = Vec::new();
         for segment in schedule {
             let id = segment.actual_task_id().map(|id| id.to_string());
@@ -198,12 +198,13 @@ fn add_current_plan(
     date: NaiveDate,
     history: &mut RhoHistory,
 ) -> Result<(), ApplicationError> {
+    let policy = repository.logical_date_time_policy();
     let mut budgets = HashMap::new();
     for segment in schedule {
         let Some(id) = segment.actual_task_id() else {
             continue;
         };
-        if try_logical_date(segment.scheduled_start)? != date || budgets.contains_key(&id) {
+        if policy.try_logical_date(segment.scheduled_start)? != date || budgets.contains_key(&id) {
             continue;
         }
         let repetitive = super::read_model::has_repetitive_ancestor(repository, id)?;

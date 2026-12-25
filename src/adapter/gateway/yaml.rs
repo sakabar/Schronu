@@ -194,6 +194,15 @@ fn task_snapshot_to_yaml_recursive(snapshot: &TaskSnapshot, is_project_root: boo
                 Yaml::Hash(statistics),
             );
         }
+        let repetition_day_start_time = task
+            .get_repetition_day_start_time_opt()
+            .expect("repeating task has a day boundary");
+        if repetition_day_start_time != crate::entity::datetime::DEFAULT_START_OF_DAY_TIME {
+            task_hash.insert(
+                Yaml::String("repetition_day_start_time".into()),
+                Yaml::String(repetition_day_start_time.format("%H:%M:%S").to_string()),
+            );
+        }
         let repetition_start_time = task
             .get_repetition_start_time_opt()
             .unwrap_or_else(|| task.get_start_time().time());
@@ -514,6 +523,16 @@ fn yaml_to_task_strict(
             }
         },
     };
+    let repetition_day_start_time = yaml_field(yaml, "repetition_day_start_time")
+        .map(|value| strict_time(value, path, "repetition_day_start_time"))
+        .transpose()?;
+    if interval.is_none() && repetition_day_start_time.is_some() {
+        return Err(strict_error(
+            path,
+            "repetition_day_start_time",
+            "requires repetition_interval_days",
+        ));
+    }
     let has_repetition_start_time = yaml_field(yaml, "repetition_start_time").is_some();
     let repetition_start_time = match yaml_field(yaml, "repetition_start_time") {
         None | Some(Yaml::Null) => None,
@@ -633,6 +652,10 @@ fn yaml_to_task_strict(
     }
 
     if interval.is_some() {
+        task.set_repetition_day_start_time_opt(Some(
+            repetition_day_start_time.unwrap_or(crate::entity::datetime::DEFAULT_START_OF_DAY_TIME),
+        ))
+        .map_err(|error| strict_error(path, "repetition_day_start_time", &error.to_string()))?;
         task.set_repetition_start_time_opt(Some(
             repetition_start_time
                 .or_else(|| loaded_start_time.map(|value| value.time()))

@@ -16,11 +16,11 @@ use super::timer_shortcut::{
 };
 use crate::client::carry_lock::{load_carry_lock, CarryLockMode};
 use crate::client::date_input::DateInputState;
-use crate::client::local_time::{jst_logical_date, JAPAN_UTC_OFFSET_MINUTES};
+use crate::client::local_time::{jst_logical_date_with_start, JAPAN_UTC_OFFSET_MINUTES};
 use crate::client::offline::{format_jst, OfflineState};
 use crate::client::state::{ActiveTab, ListMode, ListSelection};
 use crate::client::time_model::session_timing;
-use crate::client::view_projection::project_session_card;
+use crate::client::view_projection::project_session_card_with_start;
 use crate::client::view_state::{load_view_state, store_view_state};
 use crate::client::work_sessions::BrowserLocalStorage;
 use crate::OfflineOperationKind;
@@ -83,6 +83,12 @@ pub(super) fn OfflineView(
             browser_now_epoch_ms(),
         )
     });
+    let snapshot = state.bundle.snapshot.clone();
+    use_effect(use_reactive((&snapshot,), move |(snapshot,)| {
+        if view.peek().snapshot != snapshot {
+            view.write().snapshot = snapshot;
+        }
+    }));
     let mut view_save_failed = use_signal(|| false);
     use_effect(move || {
         view_save_failed.set(store_view_state(&BrowserLocalStorage, &view.read()).is_err());
@@ -112,7 +118,9 @@ pub(super) fn OfflineView(
         Some(())
     });
     let mut now_ms = use_signal(browser_now_epoch_ms);
-    let today = use_memo(move || jst_logical_date(now_ms()));
+    let today = use_memo(move || {
+        jst_logical_date_with_start(now_ms(), view.read().snapshot.start_of_day_minutes)
+    });
     let mut local_error = use_signal(|| None::<&'static str>);
     let mut lock = use_signal(|| load_carry_lock(&BrowserLocalStorage));
     let scheduler = use_hook(|| LongPressSchedulerHandle::new(BrowserLongPressScheduler));
@@ -326,13 +334,14 @@ fn Sessions(
                         && timing.elapsed_seconds > 0,
                 },
             );
-            let mut card = project_session_card(
+            let mut card = project_session_card_with_start(
                 session,
                 timing,
                 epoch,
                 false,
                 &|ms| offset_at.call(ms),
                 &|_| Some(JAPAN_UTC_OFFSET_MINUTES),
+                state.bundle.snapshot.start_of_day_minutes,
             );
             card.manual_check_blocked = state.needs_review(id);
             card

@@ -6,12 +6,16 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 pub(crate) trait ScheduleSource {
+    fn datetime_policy(&self) -> crate::entity::datetime::LogicalDateTimePolicy;
     fn roots(&self) -> Vec<&TaskHandle>;
     fn now(&self) -> DateTime<Local>;
     fn lookup_task(&self, id: Uuid) -> Result<Option<TaskHandle>, TaskTreeError>;
 }
 
 impl<R: TaskRepositoryTrait + ?Sized> ScheduleSource for R {
+    fn datetime_policy(&self) -> crate::entity::datetime::LogicalDateTimePolicy {
+        TaskRepositoryTrait::logical_date_time_policy(self)
+    }
     fn roots(&self) -> Vec<&TaskHandle> {
         self.get_all_projects()
     }
@@ -24,6 +28,7 @@ impl<R: TaskRepositoryTrait + ?Sized> ScheduleSource for R {
 }
 
 pub(crate) struct Simulation {
+    policy: crate::entity::datetime::LogicalDateTimePolicy,
     roots: Vec<TaskHandle>,
     tasks: HashMap<Uuid, TaskHandle>,
     now: DateTime<Local>,
@@ -43,6 +48,7 @@ impl Simulation {
             tasks.insert(task.get_id()?, task);
         }
         Ok(Self {
+            policy: source.logical_date_time_policy(),
             roots,
             tasks,
             now: source.get_last_synced_time(),
@@ -51,6 +57,9 @@ impl Simulation {
 }
 
 impl ScheduleSource for Simulation {
+    fn datetime_policy(&self) -> crate::entity::datetime::LogicalDateTimePolicy {
+        self.policy
+    }
     fn roots(&self) -> Vec<&TaskHandle> {
         self.roots.iter().collect()
     }

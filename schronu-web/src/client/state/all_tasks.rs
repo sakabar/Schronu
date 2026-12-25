@@ -182,7 +182,16 @@ impl ClientState {
 
         match result {
             Ok(success) => {
-                let _ = self.apply_snapshot_metadata(success.snapshot);
+                let boundary_changed = self.snapshot().is_some_and(|current| {
+                    current.start_of_day_minutes != success.snapshot.start_of_day_minutes
+                });
+                let invalid_boundary = success.snapshot.start_of_day_minutes >= 1440;
+                let applied = self.apply_snapshot_metadata(success.snapshot);
+                if invalid_boundary
+                    || (boundary_changed && (applied.is_none() || request.cursor.is_some()))
+                {
+                    return self.start_all_tasks_request();
+                }
                 loading.rows.extend(success.data.rows);
                 self.record_server_success(invocation);
                 let Some(next_cursor) = success.data.next_cursor else {

@@ -259,6 +259,7 @@ fn sample() -> OfflineState {
         defer_plan: None,
     };
     let snapshot = ServerSnapshot {
+        start_of_day_minutes: 360,
         logical_date: "2026-11-17".into(),
         observed_at_epoch_ms: first_ms,
         buffer_seconds: 10_000,
@@ -984,4 +985,52 @@ fn new_session_precedes_saved_sessions_after_reload() {
     let restored: OfflineState =
         serde_json::from_value(serde_json::to_value(&state).unwrap()).unwrap();
     assert_eq!(restored.sessions, state.sessions);
+}
+
+#[test]
+fn configured_boundary_survives_offline_restore_and_keeps_pending_epochs() {
+    let mut state = family();
+    state.bundle.snapshot.start_of_day_minutes = 90;
+    let boundary = chrono::DateTime::parse_from_rfc3339("2026-11-18T01:30:00+09:00")
+        .unwrap()
+        .timestamp_millis();
+    assert_eq!(
+        state.restore_view(None, boundary - 1).selected_date(),
+        Some("2026-11-17")
+    );
+    assert_eq!(
+        state.restore_view(None, boundary).selected_date(),
+        Some("2026-11-18")
+    );
+    state.start(TASK, boundary - 60_000).unwrap();
+    state
+        .finish(
+            TASK,
+            OfflineOperationKind::Complete,
+            boundary + 60_000,
+            "boundary-completion".to_owned(),
+        )
+        .unwrap();
+    assert_eq!(state.completions_on("2026-11-18").len(), 1);
+    assert!(state.completions_on("2026-11-17").is_empty());
+    let original = state.pending.clone();
+    assert_eq!(original.len(), 1);
+    let json = serde_json::to_value(&state).unwrap();
+    let restored: OfflineState = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(restored.bundle.snapshot.start_of_day_minutes, 90);
+    assert_eq!(restored.pending, original);
+    let mut rebased = restored.clone();
+    let mut fresh = rebased.bundle.clone();
+    fresh.snapshot.start_of_day_minutes = 360;
+    rebased.rebase(fresh);
+    assert_eq!(rebased.pending, original);
+    assert_eq!(rebased.completions_on("2026-11-17").len(), 1);
+    assert!(rebased.completions_on("2026-11-18").is_empty());
+    let mut legacy = json;
+    legacy["bundle"]["snapshot"]
+        .as_object_mut()
+        .unwrap()
+        .remove("start_of_day_minutes");
+    let restored: OfflineState = serde_json::from_value(legacy).unwrap();
+    assert_eq!(restored.bundle.snapshot.start_of_day_minutes, 360);
 }

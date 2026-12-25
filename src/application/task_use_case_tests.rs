@@ -1601,15 +1601,19 @@ fn defer_routine_task_日時計算不能なら変更しない() {
 #[test]
 fn defer_routine_task_deadline伝搬失敗でも変更しない() {
     let deadline = Local.with_ymd_and_hms(2026, 8, 13, 10, 0, 0).unwrap();
-    let parent = crate::test_support::new_task_handle("ルーチン").unwrap();
+    let start = Local.with_ymd_and_hms(2026, 8, 13, 9, 0, 0).unwrap();
+    let parent = crate::test_support::new_task_handle("defer source").unwrap();
+    parent.set_start_time(start).unwrap();
     parent.set_repetition_interval_days_opt(Some(7)).unwrap();
     parent
         .set_repetition_deadline_time_opt(Some(deadline.time()))
         .unwrap();
-    let mut child_attr = crate::test_support::new_task_attr("延期対象");
+    let mut child_attr = crate::test_support::new_task_attr("defer occurrence");
+    child_attr.set_start_time(start);
     child_attr.set_deadline_time_opt(Some(deadline)).unwrap();
     let child = parent.create_as_last_child(child_attr);
-    let descendant = child.create_as_last_child(crate::test_support::new_task_attr("子孫"));
+    let descendant =
+        child.create_as_last_child(crate::test_support::new_task_attr("borrowed descendant"));
     let child_id = child.get_id().unwrap();
     let snapshot = child.snapshot().unwrap();
     let revision = child.get_persistent_mutation_revision().unwrap();
@@ -1629,12 +1633,15 @@ fn defer_routine_task_deadline伝搬失敗でも変更しない() {
 #[test]
 fn defer_routine_task_完了済みtaskもdeadlineを更新してtodoへ戻す() {
     let deadline = Local.with_ymd_and_hms(2026, 8, 13, 10, 0, 0).unwrap();
-    let parent = crate::test_support::new_task_handle("ルーチン").unwrap();
+    let start = Local.with_ymd_and_hms(2026, 8, 13, 9, 0, 0).unwrap();
+    let parent = crate::test_support::new_task_handle("defer source").unwrap();
+    parent.set_start_time(start).unwrap();
     parent.set_repetition_interval_days_opt(Some(7)).unwrap();
     parent
         .set_repetition_deadline_time_opt(Some(deadline.time()))
         .unwrap();
-    let mut child_attr = crate::test_support::new_task_attr("完了済み延期対象");
+    let mut child_attr = crate::test_support::new_task_attr("completed occurrence");
+    child_attr.set_start_time(start);
     child_attr.set_deadline_time_opt(Some(deadline)).unwrap();
     child_attr.set_orig_status(Status::Done);
     let child = parent.create_as_last_child(child_attr);
@@ -2840,7 +2847,7 @@ fn complete_task_deadlineがない場合はcompletionにfallbackする() {
 
 #[test]
 fn complete_task_繰り返し親のatomicを次回子タスクに引き継ぐ() {
-    let parent_task = crate::test_support::new_task_handle("通勤").unwrap();
+    let parent_task = crate::test_support::new_task_handle("atomic source contract").unwrap();
     parent_task
         .set_repetition_interval_days_opt(Some(7))
         .unwrap();
@@ -2849,10 +2856,14 @@ fn complete_task_繰り返し親のatomicを次回子タスクに引き継ぐ() 
         .set_start_time(Local.with_ymd_and_hms(2026, 5, 10, 9, 0, 0).unwrap())
         .unwrap();
     parent_task
+        .set_repetition_start_time_opt(Some(NaiveTime::from_hms_opt(9, 0, 0).unwrap()))
+        .unwrap();
+    parent_task
         .set_repetition_deadline_time_opt(Some(NaiveTime::from_hms_opt(10, 0, 0).unwrap()))
         .unwrap();
 
-    let mut child_task_attr = TaskAttr::with_identity("通勤(5/16)", Uuid::new_v4(), fixed_now());
+    let mut child_task_attr =
+        TaskAttr::with_identity("atomic occurrence contract", Uuid::new_v4(), fixed_now());
     child_task_attr.set_start_time(Local.with_ymd_and_hms(2026, 5, 16, 9, 0, 0).unwrap());
     child_task_attr
         .set_deadline_time_opt(Some(Local.with_ymd_and_hms(2026, 5, 16, 10, 0, 0).unwrap()))

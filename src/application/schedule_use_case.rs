@@ -1,5 +1,6 @@
 use super::schedule_source::ScheduleSource;
-use crate::application::daily_capacity::{try_logical_date, try_next_logical_date_start};
+use crate::application::daily_capacity::LogicalDateTimePolicyExt;
+
 use crate::application::interface::TaskRepositoryTrait;
 use crate::application::projected_recurrence::append_projected_repetition_candidates;
 use crate::application::scheduling_instrumentation::{record_schedule, ScheduleEvent};
@@ -21,6 +22,8 @@ use uuid::Uuid;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ScheduledTaskView {
+    #[serde(skip)]
+    pub logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy,
     pub occurrence: ScheduleOccurrenceKey,
     pub task: ScheduledTaskPayload,
     pub first_available_time: DateTime<Local>,
@@ -87,11 +90,12 @@ impl ScheduledTaskView {
         self.rank == 0
     }
 
-    /// CLIとWebで共有する、06:00区切りの前倒し可能日数。
+    /// CLIとWebで共有する、設定した日次境界での前倒し可能日数。
     pub(crate) fn advanceable_days(
         &self,
         last_synced_time: DateTime<Local>,
     ) -> Result<i64, ApplicationError> {
+        let policy = self.logical_date_time_policy;
         if !self.is_leaf() || self.task.is_on_other_side {
             return Ok(0);
         }
@@ -104,8 +108,8 @@ impl ScheduledTaskView {
                 self.first_available_time,
             )
         };
-        let planned_date = try_logical_date(planned_time)?;
-        let available_date = try_logical_date(available_time)?;
+        let planned_date = policy.try_logical_date(planned_time)?;
+        let available_date = policy.try_logical_date(available_time)?;
         Ok((planned_date - available_date).num_days().max(0))
     }
 
@@ -149,7 +153,11 @@ pub(crate) fn scheduled_logical_dates(
 ) -> Result<Vec<NaiveDate>, ApplicationError> {
     schedule
         .iter()
-        .map(|segment| try_logical_date(segment.scheduled_start))
+        .map(|segment| {
+            segment
+                .logical_date_time_policy
+                .try_logical_date(segment.scheduled_start)
+        })
         .collect()
 }
 
@@ -182,6 +190,7 @@ pub(crate) fn scheduled_end_by_occurrence(
 }
 
 pub(crate) struct ScheduleContext {
+    policy: crate::entity::datetime::LogicalDateTimePolicy,
     candidates: Vec<TaskScheduleCandidate>,
     last_synced_time: DateTime<Local>,
 }
@@ -204,6 +213,14 @@ pub fn select_scheduled_task_within_minutes(
     now: DateTime<Local>,
     max_minutes: i64,
 ) -> Result<Option<usize>, ApplicationError> {
+    let policy = schedule
+        .first()
+        .map(|s| s.logical_date_time_policy)
+        .unwrap_or_else(|| {
+            crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            )
+        });
     let limit_seconds = max_minutes
         .checked_mul(60)
         .ok_or(ApplicationError::InvalidInput {
@@ -211,7 +228,7 @@ pub fn select_scheduled_task_within_minutes(
             reason: "minutes exceed supported range",
         })?;
     let limit_seconds = i128::from(limit_seconds);
-    let next_logical_date_start = try_next_logical_date_start(now)?;
+    let next_logical_date_start = policy.try_next_logical_date_start(now)?;
     let mut selected = None;
     let mut longest_seconds = 0;
     for (index, segment) in schedule.iter().enumerate() {
@@ -262,6 +279,7 @@ pub(crate) fn build_schedule_context(
             .map_err(ApplicationError::TaskTree)?;
     }
     Ok(ScheduleContext {
+        policy: repository.datetime_policy(),
         candidates: build_schedule_candidates(repository)?,
         last_synced_time: repository.now(),
     })
@@ -295,6 +313,7 @@ pub(crate) fn get_schedule_from_context_with_overrides(
                 task.days_in_advance = metadata.days_in_advance;
             }
             Ok(ScheduledTaskView {
+                logical_date_time_policy: context.policy,
                 occurrence: scheduled.occurrence,
                 task: task.into(),
                 first_available_time: scheduled.first_available_time,
@@ -311,6 +330,7 @@ pub(crate) fn get_schedule_from_context_with_overrides(
 fn build_schedule_candidates(
     repository: &(impl ScheduleSource + ?Sized),
 ) -> Result<Vec<TaskScheduleCandidate>, ApplicationError> {
+    let policy = repository.datetime_policy();
     let last_synced_time = repository.now();
     let mut task_schedule_attributes: HashMap<Uuid, TaskScheduleAttributes> = HashMap::new();
     let mut child_ids_by_parent_id: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
@@ -363,7 +383,8 @@ fn build_schedule_candidates(
         let first_available_time = attributes.first_available_time;
         // 候補の並べ替えには使わないが、従来どおりUUID順で日時を検証する。
         // これにより、複数候補が範囲外でも返すerrorが入力順へ依存しない。
-        try_next_logical_date_start(first_available_time)?
+        policy
+            .try_next_logical_date_start(first_available_time)?
             .checked_sub_signed(Duration::days(1))
             .ok_or(ApplicationError::LogicalDateOutOfRange {
                 operation: "logical_date",
@@ -626,6 +647,9 @@ mod tests {
         let first_task_id = first_task.get_id().unwrap();
         let second_task_id = second_task.get_id().unwrap();
         let scheduled = |task: &TaskHandle, scheduled_end| ScheduledTaskView {
+            logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            ),
             occurrence: ScheduleOccurrenceKey::Actual {
                 task_id: task.get_id().unwrap(),
             },
@@ -667,6 +691,9 @@ mod tests {
         let first_task = crate::test_support::new_task_handle("first internal").unwrap();
         let second_task = crate::test_support::new_task_handle("second internal").unwrap();
         let segment = |task: &TaskHandle, scheduled_end| ScheduledTaskView {
+            logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            ),
             occurrence,
             task: TaskView::try_from(task).unwrap().into(),
             first_available_time: start,

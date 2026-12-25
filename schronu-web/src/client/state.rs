@@ -437,6 +437,7 @@ impl ClientState {
                     session.pending_until_epoch_ms,
                     self.tick_now_epoch_ms,
                     &offset_at,
+                    snapshot.start_of_day_minutes,
                 );
                 let credit_start = credit_start.max(
                     session

@@ -50,8 +50,8 @@ mod tests {
         });
         dom.rebuild_in_place();
         let html = dioxus::ssr::render(&dom);
-        assert!(html.contains("ρ=1の交点 06:01"));
-        assert!(html.contains("06:01:01"));
+        assert!(html.contains("ρ=1の交点 09:01"));
+        assert!(html.contains("09:01:01"));
         assert_eq!(html.matches("= 1.00, Lq = inf").count(), 2);
     }
 

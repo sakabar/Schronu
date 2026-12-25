@@ -3,9 +3,12 @@ mod measured;
 mod readout;
 mod series;
 
-use crate::client::local_time::jst_logical_date;
+use crate::client::local_time::{
+    jst_logical_date_with_start, local_datetime, JAPAN_UTC_OFFSET_MINUTES,
+};
 use crate::client::rho_activity::RhoActivity;
 use axis::{Mark, Source};
+use chrono::Timelike;
 use dioxus::prelude::*;
 use schronu_shared::rho::RhoHistory;
 use series::{plot_y, Series, MAX_RATIO};
@@ -13,8 +16,17 @@ use series::{plot_y, Series, MAX_RATIO};
 const LABEL_WIDTH: f64 = 68.;
 const LABEL_GAP: f64 = 4.;
 
-fn clock(elapsed: i64, seconds: bool) -> String {
-    let elapsed = elapsed + 6 * 3600;
+fn start_minutes(start: i64) -> u16 {
+    start
+        .checked_mul(1000)
+        .and_then(|epoch| local_datetime(epoch, JAPAN_UTC_OFFSET_MINUTES))
+        .map_or(0, |datetime| {
+            (datetime.hour() * 60 + datetime.minute()) as u16
+        })
+}
+
+fn clock(start: i64, elapsed: i64, seconds: bool) -> String {
+    let elapsed = elapsed + i64::from(start_minutes(start)) * 60;
     let hours = elapsed / 3600;
     let minutes = elapsed % 3600 / 60;
     if seconds {
@@ -45,7 +57,7 @@ pub(super) fn RhoGraph(
     let offline_initial_time = use_hook(|| {
         let (day, clock) = offline_clock?;
         let now_ms = *clock.peek();
-        let today = jst_logical_date(now_ms)?;
+        let today = jst_logical_date_with_start(now_ms, start_minutes(start))?;
         Some(match day.cmp(&today) {
             std::cmp::Ordering::Less => end,
             std::cmp::Ordering::Equal => now_ms.div_euclid(1000).clamp(start, end),
@@ -109,13 +121,13 @@ pub(super) fn RhoGraph(
                 RhoAxisLabels { series, width }
             }
             label {class:"rho-time-picker","時刻"
-                input {r#type:"range",min:"{start}",max:"{end}",step:"1",value:"{time}",aria_valuetext:clock(time - start, true),
+                input {r#type:"range",min:"{start}",max:"{end}",step:"1",value:"{time}",aria_valuetext:clock(start, time - start, true),
                     oninput:move |e| if let Ok(t)=e.value().parse(){selection.set(Some((start,t)))}
                 }
             }
             output {class:"rho-readout",
                 span {class:"rho-readout-time",
-                    strong {"{clock(time - start, true)}"}
+                    strong {"{clock(start, time - start, true)}"}
                     span {if predicted { "予測" } else { "実績" }}
                 }
                 {readout::equations(point)}
@@ -134,7 +146,7 @@ fn RhoAxisLabels(series: Memo<Series>, width: ReadSignal<f64>) -> Element {
         ul { class: "rho-times", role: "list", style: "--rho-label-width:{LABEL_WIDTH}px",
             for label in axis_labels(&data, width()) {
                 {
-                    let time = clock(label.minute * 60, false);
+                    let time = clock(data.start, label.minute * 60, false);
                     let (symbol, kind, class) = match label.mark {
                         Mark::Zero => ("⓪", "ρ=0の交点", "rho-crossing-0"),
                         Mark::One => ("①", "ρ=1の交点", "rho-crossing-1"),
@@ -226,7 +238,7 @@ fn TimeMarkers(
     let current = offline_clock.and_then(|(day, clock)| {
         let now_ms = clock();
         let now = now_ms.div_euclid(1000);
-        let today = jst_logical_date(now_ms);
+        let today = jst_logical_date_with_start(now_ms, start_minutes(data.start));
         (today == Some(day) && range.contains(&now)).then_some(now)
     });
     rsx! {
@@ -259,6 +271,7 @@ mod tests {
     use schronu_shared::rho::RhoCompletion;
 
     pub(super) fn fixture() -> RhoHistory {
+        // Arithmetic cases use relative epoch-zero times, which render as 09:00 JST.
         RhoHistory {
             start: 0,
             end: 90 * 60,
@@ -273,6 +286,26 @@ mod tests {
             repeat: 2679,
             unfinished_count: 2,
             free_minutes: vec![true; 90],
+        }
+    }
+
+    #[test]
+    fn graph_clock_uses_the_actual_default_or_configured_start() {
+        for (clock, label) in [("06:00:00", "06:30:00"), ("01:30:00", "02:00:00")] {
+            let start = chrono::DateTime::parse_from_rfc3339(&format!("2030-01-01T{clock}+09:00"))
+                .unwrap()
+                .timestamp();
+            let mut report = fixture();
+            report.start = start;
+            report.end = start + 90 * 60;
+            report.observed = start + 30 * 60;
+            let mut dom = VirtualDom::new_with_props(
+                |report: RhoHistory| rsx! { RhoGraph { report } },
+                report,
+            );
+            dom.rebuild_in_place();
+            let html = dioxus::ssr::render(&dom);
+            assert!(html.contains(label), "{html}");
         }
     }
 
@@ -317,7 +350,7 @@ mod tests {
         let mut dom = VirtualDom::new(|| rsx! {RhoGraph {report:fixture()}});
         dom.rebuild_in_place();
         let html = dioxus::ssr::render(&dom);
-        // At 07:06:37, 3,685 seconds of work remain against 1,403 available seconds.
+        // At 10:06:37 JST, 3,685 seconds of work remain against 1,403 available seconds.
         for label in [
             "= (0.28 + 0.74)",
             "/ (0.28 + 0.74 - 0 - 38/60)",
@@ -566,7 +599,10 @@ mod tests {
     fn 未来日の初期選択は開始時刻で全区間が予測となる() {
         let mut dom = VirtualDom::new(|| {
             let mut report = fixture();
-            report.observed = -3600;
+            // Use an actual 06:00 JST boundary instead of the relative epoch-zero fixture.
+            report.start = -3 * 3600;
+            report.end += report.start;
+            report.observed = report.start - 3600;
             report.today = false;
             rsx! {RhoGraph{report}}
         });

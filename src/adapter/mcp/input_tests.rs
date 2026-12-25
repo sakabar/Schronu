@@ -2034,7 +2034,13 @@ fn schedule_periodは引数なしの次論理日境界errorを保持する() {
 
 #[test]
 fn schedule_periodはfromのみの次論理日境界errorを保持する() {
-    let from = match super::schedule_day_start(super::IsoDate(NaiveDate::MAX), "from") {
+    let from = match super::schedule_day_start(
+        crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        ),
+        super::IsoDate(NaiveDate::MAX),
+        "from",
+    ) {
         Ok(from) => from,
         Err(_) => panic!("expected the maximum date to resolve to a local datetime"),
     };

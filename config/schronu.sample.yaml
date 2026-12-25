@@ -5,6 +5,9 @@ obsidian_vault_name: Obsidian-Work
 # 設定ファイルの親directoryからの相対pathです。実在するbusy time slots YAMLを指定してください。
 busy_time_slots_yaml_path: busy_time_slots.yaml
 
+# 全曜日共通の論理日開始です。省略時は06:00、分単位のHH:MMで指定します。
+start_of_day_time: "06:00"
+
 # 当日24:00からの分オフセットです。-120は22:00を表します。
 end_of_day_offset_minutes: -120
 

@@ -72,6 +72,8 @@ fn run_script(path: &str, arguments: &[&str], input: &str) -> String {
     let mut child = Command::new("zsh")
         .arg(repository_path(path))
         .args(arguments)
+        .env_remove("SCHRONU_CONFIG_PATH")
+        .env_remove("SCHRONU_BIN")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

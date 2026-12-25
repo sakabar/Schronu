@@ -19,6 +19,9 @@ fn child(parent: &TaskHandle, name: &str, id: u128, now: DateTime<Local>) -> Tas
 
 fn segment(task: &TaskHandle, start: DateTime<Local>, seconds: i64) -> ScheduledTaskView {
     ScheduledTaskView {
+        logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        ),
         occurrence: ScheduleOccurrenceKey::Actual {
             task_id: task.get_id().unwrap(),
         },
@@ -39,6 +42,9 @@ fn projected_segment(
     seconds: i64,
 ) -> ScheduledTaskView {
     ScheduledTaskView {
+        logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        ),
         occurrence: ScheduleOccurrenceKey::Projected {
             source_task_id: source.get_id().unwrap(),
             deadline,

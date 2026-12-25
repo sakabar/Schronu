@@ -24,7 +24,7 @@ pub(super) fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "get_schedule",
-            "description": "Return calculated schedule segments whose intervals overlap the selected range of local logical days. Logical days start at 06:00 local time. Stored occurrences include actionable task_id. Read-only projected recurrence occurrences instead include occurrence_key and source_task_id, without task_id.\n\nArguments: optional `from` and `until` (YYYY-MM-DD strings, server-local logical dates). Both: from 06:00 inclusive to until 06:00 exclusive; from only: that logical day; until only: now to until 06:00; neither: now to the next 06:00. Null is not accepted.",
+            "description": "Return calculated schedule segments whose intervals overlap the selected range of local logical days. Logical days start at the configured start_of_day_time in server-local time (06:00 by default). Stored occurrences include actionable task_id. Read-only projected recurrence occurrences instead include occurrence_key and source_task_id, without task_id.\n\nArguments: optional `from` and `until` (YYYY-MM-DD strings, server-local logical dates). Both: from the configured boundary on from inclusive to the boundary on until exclusive; from only: that logical day; until only: now to the boundary on until; neither: now to the next configured boundary. Null is not accepted.",
             "inputSchema": generated_input_schema::<GetScheduleInput>()
         }),
         json!({
@@ -49,7 +49,7 @@ pub(super) fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "defer_routine_task",
-            "description": "Move an existing routine task to its next repetition cycle. If the shifted start is free, save pending_until at the first free time from 06:00 on its logical day. If the shifted start falls within a weekly busy slot, save the first free time after the shifted start. If no free time is available from the shifted start through the deadline limit, leave the task unchanged. The task must have a deadline and a parent whose repetition interval is set.\n\nArguments: required `task_id` (UUID string). No other arguments are accepted.",
+            "description": "Move an existing routine task to its next repetition cycle. If the shifted start is free, save pending_until at the first free time from the configured day-start boundary on its logical day. If the shifted start falls within a weekly busy slot, save the first free time after the shifted start. If no free time is available from the shifted start through the deadline limit, leave the task unchanged. The task must have a deadline and a parent whose repetition interval is set.\n\nArguments: required `task_id` (UUID string). No other arguments are accepted.",
             "inputSchema": generated_input_schema::<DeferRoutineTaskInput>()
         }),
         json!({

@@ -7692,7 +7692,7 @@ fn test_execute_flatten_延期対象自身の期限補正で翌日06時を維持
     );
     assert!(result
         .output
-        .contains("自身の期限により翌日06:00を維持できない: 1件"));
+        .contains("自身の期限により翌日の開始時刻を維持できない: 1件"));
     assert!(result.output.contains(&format!(
         "{}\t平日を表すダミータスク(8/21)",
         target.get_id().unwrap()
@@ -7872,7 +7872,7 @@ fn test_execute_flatten_未解消理由を固定順で表示して同じtaskを�
     let waiting_reason = result.output.find("相手待ち: 1件").unwrap();
     let deadline_reason = result
         .output
-        .find("自身の期限により翌日06:00を維持できない: 1件")
+        .find("自身の期限により翌日の開始時刻を維持できない: 1件")
         .unwrap();
     assert!(waiting_reason < deadline_reason);
     assert_eq!(

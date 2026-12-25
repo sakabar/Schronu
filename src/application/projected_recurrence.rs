@@ -1,10 +1,14 @@
 use super::schedule_source::ScheduleSource;
-use crate::application::daily_capacity::try_logical_date;
+
+use crate::application::daily_capacity::LogicalDateTimePolicyExt;
 use crate::application::scheduling_instrumentation::{record_schedule, ScheduleEvent};
 use crate::application::scheduling_policy::{
     ProjectedTaskMetadata, ScheduleOccurrenceKey, TaskScheduleCandidate,
 };
-use crate::application::task_use_case::{next_repetition_occurrence_times, ApplicationError};
+use crate::application::task_use_case::{
+    next_repetition_occurrence_times_with_policy, ApplicationError,
+};
+use crate::entity::datetime::{LogicalDateTimePolicy, DEFAULT_END_OF_DAY_OFFSET_MINUTES};
 use crate::entity::task::{RepetitionAnchor, Status, TaskHandle};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate};
 use std::cmp::max;
@@ -45,7 +49,8 @@ pub(super) fn append_projected_repetition_candidates(
     candidates: &mut Vec<TaskScheduleCandidate>,
 ) -> Result<(), ApplicationError> {
     let last_synced_time = repository.now();
-    let horizon_start = try_logical_date(last_synced_time)?;
+    let policy = repository.datetime_policy();
+    let horizon_start = policy.try_logical_date(last_synced_time)?;
     let horizon_end = horizon_start.checked_add_signed(Duration::days(28)).ok_or(
         ApplicationError::LogicalDateOutOfRange {
             operation: "repetition_projection_horizon",
@@ -65,6 +70,7 @@ pub(super) fn append_projected_repetition_candidates(
     roots.sort_by_key(|root| root.get_id().unwrap_or(Uuid::nil()));
     for root in roots {
         append_projected_repetition_candidates_from_task(
+            policy,
             root,
             last_synced_time,
             (horizon_start, horizon_end),
@@ -85,6 +91,7 @@ fn collect_task_ids(task: &TaskHandle, ids: &mut HashSet<Uuid>) -> Result<(), Ap
 }
 
 fn append_projected_repetition_candidates_from_task(
+    policy: LogicalDateTimePolicy,
     task: &TaskHandle,
     last_synced_time: DateTime<Local>,
     horizon: (NaiveDate, NaiveDate),
@@ -100,7 +107,7 @@ fn append_projected_repetition_candidates_from_task(
             task,
             interval_days,
             last_synced_time,
-            horizon,
+            (policy, horizon.0, horizon.1),
             scheduled_ids,
             id_allocator,
             candidates,
@@ -108,6 +115,7 @@ fn append_projected_repetition_candidates_from_task(
     }
     for child in task.get_children().map_err(ApplicationError::TaskTree)? {
         append_projected_repetition_candidates_from_task(
+            policy,
             &child,
             last_synced_time,
             horizon,
@@ -123,12 +131,12 @@ fn append_projected_occurrences(
     parent: &TaskHandle,
     interval_days: i64,
     last_synced_time: DateTime<Local>,
-    horizon: (NaiveDate, NaiveDate),
+    horizon: (LogicalDateTimePolicy, NaiveDate, NaiveDate),
     scheduled_ids: &HashSet<Uuid>,
     id_allocator: &mut ProjectedInternalIdAllocator,
     candidates: &mut Vec<TaskScheduleCandidate>,
 ) -> Result<(), ApplicationError> {
-    let (horizon_start, horizon_end) = horizon;
+    let (policy, horizon_start, horizon_end) = horizon;
     if interval_days <= 0 {
         return Err(ApplicationError::InvalidInput {
             field: "repetition_interval_days",
@@ -175,7 +183,7 @@ fn append_projected_occurrences(
         {
             continue;
         }
-        let logical_date = try_logical_date(*deadline)?;
+        let logical_date = policy.try_logical_date(*deadline)?;
         if logical_date >= horizon_start && logical_date < horizon_end {
             anchors.push((
                 *deadline,
@@ -226,9 +234,20 @@ fn append_projected_occurrences(
         .get_project_category_opt()
         .map_err(ApplicationError::TaskTree)?;
 
+    let generation_policy = LogicalDateTimePolicy::with_start_of_day_time(
+        parent
+            .get_repetition_day_start_time_opt()
+            .map_err(ApplicationError::TaskTree)?
+            .ok_or(ApplicationError::InvalidInput {
+                field: "repetition_day_start_time",
+                reason: "required",
+            })?,
+        DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+    );
     let next_occurrence = |anchor, interval_days| {
         record_schedule(ScheduleEvent::ProjectionStep);
-        let occurrence = next_repetition_occurrence_times(
+        let occurrence = next_repetition_occurrence_times_with_policy(
+            generation_policy,
             anchor,
             interval_days,
             repetition_start_time,
@@ -251,7 +270,7 @@ fn append_projected_occurrences(
     for (mut anchor, trigger_id) in anchors {
         let mut previous_id = scheduled_ids.contains(&trigger_id).then_some(trigger_id);
         let mut occurrence = next_occurrence(anchor, interval_days)?;
-        let first_occurrence_date = occurrence.logical_date;
+        let first_occurrence_date = policy.try_logical_date(occurrence.deadline_time)?;
         if first_occurrence_date < horizon_start {
             let projection_range_error = || ApplicationError::LogicalDateOutOfRange {
                 operation: "repetition_projection_horizon",
@@ -283,7 +302,7 @@ fn append_projected_occurrences(
 
         loop {
             anchor = occurrence.deadline_time;
-            let occurrence_date = occurrence.logical_date;
+            let occurrence_date = policy.try_logical_date(occurrence.deadline_time)?;
             if occurrence_date >= horizon_end {
                 break;
             }
@@ -301,8 +320,8 @@ fn append_projected_occurrences(
                     &format!(
                         "{}({}/{})",
                         name,
-                        occurrence_date.month(),
-                        occurrence_date.day()
+                        occurrence.logical_date.month(),
+                        occurrence.logical_date.day()
                     ),
                     projected_internal_id,
                     last_synced_time,

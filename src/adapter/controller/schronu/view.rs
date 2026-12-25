@@ -1,5 +1,6 @@
 use super::deadline_display::{
-    classify_deadline_display, format_deadline_remaining_time, DeadlineDisplayStatus,
+    classify_deadline_display_with_policy, format_deadline_remaining_time_with_policy,
+    DeadlineDisplayStatus,
 };
 #[cfg(test)]
 use super::renderer::format_task_category_summary;
@@ -16,12 +17,12 @@ use super::renderer::{
 use crate::adapter::gateway::schronu_config::SchronuConfig;
 use crate::adapter::gateway::storage_snapshot::SnapshotSummary;
 use crate::application::daily_capacity::calculate_daily_band_durations;
+use crate::application::daily_capacity::LogicalDateTimePolicyExt;
 use crate::application::daily_capacity::{
     calculate_daily_leeway_seconds, calculate_daily_rho_diff_hours,
     calculate_free_time_minutes_for_logical_date_with_end_of_day_offset_minutes,
     calculate_full_day_free_time_minutes_for_logical_date_with_end_of_day_offset_minutes,
-    try_logical_date, try_logical_date_end, try_next_logical_date_start, DailyLoadAccumulator,
-    DailyLoadDayInput,
+    DailyLoadAccumulator, DailyLoadDayInput,
 };
 use crate::application::interface::{FreeTimeManagerTrait, TaskRepositoryTrait};
 use crate::application::routine_load::build_routine_load_report;
@@ -186,6 +187,14 @@ fn deadline_alert_issues(
     scheduled_tasks: &[crate::application::schedule_use_case::ScheduledTaskView],
     today: NaiveDate,
 ) -> Result<DeadlineAlertIssues, ApplicationError> {
+    let policy = scheduled_tasks
+        .first()
+        .map(|s| s.logical_date_time_policy)
+        .unwrap_or_else(|| {
+            crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            )
+        });
     let scheduled_ends = scheduled_end_by_occurrence(scheduled_tasks);
     let deadlines_by_occurrence = scheduled_tasks
         .iter()
@@ -209,7 +218,7 @@ fn deadline_alert_issues(
             continue;
         }
 
-        let deadline_date = try_logical_date(*deadline)?;
+        let deadline_date = policy.try_logical_date(*deadline)?;
         match (deadline_date - today).num_days() {
             days if days <= 0 => {
                 add_calendar_alert_issue(&mut today_issue, deadline_date, overrun_seconds)
@@ -783,6 +792,7 @@ pub(super) fn build_show_all_tasks_display_with_config(
     display_order: TaskListDisplayOrder,
     config: &SchronuConfig,
 ) -> Result<DisplayModel, ApplicationError> {
+    let policy = config.logical_date_time_policy();
     let group_logical_dates =
         display_order == TaskListDisplayOrder::ScheduledStartDescWithDateGrouping;
     let yyyymmdd_reg = Regex::new(r"^(\d{4})/(\d{2})/(\d{2})$").unwrap();
@@ -811,7 +821,7 @@ pub(super) fn build_show_all_tasks_display_with_config(
         .as_ref()
         .is_some_and(|pattern| pattern == "荷" || pattern == "routine-load");
     if is_routine_load_func {
-        let start_date = try_logical_date(task_repository.get_last_synced_time())?;
+        let start_date = policy.try_logical_date(task_repository.get_last_synced_time())?;
         return Ok(DisplayModel::RoutineLoad(build_routine_load_report(
             task_repository,
             &scheduled_tasks,
@@ -823,8 +833,8 @@ pub(super) fn build_show_all_tasks_display_with_config(
 
     // ここからρ計算用
     let last_synced_time = task_repository.get_last_synced_time();
-    let last_synced_logical_date = try_logical_date(last_synced_time)?;
-    let next_logical_date_start = try_next_logical_date_start(last_synced_time)?;
+    let last_synced_logical_date = policy.try_logical_date(last_synced_time)?;
+    let next_logical_date_start = policy.try_next_logical_date_start(last_synced_time)?;
     let selected_scheduled_index = pattern_opt
         .as_deref()
         .filter(|pattern| !pattern.is_empty() && pattern.bytes().all(|byte| byte.is_ascii_digit()))
@@ -840,7 +850,8 @@ pub(super) fn build_show_all_tasks_display_with_config(
         .transpose()?
         .flatten();
 
-    let eod = try_logical_date_end(last_synced_logical_date, config.end_of_day_offset_minutes)?;
+    let eod =
+        policy.try_logical_date_end(last_synced_logical_date, config.end_of_day_offset_minutes)?;
     // ここまでρ計算用
 
     let is_calendar_func = pattern_opt
@@ -909,7 +920,7 @@ pub(super) fn build_show_all_tasks_display_with_config(
                 || days_of_week.contains(&pattern.as_str())
         });
         let scheduled_next_logical_date_start = needs_scheduled_boundary
-            .then(|| try_next_logical_date_start(*scheduled_start))
+            .then(|| policy.try_next_logical_date_start(*scheduled_start))
             .transpose()?;
 
         // 表示期間を過ぎた未来task以降は一覧へ含めない
@@ -932,7 +943,7 @@ pub(super) fn build_show_all_tasks_display_with_config(
             .and_modify(|total_seconds| *total_seconds += estimated_work_seconds)
             .or_insert(estimated_work_seconds);
         if let Some(deadline_time) = deadline_time_opt {
-            let deadline_naive_date = try_logical_date(*deadline_time)?;
+            let deadline_naive_date = policy.try_logical_date(*deadline_time)?;
             deadline_estimated_work_seconds_map
                 .entry(deadline_naive_date)
                 .and_modify(|deadline_seconds| *deadline_seconds += estimated_work_seconds)
@@ -1088,7 +1099,8 @@ pub(super) fn build_show_all_tasks_display_with_config(
 
             let end_datetime = *scheduled_end;
 
-            let deadline_display_status = classify_deadline_display(
+            let deadline_display_status = classify_deadline_display_with_policy(
+                policy,
                 task_deadline_time_opt.as_ref(),
                 end_datetime,
                 logical_naive_date,
@@ -1100,7 +1112,8 @@ pub(super) fn build_show_all_tasks_display_with_config(
                 eod,
             );
 
-            let deadline_string = format_deadline_remaining_time(
+            let deadline_string = format_deadline_remaining_time_with_policy(
+                policy,
                 deadline_time_opt.as_ref(),
                 end_datetime,
                 last_synced_time,
@@ -1277,8 +1290,12 @@ pub(super) fn build_show_all_tasks_display_with_config(
             deadline,
         } = scheduled_task.occurrence
         {
-            let deadline_display_status =
-                classify_deadline_display(Some(&deadline), *scheduled_end, logical_naive_date)?;
+            let deadline_display_status = classify_deadline_display_with_policy(
+                policy,
+                Some(&deadline),
+                *scheduled_end,
+                logical_naive_date,
+            )?;
             let has_deadline_icon = matches!(
                 deadline_display_status,
                 DeadlineDisplayStatus::Overrun | DeadlineDisplayStatus::DueWithinLogicalDate
@@ -1289,8 +1306,12 @@ pub(super) fn build_show_all_tasks_display_with_config(
                 *scheduled_start,
                 eod,
             );
-            let deadline_string =
-                format_deadline_remaining_time(Some(&deadline), *scheduled_end, last_synced_time)?;
+            let deadline_string = format_deadline_remaining_time_with_policy(
+                policy,
+                Some(&deadline),
+                *scheduled_end,
+                last_synced_time,
+            )?;
             let task_name = format_scheduled_task_display_name(
                 &format!(
                     "{adjustable_prefix_label}{}{}",

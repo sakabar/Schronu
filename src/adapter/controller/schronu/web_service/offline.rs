@@ -10,7 +10,7 @@ use crate::adapter::controller::web_session_write::{
 };
 use crate::adapter::gateway::task_repository::ReceiptStatus;
 use crate::adapter::gateway::task_repository::TaskRepository;
-use crate::application::daily_capacity::try_logical_date;
+use crate::application::daily_capacity::LogicalDateTimePolicyExt;
 use crate::application::interface::TaskRepositoryTrait;
 use crate::application::obsidian_search::make_obsidian_root_task_search_url_with_vault;
 use crate::application::schedule_use_case::{get_schedule, scheduled_logical_dates};
@@ -132,7 +132,9 @@ impl WebService {
                 offset,
             )?;
             // Match the logical day and work measure subtracted by the snapshot.
-            let buffer_date = try_logical_date(repository.get_last_synced_time())
+            let buffer_date = repository
+                .logical_date_time_policy()
+                .try_logical_date(repository.get_last_synced_time())
                 .map_err(WebReadCoreError::Application)?;
             let dates =
                 scheduled_logical_dates(&schedule).map_err(WebReadCoreError::Application)?;

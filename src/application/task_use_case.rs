@@ -1,8 +1,10 @@
+use crate::application::daily_capacity::LogicalDateTimePolicyExt;
 use crate::application::daily_capacity::{
     find_defer_time_on_date, find_first_defer_time, find_first_defer_time_from_date,
-    find_first_free_defer_time_through, try_logical_date, try_logical_date_and_time,
-    try_logical_date_start,
+    find_first_free_defer_time_through,
 };
+#[cfg(test)]
+use crate::application::daily_capacity::{try_logical_date, try_logical_date_start};
 use crate::application::interface::{
     FreeTimeManagerTrait, ProjectRegistrationError, TaskRepositoryTrait,
 };
@@ -12,9 +14,7 @@ pub use crate::application::task_list::{
 };
 use crate::application::task_name;
 pub use crate::application::task_view::TaskView;
-use crate::entity::datetime::{
-    LogicalDateTimePolicy, DEFAULT_END_OF_DAY_OFFSET_MINUTES, DEFAULT_REPETITION_DEADLINE_TIME,
-};
+use crate::entity::datetime::{LogicalDateTimePolicy, DEFAULT_END_OF_DAY_OFFSET_MINUTES};
 use crate::entity::task::{
     DurationStatistics, ProjectCategory, RepetitionAnchor, Status, TaskAttr, TaskHandle,
     TaskTreeError,
@@ -211,21 +211,23 @@ pub enum TaskCreationDay {
 }
 
 impl TaskCreationDay {
-    pub(crate) fn pending_until(
+    pub(crate) fn pending_until_with_policy(
         self,
         now: DateTime<Local>,
+        policy: LogicalDateTimePolicy,
     ) -> Result<DateTime<Local>, ApplicationError> {
         let days = match self {
             Self::Today => 0,
             Self::SevenDaysLater => 7,
         };
-        let date = try_logical_date(now)?
+        let date = policy
+            .try_logical_date(now)?
             .checked_add_days(chrono::Days::new(days))
             .ok_or(ApplicationError::LogicalDateOutOfRange {
                 operation: "task_creation_logical_date",
                 datetime: now,
             })?;
-        try_logical_date_start(date)
+        policy.try_logical_date_start(date)
     }
 }
 
@@ -468,6 +470,7 @@ pub(crate) fn create_repetition(
     input: CreateRepetitionInput,
     factory: &mut TaskFactory<'_>,
 ) -> Result<Vec<Uuid>, ApplicationError> {
+    let policy = repository.logical_date_time_policy();
     validate_task_name(&input.name, "name")?;
     let estimate = validate_estimated_work_seconds(input.estimated_work_seconds)?;
     if input.interval_days <= 0 {
@@ -478,12 +481,12 @@ pub(crate) fn create_repetition(
     }
     let parent = find_task(repository, input.parent_id)?;
     let now = factory.now;
-    let today = try_logical_date(now)?;
-    let day_start = try_logical_date_start(today)?.time();
+    let today = policy.try_logical_date(now)?;
+    let day_start = policy.try_logical_date_start(today)?.time();
     let start = input.start_time.unwrap_or(day_start);
     let deadline = input
         .deadline_time
-        .unwrap_or(DEFAULT_REPETITION_DEADLINE_TIME);
+        .unwrap_or_else(|| policy.default_deadline_time());
     if (deadline < day_start, deadline) <= (start < day_start, start) {
         return Err(ApplicationError::InvalidInput {
             field: "repetition_deadline_time",
@@ -496,6 +499,7 @@ pub(crate) fn create_repetition(
     repetition.set_estimated_work_seconds(estimate);
     repetition
         .set_repetition_interval_days_opt(Some(period))
+        .and_then(|()| repetition.set_repetition_day_start_time_opt(Some(day_start)))
         .and_then(|()| repetition.set_repetition_start_time_opt(Some(start)))
         .and_then(|()| repetition.set_repetition_deadline_time_opt(Some(deadline)))
         .map_err(ApplicationError::TaskTree)?;
@@ -508,10 +512,18 @@ pub(crate) fn create_repetition(
             "repetition_occurrence_date",
             now,
         )?;
-        let start_time = try_logical_date_and_time(date, start, "repetition_occurrence_date", now)?;
+        let start_time =
+            policy.try_logical_date_and_time(date, start, "repetition_occurrence_date", now)?;
         let deadline_time =
-            try_logical_date_and_time(date, deadline, "repetition_occurrence_date", now)?;
-        next_repetition_occurrence_times(deadline_time, period, start, deadline, 0)?;
+            policy.try_logical_date_and_time(date, deadline, "repetition_occurrence_date", now)?;
+        next_repetition_occurrence_times_with_policy(
+            policy,
+            deadline_time,
+            period,
+            start,
+            deadline,
+            0,
+        )?;
         let mut child = factory.create_task_attr(&input.name);
         child.set_start_time(start_time);
         child.set_estimated_work_seconds(estimate);
@@ -640,15 +652,16 @@ pub(crate) fn defer_task_on_date(
     free_time_manager: &mut dyn FreeTimeManagerTrait,
     end_of_day_offset_minutes: i64,
 ) -> Result<DateTime<Local>, ApplicationError> {
+    let policy = repository.logical_date_time_policy();
     let task = find_task(repository, task_id)?;
     let now = repository.get_last_synced_time();
-    if date < try_logical_date(now)? {
+    if date < policy.try_logical_date(now)? {
         return Err(ApplicationError::InvalidInput {
             field: "pending_until_date",
             reason: "must not be before the current logical date",
         });
     }
-    let mut start = try_logical_date_start(date)?.max(now);
+    let mut start = policy.try_logical_date_start(date)?.max(now);
     let subsecond = start.timestamp_subsec_nanos();
     if subsecond != 0 {
         // Pending times are stored at second precision. Keep the saved time at or after now.
@@ -686,13 +699,14 @@ pub(crate) fn find_defer_time_for_selected_date(
     free_time_manager: &mut dyn FreeTimeManagerTrait,
     end_of_day_offset_minutes: i64,
 ) -> Result<Option<DateTime<Local>>, ApplicationError> {
-    let current_logical_date = try_logical_date(now)?;
+    let policy = free_time_manager.logical_date_time_policy();
+    let current_logical_date = policy.try_logical_date(now)?;
     let base_date = max(selected_logical_date, current_logical_date);
     let target_date = base_date
         .succ_opt()
         .ok_or(ApplicationError::LogicalDateStartOutOfRange { date: base_date })?;
     find_first_defer_time(
-        try_logical_date_start(target_date)?,
+        policy.try_logical_date_start(target_date)?,
         free_time_manager,
         end_of_day_offset_minutes,
     )
@@ -839,6 +853,7 @@ pub fn defer_task_by_policy(
     task_id: Uuid,
     normal_pending_until: DateTime<Local>,
 ) -> Result<(), ApplicationError> {
+    let policy = repository.logical_date_time_policy();
     let task = find_task(repository, task_id)?;
     let deadline = task
         .get_deadline_time_opt()
@@ -855,7 +870,8 @@ pub fn defer_task_by_policy(
 
     let should_defer_routine = if has_routine_parent {
         if let Some(deadline) = deadline {
-            try_logical_date(deadline)? <= try_logical_date(repository.get_last_synced_time())?
+            policy.try_logical_date(deadline)?
+                <= policy.try_logical_date(repository.get_last_synced_time())?
         } else {
             false
         }
@@ -972,6 +988,7 @@ fn prepare_routine_defer(
     task_id: Uuid,
     free_time_manager: &mut dyn FreeTimeManagerTrait,
 ) -> Result<Option<PreparedRoutineDefer>, ApplicationError> {
+    let policy = free_time_manager.logical_date_time_policy();
     let period = next_routine_period(task)?;
     let limit = deadline_pending_limit(task, task_id, period.deadline)?;
     let Some(mut pending_until) =
@@ -981,7 +998,7 @@ fn prepare_routine_defer(
     };
     if pending_until == period.start {
         // The template start already keeps the task unavailable until it can start.
-        let day_start = try_logical_date_start(try_logical_date(period.start)?)?;
+        let day_start = policy.try_logical_date_start(policy.try_logical_date(period.start)?)?;
         pending_until =
             find_first_free_defer_time_through(day_start, period.start, free_time_manager)?
                 .unwrap_or(period.start);
@@ -1025,6 +1042,16 @@ fn next_routine_period(task: &TaskHandle) -> Result<RoutinePeriod, ApplicationEr
             field: "task_id",
             reason: "parent task must have a repetition interval",
         })?;
+    let policy = LogicalDateTimePolicy::with_start_of_day_time(
+        parent_task
+            .get_repetition_day_start_time_opt()
+            .map_err(ApplicationError::TaskTree)?
+            .ok_or(ApplicationError::InvalidInput {
+                field: "repetition_day_start_time",
+                reason: "required",
+            })?,
+        DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+    );
     let repetition_deadline_time = parent_task
         .get_repetition_deadline_time_opt()
         .map_err(ApplicationError::TaskTree)?;
@@ -1042,18 +1069,21 @@ fn next_routine_period(task: &TaskHandle) -> Result<RoutinePeriod, ApplicationEr
         reason: "repeating task must have a start time template",
     })?;
     let new_deadline_time = shift_logical_date_and_time(
+        policy,
         orig_deadline_time,
         repetition_interval_days,
         deadline_time,
         "defer_routine_deadline",
     )?;
     let new_start_time = shift_logical_date_and_time(
+        policy,
         orig_start_time,
         repetition_interval_days,
         start_time,
         "defer_routine_start",
     )?;
 
+    validate_repetition_window(new_start_time, new_deadline_time)?;
     Ok(RoutinePeriod {
         deadline: new_deadline_time,
         start: new_start_time,
@@ -1186,7 +1216,8 @@ fn prepare_repetition_pending(
     free_time_manager: &mut dyn FreeTimeManagerTrait,
     end_of_day_offset_minutes: i64,
 ) -> Result<(), ApplicationError> {
-    let date = try_logical_date(*task_attr.get_start_time())?;
+    let policy = free_time_manager.logical_date_time_policy();
+    let date = policy.try_logical_date(*task_attr.get_start_time())?;
     let pending_until =
         find_defer_time_on_date(date, now, free_time_manager, end_of_day_offset_minutes)?;
     if let Some(pending_until) = pending_until {
@@ -1607,18 +1638,19 @@ fn shift_logical_date(
 }
 
 fn shift_logical_date_and_time(
+    policy: LogicalDateTimePolicy,
     base_datetime: DateTime<Local>,
     days: i64,
     time: NaiveTime,
     operation: &'static str,
 ) -> Result<DateTime<Local>, ApplicationError> {
     let date = shift_logical_date(
-        try_logical_date(base_datetime)?,
+        policy.try_logical_date(base_datetime)?,
         days,
         operation,
         base_datetime,
     )?;
-    try_logical_date_and_time(date, time, operation, base_datetime)
+    policy.try_logical_date_and_time(date, time, operation, base_datetime)
 }
 
 pub(crate) struct RepetitionOccurrenceTimes {
@@ -1627,7 +1659,21 @@ pub(crate) struct RepetitionOccurrenceTimes {
     pub(crate) deadline_time: DateTime<Local>,
 }
 
-pub(crate) fn next_repetition_occurrence_times(
+fn validate_repetition_window(
+    start: DateTime<Local>,
+    deadline: DateTime<Local>,
+) -> Result<(), ApplicationError> {
+    if deadline <= start {
+        return Err(ApplicationError::InvalidInput {
+            field: "repetition_deadline_time",
+            reason: "must be after the start time using the stored repetition day boundary",
+        });
+    }
+    Ok(())
+}
+
+pub(crate) fn next_repetition_occurrence_times_with_policy(
+    policy: crate::entity::datetime::LogicalDateTimePolicy,
     occurrence_anchor: DateTime<Local>,
     repetition_interval_days: i64,
     repetition_start_time: NaiveTime,
@@ -1635,7 +1681,7 @@ pub(crate) fn next_repetition_occurrence_times(
     days_in_advance: i64,
 ) -> Result<RepetitionOccurrenceTimes, ApplicationError> {
     let logical_date = shift_logical_date(
-        try_logical_date(occurrence_anchor)?,
+        policy.try_logical_date(occurrence_anchor)?,
         repetition_interval_days,
         "repetition_occurrence_date",
         occurrence_anchor,
@@ -1654,18 +1700,19 @@ pub(crate) fn next_repetition_occurrence_times(
         start_operation,
         occurrence_anchor,
     )?;
-    let task_start_time = try_logical_date_and_time(
+    let task_start_time = policy.try_logical_date_and_time(
         start_date,
         repetition_start_time,
         start_operation,
         occurrence_anchor,
     )?;
-    let deadline_time = try_logical_date_and_time(
+    let deadline_time = policy.try_logical_date_and_time(
         logical_date,
         repetition_deadline_time,
         "repetition_deadline_time",
         occurrence_anchor,
     )?;
+    validate_repetition_window(task_start_time, deadline_time)?;
     Ok(RepetitionOccurrenceTimes {
         logical_date,
         start_time: task_start_time,
@@ -1678,6 +1725,16 @@ fn next_unskipped_repetition_occurrence_times(
     source: &TaskHandle,
     anchor: DateTime<Local>,
 ) -> Result<RepetitionOccurrenceTimes, ApplicationError> {
+    let policy = LogicalDateTimePolicy::with_start_of_day_time(
+        source
+            .get_repetition_day_start_time_opt()
+            .map_err(ApplicationError::TaskTree)?
+            .ok_or(ApplicationError::InvalidInput {
+                field: "repetition_day_start_time",
+                reason: "required",
+            })?,
+        DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+    );
     let interval = source
         .get_repetition_interval_days_opt()
         .map_err(ApplicationError::TaskTree)?
@@ -1703,13 +1760,15 @@ fn next_unskipped_repetition_occurrence_times(
     let advance = source
         .get_days_in_advance()
         .map_err(ApplicationError::TaskTree)?;
-    let mut occurrence =
-        next_repetition_occurrence_times(anchor, interval, start, deadline, advance)?;
+    let mut occurrence = next_repetition_occurrence_times_with_policy(
+        policy, anchor, interval, start, deadline, advance,
+    )?;
     if source
         .skip_next_occurrence()
         .map_err(ApplicationError::TaskTree)?
     {
-        occurrence = next_repetition_occurrence_times(
+        occurrence = next_repetition_occurrence_times_with_policy(
+            policy,
             occurrence.deadline_time,
             interval,
             start,
@@ -1721,7 +1780,8 @@ fn next_unskipped_repetition_occurrence_times(
         .skipped_occurrence_deadlines()
         .map_err(ApplicationError::TaskTree)?;
     while skipped.contains(&occurrence.deadline_time) {
-        occurrence = next_repetition_occurrence_times(
+        occurrence = next_repetition_occurrence_times_with_policy(
+            policy,
             occurrence.deadline_time,
             interval,
             start,
@@ -1787,3 +1847,7 @@ mod timezone_tests;
 #[cfg(test)]
 #[path = "repetition_pending_tests.rs"]
 mod repetition_pending_tests;
+
+#[cfg(test)]
+#[path = "day_start_tests.rs"]
+mod day_start_tests;

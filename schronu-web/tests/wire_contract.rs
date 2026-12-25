@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 #[test]
 fn seven_operationsのrequestとsuccessは仕様どおりのjson形式を持つ() {
     let snapshot = ServerSnapshot {
+        start_of_day_minutes: 360,
         observed_at_epoch_ms: 1_788_565_500_123,
         logical_date: "2026-09-05".to_owned(),
         buffer_seconds: -61,
@@ -304,6 +305,7 @@ fn completed_reportのrequestとsuccessは公開json_shapeを保持する() {
     assert_json_round_trip(
         &WebSuccess {
             snapshot: ServerSnapshot {
+                start_of_day_minutes: 360,
                 observed_at_epoch_ms: 1_788_565_500_123,
                 logical_date: "2026-09-05".to_owned(),
                 buffer_seconds: -61,
@@ -796,4 +798,23 @@ fn scheduled_task_start_time_is_optional_and_round_trips() {
     assert_eq!(session_task.start_time_epoch_ms, Some(1_000));
     let round_trip: schronu_web::ScheduledTask = session_task.into();
     assert_eq!(round_trip, task);
+}
+
+#[test]
+fn snapshot_開始設定は欠落だけ六時へ補完し明示不正値を拒否する() {
+    let old = json!({"observed_at_epoch_ms": 0, "logical_date": "2030-01-01", "buffer_seconds": 0});
+    let legacy: ServerSnapshot = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(legacy.start_of_day_minutes, 360);
+    for start in [0, 60, 90, 1439] {
+        let mut value = old.clone();
+        value["start_of_day_minutes"] = json!(start);
+        let snapshot: ServerSnapshot = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(snapshot.start_of_day_minutes, start);
+        assert_eq!(serde_json::to_value(snapshot).unwrap(), value);
+    }
+    for start in [json!(1440), json!(-1), json!("01:00"), json!(null)] {
+        let mut value = old.clone();
+        value["start_of_day_minutes"] = start;
+        assert!(serde_json::from_value::<ServerSnapshot>(value).is_err());
+    }
 }

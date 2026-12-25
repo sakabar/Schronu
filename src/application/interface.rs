@@ -122,6 +122,11 @@ impl Error for TaskRepositoryError {
 }
 
 pub trait TaskRepositoryTrait {
+    fn logical_date_time_policy(&self) -> crate::entity::datetime::LogicalDateTimePolicy {
+        crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        )
+    }
     fn get_project_storage_dir_name(&self) -> &str;
     fn get_all_projects(&self) -> Vec<&TaskHandle>;
     fn repository_revision(&self) -> Option<Uuid> {
@@ -158,6 +163,11 @@ pub trait TaskRepositoryTrait {
 }
 
 pub trait FreeTimeManagerTrait {
+    fn logical_date_time_policy(&self) -> crate::entity::datetime::LogicalDateTimePolicy {
+        crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        )
+    }
     fn get_free_minutes(&mut self, start: &DateTime<Local>, end: &DateTime<Local>) -> i64;
     fn get_free_seconds(&mut self, start: &DateTime<Local>, end: &DateTime<Local>) -> i64 {
         self.get_free_minutes(start, end) * 60

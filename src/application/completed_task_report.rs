@@ -1,6 +1,5 @@
-use crate::application::daily_capacity::{
-    try_logical_date, try_logical_date_end, try_logical_date_start, try_next_logical_date_start,
-};
+use crate::application::daily_capacity::LogicalDateTimePolicyExt;
+
 use crate::application::interface::{FreeTimeManagerTrait, TaskRepositoryTrait};
 use crate::application::task_list::{
     list_tasks, ListTasksFilter, TaskPeriodField, TaskPeriodFilter,
@@ -38,35 +37,37 @@ pub fn build_completed_task_report(
     logical_date: NaiveDate,
     end_of_day_offset_minutes: i64,
 ) -> Result<CompletedTaskReport, ApplicationError> {
+    let policy = repository.logical_date_time_policy();
     let rows = list_completed_task_report(repository, logical_date)?;
     let completed_actual_work_seconds_i128 = rows
         .iter()
         .map(|row| i128::from(row.actual_work_seconds))
         .sum::<i128>();
-    let start = try_logical_date_start(logical_date)?;
-    let until = try_next_logical_date_start(start)?;
+    let start = policy.try_logical_date_start(logical_date)?;
+    let until = policy.try_next_logical_date_start(start)?;
     let observed_at = repository.get_last_synced_time();
-    let in_progress_actual_work_seconds_i128 = if try_logical_date(observed_at)? == logical_date {
-        Some(
-            list_tasks(
-                repository,
-                ListTasksFilter {
-                    period: Some(TaskPeriodFilter {
-                        field: TaskPeriodField::ScheduledStart,
-                        from: start,
-                        until,
-                    }),
-                    statuses: vec![Status::Todo, Status::Pending],
-                    categories: vec![],
-                },
-            )?
-            .into_iter()
-            .map(|task| i128::from(task.actual_work_seconds))
-            .sum::<i128>(),
-        )
-    } else {
-        None
-    };
+    let in_progress_actual_work_seconds_i128 =
+        if policy.try_logical_date(observed_at)? == logical_date {
+            Some(
+                list_tasks(
+                    repository,
+                    ListTasksFilter {
+                        period: Some(TaskPeriodFilter {
+                            field: TaskPeriodField::ScheduledStart,
+                            from: start,
+                            until,
+                        }),
+                        statuses: vec![Status::Todo, Status::Pending],
+                        categories: vec![],
+                    },
+                )?
+                .into_iter()
+                .map(|task| i128::from(task.actual_work_seconds))
+                .sum::<i128>(),
+            )
+        } else {
+            None
+        };
     let in_progress_actual_work_seconds = in_progress_actual_work_seconds_i128
         .map(|value| {
             i64::try_from(value).map_err(|_| ApplicationError::CompletedReportCalculationOverflow {
@@ -84,8 +85,8 @@ pub fn build_completed_task_report(
                 value: total_actual_work_seconds_i128,
             }
         })?;
-    let end = try_logical_date_end(logical_date, end_of_day_offset_minutes)?;
-    let availability_end = if try_logical_date(observed_at)? == logical_date {
+    let end = policy.try_logical_date_end(logical_date, end_of_day_offset_minutes)?;
+    let availability_end = if policy.try_logical_date(observed_at)? == logical_date {
         observed_at.min(end)
     } else {
         end
@@ -118,8 +119,9 @@ pub(crate) fn list_completed_tasks_on(
     repository: &dyn TaskRepositoryTrait,
     logical_date: NaiveDate,
 ) -> Result<Vec<crate::application::task_view::TaskView>, ApplicationError> {
-    let from = try_logical_date_start(logical_date)?;
-    let until = try_next_logical_date_start(from)?;
+    let policy = repository.logical_date_time_policy();
+    let from = policy.try_logical_date_start(logical_date)?;
+    let until = policy.try_next_logical_date_start(from)?;
     list_tasks(
         repository,
         ListTasksFilter {

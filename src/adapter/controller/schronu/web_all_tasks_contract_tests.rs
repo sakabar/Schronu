@@ -20,6 +20,9 @@ fn all_task_rowはschedule順とsegment情報を保持し同一task分類を1回
     let task = get_task(&repository, task_id).unwrap().unwrap();
     let schedule = vec![
         ScheduledTaskView {
+            logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            ),
             occurrence: ScheduleOccurrenceKey::Actual { task_id },
             task: task.clone().into(),
             first_available_time: start,
@@ -30,6 +33,9 @@ fn all_task_rowはschedule順とsegment情報を保持し同一task分類を1回
             rank: 1,
         },
         ScheduledTaskView {
+            logical_date_time_policy: crate::entity::datetime::LogicalDateTimePolicy::new(
+                crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+            ),
             occurrence: ScheduleOccurrenceKey::Actual { task_id },
             task: task.into(),
             first_available_time: start,

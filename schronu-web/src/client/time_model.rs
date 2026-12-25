@@ -1,4 +1,4 @@
-use super::local_time::logical_date_with_offset;
+use super::local_time::logical_date_with_start;
 use chrono::NaiveDate;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -142,9 +142,11 @@ pub(super) fn session_plan_dates(
     start_time_epoch_ms: Option<i64>,
     pending_until_epoch_ms: Option<i64>,
     offset_at: &impl Fn(i64) -> Option<i32>,
+    start_of_day_minutes: u16,
 ) -> [Option<NaiveDate>; 2] {
-    [start_time_epoch_ms, pending_until_epoch_ms]
-        .map(|epoch| epoch.and_then(|epoch| logical_date_with_offset(epoch, offset_at)))
+    [start_time_epoch_ms, pending_until_epoch_ms].map(|epoch| {
+        epoch.and_then(|epoch| logical_date_with_start(epoch, start_of_day_minutes, offset_at))
+    })
 }
 
 pub(super) fn session_credit_start_epoch_ms(
@@ -153,11 +155,18 @@ pub(super) fn session_credit_start_epoch_ms(
     pending_until_epoch_ms: Option<i64>,
     now_epoch_ms: i64,
     offset_at: &impl Fn(i64) -> Option<i32>,
+    start_of_day_minutes: u16,
 ) -> i64 {
     let eligible_start = || -> Option<i64> {
-        logical_date_with_offset(now_epoch_ms, offset_at)?;
-        let started_date = logical_date_with_offset(started_at_epoch_ms, offset_at)?;
-        let dates = session_plan_dates(start_time_epoch_ms, pending_until_epoch_ms, offset_at);
+        logical_date_with_start(now_epoch_ms, start_of_day_minutes, offset_at)?;
+        let started_date =
+            logical_date_with_start(started_at_epoch_ms, start_of_day_minutes, offset_at)?;
+        let dates = session_plan_dates(
+            start_time_epoch_ms,
+            pending_until_epoch_ms,
+            offset_at,
+            start_of_day_minutes,
+        );
         let (eligible_date, upper) = dates
             .into_iter()
             .zip([start_time_epoch_ms, pending_until_epoch_ms])
@@ -172,7 +181,7 @@ pub(super) fn session_credit_start_epoch_ms(
         let mut upper = upper;
         while i128::from(upper) - i128::from(lower) > 1 {
             let middle = (i128::from(lower) + (i128::from(upper) - i128::from(lower)) / 2) as i64;
-            if logical_date_with_offset(middle, offset_at)? < eligible_date {
+            if logical_date_with_start(middle, start_of_day_minutes, offset_at)? < eligible_date {
                 lower = middle;
             } else {
                 upper = middle;
@@ -228,6 +237,7 @@ mod tests {
                     None,
                     epoch(metadata),
                     &offset_at,
+                    360,
                 ),
                 epoch(expected)
             );

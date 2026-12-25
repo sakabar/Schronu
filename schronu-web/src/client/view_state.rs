@@ -59,9 +59,12 @@ impl ViewState {
         }
         self.active_tab = next;
         if next == ActiveTab::List {
-            let today = super::local_time::jst_logical_date(now)
-                .map(|day| day.to_string())
-                .unwrap_or_else(|| self.snapshot.logical_date.clone());
+            let today = super::local_time::jst_logical_date_with_start(
+                now,
+                self.snapshot.start_of_day_minutes,
+            )
+            .map(|day| day.to_string())
+            .unwrap_or_else(|| self.snapshot.logical_date.clone());
             self.list_mode =
                 ListMode::for_selected_date(self.selected_logical_date.as_deref(), &today);
         }
@@ -84,7 +87,7 @@ impl ViewState {
         self.list_mode = ListMode::Scheduled;
         self.list = None;
         self.selected_logical_date = Some(
-            super::local_time::jst_logical_date(now)
+            super::local_time::jst_logical_date_with_start(now, self.snapshot.start_of_day_minutes)
                 .map(|day| day.to_string())
                 .unwrap_or_else(|| self.snapshot.logical_date.clone()),
         );
@@ -270,7 +273,8 @@ fn valid_view_state(state: &ViewState) -> bool {
 }
 
 fn valid_snapshot(snapshot: &ServerSnapshot) -> bool {
-    DateTime::from_timestamp_millis(snapshot.observed_at_epoch_ms).is_some()
+    snapshot.start_of_day_minutes < 1440
+        && DateTime::from_timestamp_millis(snapshot.observed_at_epoch_ms).is_some()
         && valid_logical_date(&snapshot.logical_date)
 }
 
@@ -403,6 +407,7 @@ mod tests {
             let mut view = ViewState {
                 selected_logical_date: Some("2026-09-15".to_owned()),
                 snapshot: ServerSnapshot {
+                    start_of_day_minutes: 360,
                     logical_date: "2026-09-14".to_owned(),
                     observed_at_epoch_ms: 0,
                     buffer_seconds: 0,

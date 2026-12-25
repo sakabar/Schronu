@@ -1,4 +1,4 @@
-use chrono::{DateTime, Duration, Local, NaiveTime};
+use chrono::{DateTime, Duration, Local, NaiveTime, Timelike};
 use dendron::{HotNode, InsertAs, Node};
 use serde::Serialize;
 use std::cmp::{max, min};
@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::entity::datetime::{
     try_appointment_deadline, DeadlineCalculationError, LogicalDateTimePolicy,
-    DEFAULT_END_OF_DAY_OFFSET_MINUTES, DEFAULT_REPETITION_DEADLINE_TIME,
+    DEFAULT_END_OF_DAY_OFFSET_MINUTES, DEFAULT_REPETITION_DEADLINE_TIME, DEFAULT_START_OF_DAY_TIME,
 };
 
 #[derive(Copy, Clone, Debug, PartialEq, Serialize)]
@@ -193,6 +193,13 @@ pub fn round_up_sec_as_minute(seconds: i64) -> i64 {
     seconds / 60 + if seconds % 60 == 0 { 0 } else { 1 }
 }
 
+fn validate_repetition_day_start_time(value: Option<NaiveTime>) -> Result<(), TaskTreeError> {
+    if value.is_some_and(|time| time.second() != 0 || time.nanosecond() != 0) {
+        return Err(TaskTreeError::RepetitionDayStartNotMinuteAligned);
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 pub struct TaskAttr {
     id: Uuid,
@@ -219,6 +226,7 @@ pub struct TaskAttr {
     repetition_interval_days_opt: Option<i64>,
     duration_statistics: Option<Box<DurationStatistics>>,
     repetition_duration_updates_enabled: bool,
+    repetition_day_start_time_opt: Option<NaiveTime>,
     repetition_start_time_opt: Option<NaiveTime>,
     repetition_deadline_time_opt: Option<NaiveTime>,
     repetition_anchor: RepetitionAnchor,
@@ -308,6 +316,7 @@ impl PartialEq for TaskAttr {
             && self.duration_statistics == other.duration_statistics
             && self.repetition_duration_updates_enabled == other.repetition_duration_updates_enabled
             && self.repetition_interval_days_opt == other.repetition_interval_days_opt
+            && self.repetition_day_start_time_opt == other.repetition_day_start_time_opt
             && self.repetition_start_time_opt == other.repetition_start_time_opt
             && self.repetition_deadline_time_opt == other.repetition_deadline_time_opt
             && self.repetition_anchor == other.repetition_anchor
@@ -377,6 +386,7 @@ impl TaskAttr {
             repetition_interval_days_opt: None,
             duration_statistics: None,
             repetition_duration_updates_enabled: true,
+            repetition_day_start_time_opt: None,
             repetition_start_time_opt: None,
             repetition_deadline_time_opt: None,
             repetition_anchor: RepetitionAnchor::Deadline,
@@ -615,6 +625,8 @@ impl TaskAttr {
         }
         self.repetition_interval_days_opt = repetition_interval_days_opt;
         if repetition_interval_days_opt.is_some() {
+            self.repetition_day_start_time_opt
+                .get_or_insert(DEFAULT_START_OF_DAY_TIME);
             self.repetition_start_time_opt
                 .get_or_insert(self.start_time.time());
             self.repetition_deadline_time_opt
@@ -625,6 +637,7 @@ impl TaskAttr {
             self.skip_next_occurrence = false;
             self.duration_statistics = None;
             self.repetition_duration_updates_enabled = true;
+            self.repetition_day_start_time_opt = None;
             self.repetition_start_time_opt = None;
             self.repetition_deadline_time_opt = None;
         }
@@ -646,6 +659,21 @@ impl TaskAttr {
         self.repetition_interval_days_opt
     }
 
+    pub fn set_repetition_day_start_time_opt(
+        &mut self,
+        value: Option<NaiveTime>,
+    ) -> Result<(), TaskTreeError> {
+        validate_repetition_day_start_time(value)?;
+
+        match (self.repetition_interval_days_opt, value) {
+            (None, Some(_)) => return Err(TaskTreeError::RepetitionTemplateWithoutRepeatingTask),
+            (Some(_), None) => return Err(TaskTreeError::RepeatingTaskTemplateRequired),
+            _ => {}
+        }
+        self.repetition_day_start_time_opt = value;
+        Ok(())
+    }
+
     pub fn set_repetition_start_time_opt(
         &mut self,
         value: Option<NaiveTime>,
@@ -657,6 +685,10 @@ impl TaskAttr {
         }
         self.repetition_start_time_opt = value;
         Ok(())
+    }
+
+    pub fn get_repetition_day_start_time_opt(&self) -> Option<NaiveTime> {
+        self.repetition_day_start_time_opt
     }
 
     pub fn get_repetition_start_time_opt(&self) -> Option<NaiveTime> {
@@ -767,6 +799,7 @@ pub enum TaskTreeError {
     DurationStatisticsWithoutRepeatingTask,
     RepetitionDurationUpdatesWithoutRepeatingTask,
     RepeatingTaskTemplateRequired,
+    RepetitionDayStartNotMinuteAligned,
 }
 
 impl fmt::Display for TaskTreeError {
@@ -793,6 +826,7 @@ impl fmt::Display for TaskTreeError {
             Self::RepetitionDurationUpdatesWithoutRepeatingTask => {
                 "repetition duration updates require a repeating task"
             }
+            Self::RepetitionDayStartNotMinuteAligned => "repetition day start must be minute aligned",
             Self::RepeatingTaskTemplateRequired => {
                 "repeating task requires both time templates"
             }
@@ -1812,11 +1846,40 @@ impl TaskHandle {
         Ok(!self.is_repeating_task()?)
     }
 
+    pub fn get_repetition_day_start_time_opt(&self) -> Result<Option<NaiveTime>, TaskTreeError> {
+        self.node
+            .try_borrow_data()
+            .map(|attr| attr.get_repetition_day_start_time_opt())
+            .map_err(|_| TaskTreeError::Borrow)
+    }
+
     pub fn get_repetition_start_time_opt(&self) -> Result<Option<NaiveTime>, TaskTreeError> {
         self.node
             .try_borrow_data()
             .map(|attr| attr.get_repetition_start_time_opt())
             .map_err(|_| TaskTreeError::Borrow)
+    }
+
+    pub fn set_repetition_day_start_time_opt(
+        &self,
+        value: Option<NaiveTime>,
+    ) -> Result<(), TaskTreeError> {
+        validate_repetition_day_start_time(value)?;
+
+        match (self.is_repeating_task()?, value) {
+            (false, Some(_)) => return Err(TaskTreeError::RepetitionTemplateWithoutRepeatingTask),
+            (true, None) => return Err(TaskTreeError::RepeatingTaskTemplateRequired),
+            _ => {}
+        }
+        self.update(|attr| {
+            if attr.get_repetition_day_start_time_opt() == value {
+                false
+            } else {
+                attr.set_repetition_day_start_time_opt(value)
+                    .expect("repetition template state was validated");
+                true
+            }
+        })
     }
 
     pub fn set_repetition_start_time_opt(

@@ -1,15 +1,18 @@
 use super::daily_capacity::{
-    calculate_free_time_minutes_for_logical_date_with_end_of_day_offset_minutes, try_logical_date,
-    try_logical_date_start, END_OF_DAY_OFFSET_MINUTES,
+    calculate_free_time_minutes_for_logical_date_with_end_of_day_offset_minutes,
+    END_OF_DAY_OFFSET_MINUTES,
 };
 use super::interface::{FreeTimeManagerTrait, TaskRepositoryTrait};
 use super::schedule_use_case::{
     build_schedule_context, get_schedule_from_context_with_overrides, scheduled_end_by_occurrence,
     ScheduledTaskView,
 };
-use super::scheduled_capacity::scheduled_capacity_seconds_by_logical_date;
+use super::scheduled_capacity::scheduled_capacity_seconds_by_logical_date_with_policy;
 use super::scheduling_instrumentation::{record_flatten, FlattenEvent};
 use super::task_use_case::ApplicationError;
+#[cfg(test)]
+use crate::application::daily_capacity::try_logical_date;
+use crate::application::daily_capacity::LogicalDateTimePolicyExt;
 use crate::entity::datetime::LogicalDateTimePolicy;
 use crate::entity::task::{fixed_start_applies_to_schedule, Status, TaskTreeError};
 use chrono::{DateTime, Duration, Local, NaiveDate};
@@ -107,8 +110,9 @@ fn flatten_tasks_with_end_of_day_offset_minutes_internal(
     free_time_manager: &mut dyn FreeTimeManagerTrait,
     end_of_day_offset_minutes: i64,
 ) -> Result<FlattenResult, ApplicationError> {
+    let policy = repository.logical_date_time_policy();
     let operation_datetime = repository.get_last_synced_time();
-    let today = try_logical_date(operation_datetime)?;
+    let today = policy.try_logical_date(operation_datetime)?;
     let checked_target_date = |days| {
         today.checked_add_signed(Duration::days(days)).ok_or(
             ApplicationError::LogicalDateOutOfRange {
@@ -183,7 +187,7 @@ fn flatten_tasks_with_end_of_day_offset_minutes_internal(
                 rejected.push((candidate, reason));
                 continue;
             }
-            let target_datetime = try_logical_date_start(target_date)?;
+            let target_datetime = policy.try_logical_date_start(target_date)?;
             if effective_pending_until(
                 target_datetime,
                 candidate.deadline_time,
@@ -262,7 +266,7 @@ fn flatten_tasks_with_end_of_day_offset_minutes_internal(
         else {
             continue;
         };
-        let target_date = try_logical_date(target_datetime)?;
+        let target_date = policy.try_logical_date(target_datetime)?;
         let Some(task) = repository
             .get_by_id(task_id)
             .map_err(ApplicationError::TaskTree)?
@@ -313,7 +317,9 @@ fn collect_original_task_details(
             entry.insert((
                 scheduled.task.name.clone(),
                 scheduled.task.priority,
-                try_logical_date(scheduled.scheduled_start)?,
+                scheduled
+                    .logical_date_time_policy
+                    .try_logical_date(scheduled.scheduled_start)?,
                 scheduled.total_work_seconds,
             ));
         }
@@ -351,7 +357,8 @@ fn collect_candidates(
         let segment_dates = segments
             .iter()
             .map(|segment| {
-                scheduled_capacity_seconds_by_logical_date(
+                scheduled_capacity_seconds_by_logical_date_with_policy(
+                    segment.logical_date_time_policy,
                     fixed_start,
                     segment.scheduled_start,
                     segment.scheduled_end,
@@ -523,6 +530,7 @@ fn calculate_scheduled_work_seconds_by_date(
     for scheduled in schedule {
         record_flatten(FlattenEvent::FullScheduleScan(1));
         add_scheduled_work_seconds_by_date(
+            scheduled.logical_date_time_policy,
             &mut usage,
             fixed_start_applies_to_schedule(
                 scheduled.task.fixed_start,
@@ -537,13 +545,15 @@ fn calculate_scheduled_work_seconds_by_date(
 }
 
 fn add_scheduled_work_seconds_by_date(
+    policy: crate::entity::datetime::LogicalDateTimePolicy,
     scheduled_work_seconds_by_date: &mut HashMap<NaiveDate, i64>,
     fixed_start: bool,
     scheduled_start: DateTime<Local>,
     scheduled_end: DateTime<Local>,
     scheduled_work_seconds: i64,
 ) -> Result<(), ApplicationError> {
-    for (date, capacity_seconds) in scheduled_capacity_seconds_by_logical_date(
+    for (date, capacity_seconds) in scheduled_capacity_seconds_by_logical_date_with_policy(
+        policy,
         fixed_start,
         scheduled_start,
         scheduled_end,
@@ -616,6 +626,7 @@ mod tests {
         let mut usage = HashMap::new();
 
         add_scheduled_work_seconds_by_date(
+            LogicalDateTimePolicy::new(END_OF_DAY_OFFSET_MINUTES),
             &mut usage,
             true,
             start,

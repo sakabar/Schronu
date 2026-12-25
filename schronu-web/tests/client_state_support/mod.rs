@@ -97,6 +97,7 @@ pub fn state_with_sessions(storage: &FakeStorage, ids: &[&str]) -> ClientState {
 
 pub fn snapshot(logical_date: &str, observed_at_epoch_ms: i64) -> ServerSnapshot {
     ServerSnapshot {
+        start_of_day_minutes: 360,
         observed_at_epoch_ms,
         logical_date: logical_date.to_owned(),
         buffer_seconds: 60,

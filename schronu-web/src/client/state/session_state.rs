@@ -568,6 +568,8 @@ impl ClientState {
             session.pending_until_epoch_ms,
             conflict.ended_at_epoch_ms,
             &|_| Some(JAPAN_UTC_OFFSET_MINUTES),
+            self.snapshot()
+                .map_or(360, |snapshot| snapshot.start_of_day_minutes),
         )
         .max(
             session

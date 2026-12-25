@@ -99,6 +99,7 @@ fn view_state_v3は完了modeと空成功を含むactive_listを復元する() {
     let state = ViewState {
         selected_logical_date: None,
         snapshot: ServerSnapshot {
+            start_of_day_minutes: 360,
             observed_at_epoch_ms: 1_789_000_000_000,
             logical_date: "2026-09-09".to_owned(),
             buffer_seconds: 60,
@@ -127,6 +128,7 @@ fn view_state_v3は現在日以外の進行中実績を拒否する() {
     let state = ViewState {
         selected_logical_date: None,
         snapshot: ServerSnapshot {
+            start_of_day_minutes: 360,
             observed_at_epoch_ms: 1_789_000_000_000,
             logical_date: "2026-09-09".to_owned(),
             buffer_seconds: 60,
@@ -157,6 +159,7 @@ fn 旧view_state_v3の完了rowはtask種別を単発として復元する() {
     let state = ViewState {
         selected_logical_date: None,
         snapshot: ServerSnapshot {
+            start_of_day_minutes: 360,
             observed_at_epoch_ms: 1_789_000_000_000,
             logical_date: "2026-09-09".to_owned(),
             buffer_seconds: 60,
@@ -208,6 +211,7 @@ fn view_state_v3は明示された将来の完了一覧日を保持する() {
     let state = ViewState {
         selected_logical_date: None,
         snapshot: ServerSnapshot {
+            start_of_day_minutes: 360,
             observed_at_epoch_ms: 1_789_000_000_000,
             logical_date: "2026-09-09".to_owned(),
             buffer_seconds: 60,
@@ -387,6 +391,7 @@ fn view_state_v3は不正な完了rowを全体不正として扱う() {
     let mut state = ViewState {
         selected_logical_date: None,
         snapshot: ServerSnapshot {
+            start_of_day_minutes: 360,
             observed_at_epoch_ms: 1_789_000_000_000,
             logical_date: "2026-09-09".to_owned(),
             buffer_seconds: 60,
@@ -441,6 +446,7 @@ fn view_state_v3は不整合な完了summaryを拒否する() {
     let mut state = ViewState {
         selected_logical_date: None,
         snapshot: ServerSnapshot {
+            start_of_day_minutes: 360,
             observed_at_epoch_ms: 1_789_000_000_000,
             logical_date: "2026-09-09".to_owned(),
             buffer_seconds: 60,
@@ -680,6 +686,7 @@ fn view_state(logical_date: &str, rows: Vec<ScheduledTaskRow>) -> ViewState {
     ViewState {
         selected_logical_date: None,
         snapshot: ServerSnapshot {
+            start_of_day_minutes: 360,
             observed_at_epoch_ms: 1_789_000_000_000,
             logical_date: "2026-09-09".to_owned(),
             buffer_seconds: 60,
@@ -699,6 +706,7 @@ fn boundary_view_state(list_mode: ListMode, logical_date: &str) -> ViewState {
     ViewState {
         selected_logical_date: None,
         snapshot: ServerSnapshot {
+            start_of_day_minutes: 360,
             observed_at_epoch_ms: 1_789_000_000_000,
             logical_date: logical_date.to_owned(),
             buffer_seconds: 60,
@@ -812,4 +820,38 @@ fn 前倒し日数を持たない旧保存一覧は同じversionで復元する(
     let loaded = load_view_state(&storage);
     assert!(loaded.warning().is_none());
     assert_eq!(loaded.state(), Some(&expected));
+}
+
+#[test]
+fn view_state_keeps_configured_boundary_and_only_defaults_missing_legacy_field() {
+    let storage = MemoryStorage::default();
+    let mut state = view_state(
+        "2026-09-09",
+        vec![row(
+            "00000000-0000-4000-8000-000000000001",
+            "境界契約タスク",
+        )],
+    );
+    state.snapshot.start_of_day_minutes = 90;
+    store_view_state(&storage, &state).unwrap();
+    assert_eq!(load_view_state(&storage).state(), Some(&state));
+    let original = storage.value.borrow().clone();
+    state.snapshot.start_of_day_minutes = 1440;
+    assert_eq!(
+        store_view_state(&storage, &state),
+        Err(ViewStateStoreError::InvalidState)
+    );
+    assert_eq!(*storage.value.borrow(), original);
+    let mut saved: serde_json::Value = serde_json::from_str(original.as_deref().unwrap()).unwrap();
+    saved["snapshot"]
+        .as_object_mut()
+        .unwrap()
+        .remove("start_of_day_minutes");
+    *storage.value.borrow_mut() = Some(saved.to_string());
+    state.snapshot.start_of_day_minutes = 360;
+    assert_eq!(load_view_state(&storage).state(), Some(&state));
+    saved["snapshot"]["start_of_day_minutes"] = serde_json::json!(1440);
+    *storage.value.borrow_mut() = Some(saved.to_string());
+    assert!(load_view_state(&storage).state().is_none());
+    assert!(load_view_state(&storage).warning().is_some());
 }

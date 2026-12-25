@@ -1,6 +1,6 @@
 //! 今日から27日後までの繰返負荷をCLIとWebへ共通提供する。
+use crate::application::daily_capacity::LogicalDateTimePolicyExt;
 
-use super::daily_capacity::{try_logical_date, try_next_logical_date_start};
 use super::interface::TaskRepositoryTrait;
 use super::schedule_use_case::{ScheduleOccurrenceKey, ScheduledTaskView};
 use super::task_use_case::ApplicationError;
@@ -64,6 +64,7 @@ pub fn build_routine_load_report(
     schedule: &[ScheduledTaskView],
     start_date: NaiveDate,
 ) -> Result<RoutineLoadReport, ApplicationError> {
+    let policy = repository.logical_date_time_policy();
     let end_date = start_date
         .checked_add_days(Days::new(ROUTINE_LOAD_HORIZON_DAYS - 1))
         .ok_or(ApplicationError::InvalidInput {
@@ -75,7 +76,7 @@ pub fn build_routine_load_report(
     let mut comparison_work_by_occurrence_id = HashMap::<Uuid, i64>::new();
 
     for segment in schedule {
-        let logical_date = try_logical_date(segment.scheduled_start)?;
+        let logical_date = policy.try_logical_date(segment.scheduled_start)?;
         if logical_date < start_date || logical_date > end_date {
             continue;
         }
@@ -337,6 +338,7 @@ pub(crate) fn build_routine_load_forecasts(
     schedule: &[ScheduledTaskView],
     report: &RoutineLoadReport,
 ) -> Result<BTreeMap<NaiveDate, RoutineLoadForecast>, ApplicationError> {
+    let policy = repository.logical_date_time_policy();
     let mut occurrences = BTreeMap::new();
     let mut occurrence_keys = HashMap::new();
     for segment in schedule {
@@ -366,8 +368,8 @@ pub(crate) fn build_routine_load_forecasts(
             )
             .ok_or_else(overflow)?;
         while start < end {
-            let date = try_logical_date(start)?;
-            let boundary = try_next_logical_date_start(start)?.min(end);
+            let date = policy.try_logical_date(start)?;
+            let boundary = policy.try_next_logical_date_start(start)?.min(end);
             // Preserve the segment's total whole seconds even if it starts between seconds.
             let seconds = (boundary - segment.scheduled_start).num_seconds()
                 - (start - segment.scheduled_start).num_seconds();

@@ -1,6 +1,6 @@
 use super::daily_capacity::{
-    calculate_free_time_minutes_for_logical_date_with_end_of_day_offset_minutes, try_logical_date,
-    try_logical_date_end, try_logical_date_start, END_OF_DAY_OFFSET_MINUTES,
+    calculate_free_time_minutes_for_logical_date_with_end_of_day_offset_minutes,
+    END_OF_DAY_OFFSET_MINUTES,
 };
 use super::interface::{FreeTimeManagerTrait, TaskRepositoryTrait};
 use super::schedule_source::ScheduleSource;
@@ -10,6 +10,7 @@ use super::schedule_use_case::{
 };
 use super::scheduling_instrumentation::{record_pack, PackEvent};
 use super::task_use_case::ApplicationError;
+use crate::application::daily_capacity::LogicalDateTimePolicyExt;
 use crate::entity::task::Status;
 use chrono::{DateTime, Duration, Local, NaiveDate};
 use std::cmp::Reverse;
@@ -82,7 +83,10 @@ pub fn pack_tasks_with_end_of_day_offset_minutes(
     free_time_manager: &mut dyn FreeTimeManagerTrait,
     end_of_day_offset_minutes: i64,
 ) -> Result<PackResult, ApplicationError> {
-    let last = default_last_date(repository.get_last_synced_time())?;
+    let last = default_last_date_with_policy(
+        repository.logical_date_time_policy(),
+        repository.get_last_synced_time(),
+    )?;
     let plan = fill_leeway::plan(
         repository,
         free_time_manager,
@@ -96,8 +100,12 @@ pub fn pack_tasks_with_end_of_day_offset_minutes(
     })
 }
 
-pub(crate) fn default_last_date(now: DateTime<Local>) -> Result<NaiveDate, ApplicationError> {
-    try_logical_date(now)?
+pub(crate) fn default_last_date_with_policy(
+    policy: crate::entity::datetime::LogicalDateTimePolicy,
+    now: DateTime<Local>,
+) -> Result<NaiveDate, ApplicationError> {
+    policy
+        .try_logical_date(now)?
         .checked_add_signed(Duration::days(PACK_TARGET_DAYS - 1))
         .ok_or(ApplicationError::LogicalDateOutOfRange {
             operation: "pack_target_dates",
@@ -211,8 +219,12 @@ fn collect_candidates<'a>(
         {
             continue;
         }
-        let scheduled_date = try_logical_date(scheduled.scheduled_start)?;
-        let task_start_date = try_logical_date(scheduled.task.start_time)?;
+        let scheduled_date = scheduled
+            .logical_date_time_policy
+            .try_logical_date(scheduled.scheduled_start)?;
+        let task_start_date = scheduled
+            .logical_date_time_policy
+            .try_logical_date(scheduled.task.start_time)?;
         if target_dates
             .iter()
             .any(|target_date| *target_date < scheduled_date && task_start_date <= *target_date)
@@ -239,7 +251,11 @@ fn placement_fits_target_day(
     let target_end = target_day.end;
     let scheduled_dates = task_segments
         .iter()
-        .map(|scheduled| try_logical_date(scheduled.scheduled_start))
+        .map(|scheduled| {
+            scheduled
+                .logical_date_time_policy
+                .try_logical_date(scheduled.scheduled_start)
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let fits_in_day = !task_segments.is_empty()
         && task_segments

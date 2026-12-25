@@ -6,14 +6,10 @@ use super::renderer::{
     CompletedTaskReportDisplay, DisplayModel, FlattenDisplay, FlattenReason, FlattenReasonSummary,
     FlattenRow, FlattenUnresolvedDay, MessageLevel, PackDisplay, PackRow, TreeDisplay,
 };
-use crate::application::daily_capacity::{
-    try_local_date_and_time, try_logical_date, try_next_logical_date_start,
-};
+use crate::application::daily_capacity::try_local_date_and_time;
+use crate::application::daily_capacity::LogicalDateTimePolicyExt;
 use crate::application::flatten_use_case::{FlattenResult, UnresolvedReason};
-use crate::application::pack_use_case::{
-    default_last_date,
-    fill_leeway::{Plan, DAYS},
-};
+use crate::application::pack_use_case::fill_leeway::{Plan, DAYS};
 use crate::application::task_use_case::{
     estimated_work_seconds_from_minutes, validate_task_name, ApplicationError, BreakdownTaskInput,
     CompleteTaskInput, CreateRepetitionInput, CreateTaskInput, TaskCreationDay,
@@ -84,6 +80,11 @@ impl<T> CommandContext for T where
 }
 
 pub(super) trait ProjectCommandContext {
+    fn logical_date_time_policy(&self) -> crate::entity::datetime::LogicalDateTimePolicy {
+        crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        )
+    }
     fn last_synced_time(&self) -> DateTime<Local>;
     fn focused_task(&mut self) -> Result<Option<TaskHandle>, ApplicationError>;
     fn create_task(&mut self, input: CreateTaskInput) -> Result<Uuid, ApplicationError>;
@@ -171,6 +172,11 @@ pub(super) trait DeferCommandContext {
 }
 
 pub(super) trait FinishPlacementCommandContext {
+    fn placement_policy(&self) -> crate::entity::datetime::LogicalDateTimePolicy {
+        crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        )
+    }
     fn last_synced_time(&self) -> DateTime<Local>;
     fn focus_started_datetime(&self) -> DateTime<Local>;
     fn focused_task(&self) -> Result<Option<TaskHandle>, ApplicationError>;
@@ -349,7 +355,8 @@ pub(super) fn handle_command<C: CommandContext + ?Sized>(
         return Ok(Some(outcome));
     }
     if let Command::Completed { date } = command {
-        let logical_date = super::command_context::resolve_completed_logical_date(
+        let logical_date = super::command_context::resolve_completed_logical_date_with_policy(
+            ProjectCommandContext::logical_date_time_policy(context),
             date.as_deref(),
             ProjectCommandContext::last_synced_time(context),
         )?;
@@ -608,7 +615,9 @@ pub(super) fn handle_project_command<C: ProjectCommandContext + ?Sized>(
             ..
         } => {
             let now = context.last_synced_time();
-            if let Some(start_time) = decide_time_values(values, &now)? {
+            if let Some(start_time) =
+                decide_time_values_with_policy(context.logical_date_time_policy(), values, &now)?
+            {
                 let focused_task_opt = context.focused_task()?;
                 execute_make_appointment(&focused_task_opt, start_time)?;
             }
@@ -620,7 +629,9 @@ pub(super) fn handle_project_command<C: ProjectCommandContext + ?Sized>(
             ..
         } => {
             let now = context.last_synced_time();
-            if let Some(start_time) = decide_time_values(values, &now)? {
+            if let Some(start_time) =
+                decide_time_values_with_policy(context.logical_date_time_policy(), values, &now)?
+            {
                 if let Some(task) = context.focused_task()? {
                     task.set_flexible_start_time(start_time)
                         .map_err(ApplicationError::TaskTree)?;
@@ -807,7 +818,12 @@ pub(super) fn handle_finish_placement_command<C: FinishPlacementCommandContext +
                 semantic_display = Some(DisplayModel::Tree(context.show_focused_tree()?));
             } else {
                 let now = context.last_synced_time();
-                let finished_at = decide_finish_time_values(values, &now)?.ok_or_else(|| {
+                let finished_at = decide_finish_time_values_with_policy(
+                    context.placement_policy(),
+                    values,
+                    &now,
+                )?
+                .ok_or_else(|| {
                     HandlerError::Parse(CommandParseError::new(
                         "終",
                         "finished_at",
@@ -843,9 +859,12 @@ pub(super) fn handle_finish_placement_command<C: FinishPlacementCommandContext +
         }
         Command::Action(CommandAction::Pack { last, preview }) => {
             let now = context.last_synced_time();
-            let first = try_logical_date(now)?;
+            let first = context.placement_policy().try_logical_date(now)?;
             let last = match last {
-                None => default_last_date(now)?,
+                None => crate::application::pack_use_case::default_last_date_with_policy(
+                    context.placement_policy(),
+                    now,
+                )?,
                 Some(raw) => pack_last_date(*raw, first)?,
             };
             let plan = context.pack(last, *preview)?;
@@ -987,7 +1006,22 @@ fn flatten_display(result: FlattenResult) -> FlattenDisplay {
     }
 }
 
+#[cfg(test)]
 pub(super) fn decide_finish_time_values(
+    values: &[String],
+    now: &DateTime<Local>,
+) -> Result<Option<DateTime<Local>>, ApplicationError> {
+    decide_finish_time_values_with_policy(
+        crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        ),
+        values,
+        now,
+    )
+}
+
+pub(super) fn decide_finish_time_values_with_policy(
+    policy: crate::entity::datetime::LogicalDateTimePolicy,
     values: &[String],
     now: &DateTime<Local>,
 ) -> Result<Option<DateTime<Local>>, ApplicationError> {
@@ -1019,7 +1053,9 @@ pub(super) fn decide_finish_time_values(
         if let Some(date) = date {
             time_values.push(date.clone());
         }
-        let Some(naive_datetime) = decide_naive_datetime_values(&time_values, now, seconds)? else {
+        let Some(naive_datetime) =
+            decide_naive_datetime_values_with_policy(policy, &time_values, now, seconds)?
+        else {
             return Ok(None);
         };
         resolve_date_and_time(naive_datetime.date(), naive_datetime.time()).map(Some)
@@ -1101,9 +1137,14 @@ fn execute_start_new_project<C: ProjectCommandContext + ?Sized>(
         .transpose()?;
     let now = context.last_synced_time();
     let pending_until = match kind {
-        CommandKind::NewProject => Some(TaskCreationDay::SevenDaysLater.pending_until(now)?),
+        CommandKind::NewProject => Some(
+            TaskCreationDay::SevenDaysLater
+                .pending_until_with_policy(now, context.logical_date_time_policy())?,
+        ),
         CommandKind::HobbyProject => Some(
-            try_next_logical_date_start(now)?
+            context
+                .logical_date_time_policy()
+                .try_next_logical_date_start(now)?
                 .checked_add_signed(Duration::days(HOBBY_PROJECT_INITIAL_DEFER_DAYS - 1))
                 .ok_or(ApplicationError::LogicalDateOutOfRange {
                     operation: "next_logical_date_start",
@@ -1271,17 +1312,50 @@ fn execute_split<C: ProjectCommandContext + ?Sized>(
     Ok(Some(new_task_id))
 }
 
+#[cfg(test)]
 pub(super) fn decide_time_values(
     values: &[String],
     now: &DateTime<Local>,
 ) -> Result<Option<DateTime<Local>>, ApplicationError> {
-    let Some(naive_datetime) = decide_naive_datetime_values(values, now, 0)? else {
+    decide_time_values_with_policy(
+        crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        ),
+        values,
+        now,
+    )
+}
+
+pub(super) fn decide_time_values_with_policy(
+    policy: crate::entity::datetime::LogicalDateTimePolicy,
+    values: &[String],
+    now: &DateTime<Local>,
+) -> Result<Option<DateTime<Local>>, ApplicationError> {
+    let Some(naive_datetime) = decide_naive_datetime_values_with_policy(policy, values, now, 0)?
+    else {
         return Ok(None);
     };
     resolve_date_and_time(naive_datetime.date(), naive_datetime.time()).map(Some)
 }
 
+#[cfg(test)]
 fn decide_naive_datetime_values(
+    values: &[String],
+    now: &DateTime<Local>,
+    seconds: u32,
+) -> Result<Option<NaiveDateTime>, ApplicationError> {
+    decide_naive_datetime_values_with_policy(
+        crate::entity::datetime::LogicalDateTimePolicy::new(
+            crate::entity::datetime::DEFAULT_END_OF_DAY_OFFSET_MINUTES,
+        ),
+        values,
+        now,
+        seconds,
+    )
+}
+
+fn decide_naive_datetime_values_with_policy(
+    policy: crate::entity::datetime::LogicalDateTimePolicy,
     values: &[String],
     now: &DateTime<Local>,
     seconds: u32,
@@ -1352,13 +1426,13 @@ fn decide_naive_datetime_values(
         return Ok(Some(answer));
     }
     if start_date_str.starts_with('明') {
-        let next_day = try_next_logical_date_start(*now)?;
+        let next_day = policy.try_next_logical_date_start(*now)?;
         return Ok(Some(next_day.date_naive().and_time(time)));
     }
     let days_of_week = ["月", "火", "水", "木", "金", "土", "日"];
     if days_of_week.contains(&start_date_str) {
-        let next_logical_date_start = try_next_logical_date_start(*now)?;
-        let logical_date = try_logical_date(*now)?;
+        let next_logical_date_start = policy.try_next_logical_date_start(*now)?;
+        let logical_date = policy.try_logical_date(*now)?;
         let current_index = logical_date.weekday().num_days_from_monday() as usize;
         let target_index = days_of_week
             .iter()
@@ -1598,5 +1672,38 @@ mod task_generation_context_tests {
         assert_eq!(actual, creation_order_ids[2]);
         assert_eq!(context.focused_task_id(), Some(creation_order_ids[2]));
         assert!(context.next_ids.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod configured_finish_date_tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    #[test]
+    fn 分精度境界の明日の早朝入力は対象civil日付の時計時刻を維持する() {
+        let policy = crate::entity::datetime::LogicalDateTimePolicy::with_start_of_day_time(
+            NaiveTime::from_hms_opt(1, 30, 0).unwrap(),
+            -360,
+        );
+        for (hour, minute, expected_day) in [(1, 29, 11), (1, 30, 12)] {
+            let now = Local
+                .with_ymd_and_hms(2030, 1, 11, hour, minute, 0)
+                .single()
+                .unwrap();
+            let values = vec!["00:15".to_string(), "明".to_string()];
+            let expected = Local
+                .with_ymd_and_hms(2030, 1, expected_day, 0, 15, 0)
+                .single()
+                .unwrap();
+            assert_eq!(
+                decide_time_values_with_policy(policy, &values, &now).unwrap(),
+                Some(expected)
+            );
+            assert_eq!(
+                decide_finish_time_values_with_policy(policy, &values, &now).unwrap(),
+                Some(expected)
+            );
+        }
     }
 }

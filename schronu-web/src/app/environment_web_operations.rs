@@ -341,6 +341,7 @@ fn parse_strict_logical_date(value: &str) -> Result<NaiveDate, WebError> {
 impl From<CoreServerSnapshot> for ServerSnapshot {
     fn from(snapshot: CoreServerSnapshot) -> Self {
         Self {
+            start_of_day_minutes: snapshot.start_of_day_minutes,
             observed_at_epoch_ms: snapshot.observed_at_epoch_ms,
             logical_date: snapshot.logical_date,
             buffer_seconds: snapshot.buffer_seconds,
